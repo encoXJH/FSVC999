@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BUILDINGS, SITE, ux, uz } from './layout.js';
 import { facadeTextures, roofTexture, skeletonTexture, netTexture, latticeTexture, bannerTexture, acTexture, shipTextures, rand, canvas, tex } from './textures.js';
 
@@ -330,6 +331,641 @@ function makeShip(p, u) {
   return { hull, details };
 }
 
+// ---------------------------------------------------------------- canteen
+// 按世界尺度给石材贴图投影 UV（每个三角面取法线主轴），单位 tile 米。
+function stoneUV(g, tile = 2.4) {
+  const p = g.getAttribute('position'), uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i += 3) {
+    const ax = Math.abs((p.getY(i + 1) - p.getY(i)) * (p.getZ(i + 2) - p.getZ(i)) - (p.getZ(i + 1) - p.getZ(i)) * (p.getY(i + 2) - p.getY(i)));
+    const ay = Math.abs((p.getZ(i + 1) - p.getZ(i)) * (p.getX(i + 2) - p.getX(i)) - (p.getX(i + 1) - p.getX(i)) * (p.getZ(i + 2) - p.getZ(i)));
+    const az = Math.abs((p.getX(i + 1) - p.getX(i)) * (p.getY(i + 2) - p.getY(i)) - (p.getY(i + 1) - p.getY(i)) * (p.getX(i + 2) - p.getX(i)));
+    for (let k = 0; k < 3; k++) {
+      const v = i + k;
+      let cu, cv;
+      if (ay >= ax && ay >= az) { cu = p.getX(v); cv = p.getZ(v); }
+      else if (ax >= az) { cu = p.getZ(v); cv = p.getY(v); }
+      else { cu = p.getX(v); cv = p.getY(v); }
+      uv[v * 2] = cu / tile; uv[v * 2 + 1] = cv / tile;
+    }
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+}
+
+// 花岗岩面板：错缝排布、细微色差与石粒斑点，画布对应 2.4m × 2.4m。
+const graniteCache = new Map();
+function graniteTexture(rgb = [170, 126, 111], seed = 20241125) {
+  const key = rgb.join();
+  if (graniteCache.has(key)) return graniteCache.get(key);
+  const [c, g] = canvas(256, 256);
+  let s = seed;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  for (let row = 0; row < 4; row++) for (let col = -1; col < 3; col++) {
+    const v = Math.round((rnd() - 0.5) * 16);
+    g.fillStyle = `rgb(${rgb[0] + v},${rgb[1] + v},${rgb[2] + v})`;
+    g.fillRect(col * 128 + (row % 2) * 64, row * 64, 128, 64);
+  }
+  for (let i = 0; i < 3200; i++) {
+    g.fillStyle = `rgba(${rnd() < 0.5 ? '70,44,36' : '240,220,206'},${0.05 + rnd() * 0.12})`;
+    g.fillRect(rnd() * 256, rnd() * 256, 1, 1);
+  }
+  g.strokeStyle = 'rgba(84,56,47,0.5)'; g.lineWidth = 1.5;
+  for (let y = 0; y <= 256; y += 64) { g.beginPath(); g.moveTo(0, y); g.lineTo(256, y); g.stroke(); }
+  for (let row = 0; row < 4; row++) for (let x = (row % 2) * 64; x <= 256; x += 128) {
+    g.beginPath(); g.moveTo(x, row * 64); g.lineTo(x, row * 64 + 64); g.stroke();
+  }
+  const t = tex(c, { repeat: true });
+  graniteCache.set(key, t);
+  return t;
+}
+
+// 立面构件工具箱：几何按材质合并（bins: 材质 -> 几何列表），并提供按立面坐标放置的辅助函数。
+// 立面坐标 (t 沿立面, y 高, o 向外凸出)。
+function facadeKit(W, D, bins, { win, bar }) {
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+  const v3 = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+  const put = (geo, mat, x = 0, y = 0, z = 0, ry = 0, rz = 0, rx = 0) => {
+    const g = geo.index ? geo.toNonIndexed() : geo;
+    e.set(rx, ry, rz, 'YZX');
+    g.applyMatrix4(m4.compose(v3.set(x, y, z), q.setFromEuler(e), one));
+    // 平面用于贴字牌，保留原有 0-1 UV；其余按石材尺度投影
+    if (geo.type !== 'PlaneGeometry') stoneUV(g);
+    (bins.get(mat) || bins.set(mat, []).get(mat)).push(g);
+  };
+  const box = (mat, w, h, d, x, y, z, ry = 0, rz = 0, rx = 0) =>
+    put(new THREE.BoxGeometry(w, h, d), mat, x, y, z, ry, rz, rx);
+  const ew = (f) => f === 'E' || f === 'W';
+  const FACE = {
+    S: { rot: 0, at: (t, y, o) => [t, y, D / 2 + o] },
+    N: { rot: Math.PI, at: (t, y, o) => [-t, y, -D / 2 - o] },
+    E: { rot: Math.PI / 2, at: (t, y, o) => [W / 2 + o, y, t] },
+    W: { rot: -Math.PI / 2, at: (t, y, o) => [-W / 2 - o, y, t] },
+  };
+  const panel = (f, t, geo, mat, y = 0, o = 0, rz = 0) => {
+    const [x, yy, z] = FACE[f].at(t, y, o); put(geo, mat, x, yy, z, FACE[f].rot, rz);
+  };
+  // 贴在立面上的板：len 沿立面，h 高，th 向外厚度，o 为厚度中心的外凸量
+  const strip = (f, mat, t, len, y, h, th, o) => {
+    const [x, yy, z] = FACE[f].at(t, y, o);
+    box(mat, ew(f) ? th : len, h, ew(f) ? len : th, x, yy, z);
+  };
+  const archShape = (w, h0) => {
+    const s = new THREE.Shape(), r = w / 2;
+    s.moveTo(-r, 0); s.lineTo(r, 0); s.lineTo(r, h0); s.absarc(0, h0, r, 0, Math.PI, false); s.closePath();
+    return s;
+  };
+  const archRing = (w, h0, bd, depth) => {
+    const s = archShape(w + 2 * bd, h0), r = w / 2, hole = new THREE.Path();
+    hole.moveTo(-r, 0); hole.lineTo(-r, h0); hole.absarc(0, h0, r, Math.PI, 0, true); hole.lineTo(r, 0); hole.closePath();
+    s.holes.push(hole);
+    return new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: 18 });
+  };
+  const rectShape = (w, h) => {
+    const s = new THREE.Shape();
+    s.moveTo(-w / 2, 0); s.lineTo(w / 2, 0); s.lineTo(w / 2, h); s.lineTo(-w / 2, h); s.closePath();
+    return s;
+  };
+  const rectRing = (w, h, bd, depth) => {
+    const s = rectShape(w + 2 * bd, h + 2 * bd);
+    const hole = new THREE.Path(), r = w / 2;
+    hole.moveTo(r, 0); hole.lineTo(r, h); hole.lineTo(-r, h); hole.lineTo(-r, 0); hole.closePath();
+    s.holes.push(hole);
+    const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false }); g.translate(0, -bd, 0);
+    return g;
+  };
+  // 拱窗：深色玻璃 + 外凸券洞 + 竖向窗棂
+  const archWin = (f, t, w, h0, y, rim, bd, n, o = 0) => {
+    panel(f, t, new THREE.ShapeGeometry(archShape(w, h0), 18), win, y, o + 0.03);
+    panel(f, t, archRing(w, h0, bd, 0.26), rim, y, o - 0.02);
+    const r = w / 2;
+    for (let k = 1; k < n; k++) {
+      const dx = -r + (k * w) / n, hh = h0 + Math.sqrt(Math.max(0, r * r - dx * dx));
+      strip(f, bar, t + dx, 0.07, y + hh / 2, hh, 0.07, o + 0.09);
+    }
+    strip(f, bar, t, w - 0.1, y + h0, 0.08, 0.07, o + 0.09);
+  };
+  // 方窗：深色玻璃 + 外凸窗套 + 横档
+  const rectWin = (f, t, w, h, y, rim, bd = 0.25, o = 0) => {
+    panel(f, t, new THREE.ShapeGeometry(rectShape(w, h)), win, y, o + 0.03);
+    panel(f, t, rectRing(w, h, bd, 0.22), rim, y, o - 0.02);
+    strip(f, bar, t, w, y + h * 0.62, 0.07, 0.05, o + 0.08);
+  };
+  return { put, box, ew, FACE, panel, strip, archShape, archRing, rectShape, rectRing, archWin, rectWin };
+}
+
+// 合并各材质几何并加上屋面，得到建筑外壳。
+function finishShell(shell, bins, W, D, H, u, roofMat = clipMat({ map: roofTexture('flat'), roughness: 0.9 }, u.roofClip)) {
+  for (const [mat, geos] of bins) {
+    const mesh = new THREE.Mesh(mergeGeometries(geos, false), mat);
+    mesh.castShadow = !mat.transparent; mesh.receiveShadow = true;
+    shell.add(mesh);
+  }
+  const roof = new THREE.Mesh(facadeBox(W - 0.4, D - 0.4, 0.2), roofMat);
+  roof.position.y = H; roof.castShadow = true; roof.receiveShadow = true;
+  shell.add(roof);
+  return shell;
+}
+
+// 行政楼（B-3）按实景重建：通体棕粉色花岗岩，石壁柱把立面竖分成开间；
+// 底层浅拱龛内并列小拱窗与百叶、二层方窗下带百叶、三层通敞凉廊（白色背墙 + 金属栏杆），
+// 东立面（面向食堂）中央为四联小拱玻璃门、红色 LED 屏与校名校徽，屋顶沿檐口一排玻璃采光棚。
+function buildAdmin(b, p, u, U) {
+  const W = p.w, D = p.d, F1 = b.gf, F2 = b.gf + b.fh, H = b.height, F3 = H - F2;
+  const shell = new THREE.Group();
+  const fa = (params, extra) => clipMat(params, u.faClip, extra);
+  const map = graniteTexture([152, 118, 108], 7);
+  const stone = fa({ map, roughness: 0.78 });
+  const stoneShade = fa({ map, color: 0xc6b6b0, roughness: 0.9 });
+  const stoneLight = fa({ map, color: 0xe4d8d2, roughness: 0.8 });
+  const white = fa({ color: 0xe9e6df, roughness: 0.9 });
+  const frame = fa({ color: 0x45444a, roughness: 0.45, metalness: 0.35 });
+  const louver = fa({ color: 0x8b8a8e, roughness: 0.55, metalness: 0.45 });
+  const dark = fa({ color: 0x1f1c1c, roughness: 1 });
+  const win = fa({ color: 0x2c3a44, roughness: 0.18, metalness: 0.4, emissive: 0xffd08a, emissiveIntensity: 0.9 }, { night: U.night, lit: u.lit });
+  const railM = fa({ color: 0xb9bcbf, roughness: 0.35, metalness: 0.7 });
+  const step = fa({ color: 0xd2cbc0, roughness: 0.9 });
+  const gold = fa({ color: 0xd3a747, roughness: 0.35, metalness: 0.7 });
+  const stoneR = clipMat({ map, roughness: 0.8 }, u.roofClip);
+  const glassR = clipMat({ color: 0xa9ccd6, roughness: 0.08, metalness: 0.2, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide }, u.roofClip);
+  const steelR = clipMat({ color: 0x555d60, roughness: 0.4, metalness: 0.65 }, u.roofClip);
+  const ledTex = bannerTexture('福州软件职业技术学院', '#2a0606', '#ff3226');
+  const led = fa({ map: ledTex, emissive: 0xffffff, emissiveMap: ledTex, emissiveIntensity: 1.3 });
+
+  const bins = new Map();
+  const K = facadeKit(W, D, bins, { win, bar: frame });
+  const { put, box, panel, strip, ew, FACE, rectShape, rectRing, archShape } = K;
+  // 深框玻璃窗：mull 格
+  const winBox = (f, t, w, h, y, mull, o = 0, fr = frame) => {
+    panel(f, t, new THREE.ShapeGeometry(rectShape(w, h)), win, y, o + 0.03);
+    panel(f, t, rectRing(w, h, 0.16, 0.2), fr, y, o - 0.02);
+    for (let k = 1; k < mull; k++) strip(f, fr, t - w / 2 + (k * w) / mull, 0.1, y + h / 2, h, 0.08, o + 0.1);
+    strip(f, fr, t, w, y + h * 0.72, 0.08, 0.08, o + 0.1);
+  };
+  // 百叶格栅板
+  const louvers = (f, t, w, h, y, o = 0) => {
+    panel(f, t, new THREE.ShapeGeometry(rectShape(w, h)), dark, y, o + 0.03);
+    panel(f, t, rectRing(w, h, 0.1, 0.16), frame, y, o - 0.02);
+    for (let yy = y + 0.12; yy < y + h - 0.06; yy += 0.19) strip(f, louver, t, w - 0.1, yy, 0.06, 0.14, o + 0.09);
+  };
+  // 浅弧拱（弧形砖拱龛）
+  const segArch = (w, h0, ry) => {
+    const s = new THREE.Shape(), r = w / 2;
+    s.moveTo(-r, 0); s.lineTo(r, 0); s.lineTo(r, h0); s.absellipse(0, h0, r, ry, 0, Math.PI, false); s.closePath();
+    return s;
+  };
+  const segRing = (w, h0, ry, bd, depth) => {
+    const s = segArch(w + 2 * bd, h0, ry + bd), r = w / 2, hole = new THREE.Path();
+    hole.moveTo(-r, 0); hole.lineTo(-r, h0); hole.absellipse(0, h0, r, ry, Math.PI, 0, true); hole.lineTo(r, 0); hole.closePath();
+    s.holes.push(hole);
+    return new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false, curveSegments: 24 });
+  };
+
+  // ---- 主体：下部两层整石体量，三层内退成凉廊，壁柱与四角通到檐口
+  const rec = 2.2, pw = 1.8, em = 1.9, y3 = (F2 + H) / 2;
+  box(stone, W, F2, D, 0, F2 / 2, 0);
+  box(white, W - 2 * rec, F3, D - 2 * rec, 0, y3, 0);
+  const bwOf = (L, n) => (L - 2 * em - (n - 1) * pw) / n;
+  const centres = (L, n) => Array.from({ length: n }, (_, i) => -L / 2 + em + bwOf(L, n) * (i + 0.5) + i * pw);
+  const piers = (L, n) => centres(L, n).slice(0, -1).map((c, i) => c + (bwOf(L, n) + pw) / 2);
+  for (const t of piers(D, 5)) for (const sx of [-1, 1]) box(stone, rec, F3, pw, sx * (W / 2 - rec / 2), y3, t);
+  for (const t of piers(W, 3)) for (const sz of [-1, 1]) box(stone, pw, F3, rec, t, y3, sz * (D / 2 - rec / 2));
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    box(stone, rec, F3, em, sx * (W / 2 - rec / 2), y3, sz * (D / 2 - em / 2));
+    box(stone, em, F3, rec, sx * (W / 2 - em / 2), y3, sz * (D / 2 - rec / 2));
+    box(stone, rec, F3, rec, sx * (W / 2 - rec / 2), y3, sz * (D / 2 - rec / 2));
+  }
+  // 基座
+  box(stoneShade, W + 0.5, 0.45, D + 0.5, 0, 0.225, 0);
+
+  for (const f of ['E', 'W', 'N', 'S']) {
+    const L = ew(f) ? D : W, n = ew(f) ? 5 : 3, mid = (n - 1) / 2, bw = bwOf(L, n);
+    // 壁柱浅浮雕竖带
+    for (const t of piers(L, n)) strip(f, stoneLight, t, pw + 0.3, (H + 0.45) / 2, H - 0.45, 0.5, 0.12);
+    centres(L, n).forEach((t, i) => {
+      // 三层凉廊：白色背墙开门窗洞，外沿金属栏杆
+      for (const [dx, w] of [[-2.5, 1.2], [0.5, 1.1], [2.8, 1.2]]) winBox(f, t + dx, w, 2.7, F2 + 0.02, 1, -rec, white);
+      const a = t - bw / 2 + 0.2, c = t + bw / 2 - 0.2;
+      for (const y of [F2 + 1.1, F2 + 0.75, F2 + 0.4]) strip(f, railM, t, c - a, y, 0.06, 0.06, -0.25);
+      for (let x = a; x <= c + 0.01; x += 0.2) strip(f, railM, x, 0.04, F2 + 0.6, 1.1, 0.04, -0.25);
+      // 二层：中央开间整幅宽窗，其余开间两樘方窗、窗下百叶
+      if (i === mid) winBox(f, t, Math.min(7.0, bw - 1.0), 3.2, F1 + 0.7, 4, 0, white);
+      else for (const dx of [-bw * 0.215, bw * 0.215]) {
+        const ww = Math.min(2.9, bw * 0.3);
+        winBox(f, t + dx, ww, 2.6, F1 + 2.2, 2);
+        louvers(f, t + dx, ww, 1.2, F1 + 0.8);
+      }
+      // 底层：浅拱龛内两樘小拱窗 + 百叶；东立面中央为入口
+      if (f === 'E' && i === mid) {
+        for (let k = 0; k < 4; k++) {
+          const dx = (k - 1.5) * 1.66;
+          panel(f, t + dx, new THREE.ShapeGeometry(archShape(1.5, 2.3), 16), win, 0.45, 0.03);
+          panel(f, t + dx, K.archRing(1.5, 2.3, 0.12, 0.16), frame, 0.45, -0.02);
+          strip(f, frame, t + dx, 0.08, 1.95, 2.9, 0.05, 0.1);
+        }
+        panel(f, t, new THREE.PlaneGeometry(6.4, 0.8), led, 4.7, 0.1);
+        // 校名与校徽：字牌画布为 1024×96、字号 60px，按 0.5m 字宽换算平面尺寸
+        // （东立面沿立面方向 t 朝南，字位按 t 取相反符号）
+        for (const [txt, dx] of [['福州软件', 1.71], ['职业技术学院', -2.21]]) {
+          panel(f, t + dx, new THREE.PlaneGeometry(8.53, 0.8), fa({ map: bannerTexture(txt, '#98766c', '#e0b24c'), roughness: 0.5, metalness: 0.3 }), 9.95, 0.06);
+        }
+        panel(f, t, new THREE.CircleGeometry(0.46, 24), gold, 9.95, 0.07);
+        for (let k = 0; k < 3; k++) strip(f, step, t, 9.6 - k * 0.5, 0.075 * (k + 1), 0.15 * (k + 1), 0.4, 0.85 - k * 0.2);
+      } else {
+        const aw = Math.min(8.2, bw - 1.0);
+        panel(f, t, new THREE.ShapeGeometry(segArch(aw, 2.3, 0.8), 24), stoneShade, 0.45, 0.03);
+        panel(f, t, segRing(aw, 2.3, 0.8, 0.35, 0.3), stone, 0.45, -0.02);
+        for (const dx of [-aw * 0.185, aw * 0.185]) {
+          K.archWin(f, t + dx, 1.2, 1.5, 2.0, frame, 0.1, 1, 0.1);
+          louvers(f, t + dx, 1.2, 1.25, 0.62, 0.1);
+        }
+      }
+    });
+    // 檐口与女儿墙
+    strip(f, stoneLight, 0, L + 1.6, H - 0.35, 0.7, 1.1, 0.25);
+    strip(f, stoneR, 0, L + 1.0, H + 0.5, 1.0, 0.6, -0.05);
+    strip(f, stoneR, 0, L + 1.2, H + 1.03, 0.14, 0.9, 0.05);
+    // 屋顶玻璃采光棚：沿檐口一排单坡玻璃，外低内高
+    const run = 2.4, rise = 1.3, sl = Math.hypot(run, rise), ang = Math.atan2(rise, run);
+    const h = ew(f) ? L - 2 : W - 7.6, rot = ew(f) ? [0, f === 'E' ? -ang : ang, 0] : [f === 'S' ? ang : -ang, 0, 0];
+    for (let x = -h / 2 + 1.1; x <= h / 2 - 1.1 + 0.01; x += 2.5) {
+      const [px, py, pz] = FACE[f].at(x, H + 0.3 + rise / 2, -(0.9 + run / 2));
+      put(new THREE.BoxGeometry(ew(f) ? sl : 2.2, 0.08, ew(f) ? 2.2 : sl), glassR, px, py, pz, 0, rot[1], rot[0]);
+      put(new THREE.BoxGeometry(ew(f) ? sl : 0.12, 0.12, ew(f) ? 0.12 : sl), steelR, px, py + 0.06, pz, 0, rot[1], rot[0]);
+      const [qx, qy, qz] = FACE[f].at(x - 1.1, H + 0.25 + rise / 2, -(0.9 + run));
+      box(steelR, 0.1, rise + 0.1, 0.1, qx, qy, qz);
+    }
+    const [lx, ly, lz] = FACE[f].at(0, H + 0.26, -0.92), [hx, hy, hz] = FACE[f].at(0, H + 0.25 + rise + 0.05, -(0.9 + run));
+    box(steelR, ew(f) ? 0.16 : h, 0.16, ew(f) ? h : 0.16, lx, ly, lz);
+    box(steelR, ew(f) ? 0.16 : h, 0.16, ew(f) ? h : 0.16, hx, hy, hz);
+  }
+  return finishShell(shell, bins, W, D, H, u, clipMat({ color: 0xb5aea4, roughness: 0.95 }, u.roofClip));
+}
+
+// 一、二号宿舍（B-2-1 / B-2-2）之间的入口厅：按实景为两层棕粉色花岗岩小楼，
+// 中央玻璃门带金属雨篷、两侧竖向凹槽壁柱、成排齿饰，顶部出挑金属檐板，后面退台小阁楼。
+function buildDormLink(b, p, u, U) {
+  const W = p.w, D = p.d, F1 = b.gf, H = b.height;
+  const shell = new THREE.Group();
+  const fa = (params, extra) => clipMat(params, u.faClip, extra);
+  const map = graniteTexture([152, 118, 108], 7);
+  const stone = fa({ map, roughness: 0.78 });
+  const stoneShade = fa({ map, color: 0xc6b6b0, roughness: 0.9 });
+  const stoneLight = fa({ map, color: 0xe4d8d2, roughness: 0.8 });
+  const frame = fa({ color: 0x3a3a3e, roughness: 0.45, metalness: 0.4 });
+  const lite = fa({ color: 0xd9d6cc, roughness: 0.5, metalness: 0.2 });
+  const louver = fa({ color: 0x8b8a8e, roughness: 0.55, metalness: 0.45 });
+  const dark = fa({ color: 0x1f1c1c, roughness: 1 });
+  const win = fa({ color: 0x2c3a44, roughness: 0.18, metalness: 0.4, emissive: 0xffd08a, emissiveIntensity: 0.9 }, { night: U.night, lit: u.lit });
+  const slabR = clipMat({ color: 0xbfc3c5, roughness: 0.5, metalness: 0.45 }, u.roofClip);
+  const lipR = clipMat({ color: 0x3b3e42, roughness: 0.6, metalness: 0.3 }, u.roofClip);
+  const stoneR = clipMat({ map, roughness: 0.8 }, u.roofClip);
+  const lightR = clipMat({ map, color: 0xe4d8d2, roughness: 0.8 }, u.roofClip);
+
+  const bins = new Map();
+  const K = facadeKit(W, D, bins, { win, bar: frame });
+  const { box, panel, strip, rectShape, rectRing, archRing } = K;
+  const winBox = (f, t, w, h, y, mull, o = 0, fr = frame) => {
+    panel(f, t, new THREE.ShapeGeometry(rectShape(w, h)), win, y, o + 0.03);
+    panel(f, t, rectRing(w, h, 0.12, 0.18), fr, y, o - 0.02);
+    for (let k = 1; k < mull; k++) strip(f, fr, t - w / 2 + (k * w) / mull, 0.07, y + h / 2, h, 0.07, o + 0.09);
+    strip(f, fr, t, w, y + h * 0.78, 0.07, 0.07, o + 0.09);
+  };
+  const grille = (f, t, w, h, y, o = 0) => {
+    panel(f, t, new THREE.ShapeGeometry(rectShape(w, h)), dark, y, o + 0.03);
+    panel(f, t, rectRing(w, h, 0.08, 0.14), frame, y, o - 0.02);
+    for (let yy = y + 0.1; yy < y + h - 0.05; yy += 0.17) strip(f, louver, t, w - 0.08, yy, 0.05, 0.12, o + 0.08);
+  };
+  const dentils = (f, t0, t1, y) => {
+    for (let t = t0; t <= t1 + 0.01; t += 0.42) strip(f, stoneLight, t, 0.22, y, 0.28, 0.24, 0.1);
+  };
+
+  // ---- 主体与基座
+  box(stone, W, H, D, 0, H / 2, 0);
+  box(stoneShade, W + 0.3, 0.35, D + 0.3, 0, 0.175, 0);
+  // 开间（自中线向外）：中央 4.6 宽 | 凹槽壁柱 | 窄窗开间 | 外侧素面壁柱
+  const pierT = 3.1, winT = 4.4, outT = W / 2 - 0.69;
+  for (const [f, front] of [['S', true], ['N', false]]) {
+    // 中央：玻璃门、齿饰带、带拱形花饰的宽窗
+    winBox(f, 0, 3.4, 3.0, 0.35, 4);
+    if (front) {
+      box(frame, 5.2, 0.2, 1.7, 0, 3.78, D / 2 + 0.75);
+      panel(f, 2.06, new THREE.PlaneGeometry(0.44, 0.165), fa({ map: bannerTexture('学生宿舍', '#efe6d2', '#5a2a22'), roughness: 0.6 }), 3.3, 0.06);
+    }
+    dentils(f, -2.2, 2.2, F1 + 0.05);
+    winBox(f, 0, 4.0, 2.3, 5.2, 3, 0, lite);
+    for (const sx of [-1, 1]) panel(f, sx * 0.95, archRing(1.3, 0.9, 0.07, 0.07), lite, 5.3, 0.08);
+    dentils(f, -2.2, 2.2, H - 0.55);
+    // 凹槽壁柱：一排竖向肋条，上下带柱头柱础
+    for (const sx of [-1, 1]) {
+      for (let k = -2; k <= 2; k++) strip(f, stoneLight, sx * pierT + k * 0.28, 0.14, 4.0, 7.0, 0.18, 0.08);
+      strip(f, stoneLight, sx * pierT, 1.74, H - 0.6, 0.3, 0.32, 0.12);
+      strip(f, stoneLight, sx * pierT, 1.74, 0.6, 0.5, 0.32, 0.12);
+      // 窄窗开间：上下两樘深框窗，窗下装饰格栅
+      winBox(f, sx * winT, 1.0, 2.0, 2.2, 1);
+      grille(f, sx * winT, 1.0, 1.3, 0.75);
+      winBox(f, sx * winT, 1.0, 1.9, 5.4, 1);
+      grille(f, sx * winT, 1.0, 0.7, 4.5);
+      // 外侧素面壁柱柱头
+      strip(f, stoneLight, sx * outT, 1.3, H - 0.6, 0.3, 0.3, 0.1);
+    }
+  }
+  // ---- 出挑金属檐板（上沿深色压边）与后退的小阁楼
+  box(slabR, W + 2.2, 0.35, D + 2.2, 0, H + 0.175, 0);
+  box(lipR, W + 1.9, 0.25, D + 1.9, 0, H + 0.475, 0);
+  box(stoneR, W - 2.4, 1.0, D - 2.0, 0, H + 1.1, -0.2);
+  return finishShell(shell, bins, W, D, H, u, clipMat({ color: 0xb5aea4, roughness: 0.95 }, u.roofClip));
+}
+
+// 产业园玻璃幕墙下的蓝白浪山插画（带电路纹样、吉祥物小象和彩色立体字），画布对应整面幕墙下部。
+let muralMap = null;
+function muralTexture() {
+  if (muralMap) return muralMap;
+  const MW = 4096, MH = 192;
+  const [c, g] = canvas(MW, MH);
+  g.fillStyle = '#2b3b45'; g.fillRect(0, 0, MW, MH);
+  const scene = (x0, x1, elephant) => {
+    const w = x1 - x0, X = (f) => x0 + w * f;
+    // 白色大浪与浅蓝水纹
+    const wave = (col, yb, amp, ph) => {
+      g.fillStyle = col; g.beginPath(); g.moveTo(x0, MH);
+      for (let x = x0; x <= x1; x += 16) g.lineTo(x, yb - amp * Math.sin(((x - x0) / w) * Math.PI * 2.2 + ph) - amp * 0.4 * Math.sin(((x - x0) / w) * 9));
+      g.lineTo(x1, MH); g.closePath(); g.fill();
+    };
+    wave('#eef4f8', 128, 14, 0.6); wave('#a9d6ee', 150, 10, 2.1); wave('#5fa6d6', 168, 8, 4);
+    // 深蓝山峦
+    const peak = (f, h, col) => {
+      const px = X(f); g.fillStyle = col; g.beginPath(); g.moveTo(px - h * 0.75, 186); g.lineTo(px, 186 - h); g.lineTo(px + h * 0.75, 186); g.closePath(); g.fill();
+      g.fillStyle = 'rgba(255,255,255,0.22)'; g.beginPath(); g.moveTo(px, 186 - h); g.lineTo(px + h * 0.3, 186 - h * 0.6); g.lineTo(px, 186 - h * 0.6); g.closePath(); g.fill();
+    };
+    if (elephant) { peak(0.2, 118, '#1d3f7a'); peak(0.42, 84, '#2f5aa3'); peak(0.62, 132, '#1d3f7a'); peak(0.84, 96, '#2f5aa3'); }
+    else { peak(0.12, 96, '#2f5aa3'); peak(0.33, 134, '#1d3f7a'); peak(0.55, 110, '#2f5aa3'); peak(0.8, 142, '#1d3f7a'); }
+    // 电路纹样与星点
+    g.strokeStyle = 'rgba(170,215,245,0.8)'; g.lineWidth = 3;
+    for (let k = 0; k < 14; k++) {
+      const sx = X(((k * 0.371) % 1)), sy = 18 + ((k * 53) % 70), ex = sx + 60 + ((k * 29) % 90), ey = sy + 22 + ((k * 17) % 30);
+      g.beginPath(); g.moveTo(sx, sy); g.lineTo(ex, sy); g.lineTo(ex, ey); g.stroke();
+      g.fillStyle = '#cfe8f8'; g.beginPath(); g.arc(sx, sy, 4, 0, Math.PI * 2); g.fill(); g.beginPath(); g.arc(ex, ey, 4, 0, Math.PI * 2); g.fill();
+    }
+    g.fillStyle = '#ffffff';
+    for (let k = 0; k < 9; k++) {
+      const sx = X((k * 0.137 + 0.05) % 1), sy = 14 + ((k * 41) % 110), r = 5 + (k % 3) * 2;
+      g.beginPath(); g.moveTo(sx, sy - r); g.lineTo(sx + r * 0.3, sy - r * 0.3); g.lineTo(sx + r, sy); g.lineTo(sx + r * 0.3, sy + r * 0.3); g.lineTo(sx, sy + r); g.lineTo(sx - r * 0.3, sy + r * 0.3); g.lineTo(sx - r, sy); g.lineTo(sx - r * 0.3, sy - r * 0.3); g.closePath(); g.fill();
+    }
+    // 吉祥物：白色小象 + 金冠
+    if (elephant) {
+      const ex = X(0.5), ey = 112, k = 1.05;
+      g.save(); g.translate(ex, ey); g.scale(k, k);
+      g.fillStyle = '#ffffff'; g.beginPath(); g.ellipse(-6, 8, 40, 32, 0, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.arc(30, -8, 27, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = '#ffffff'; g.lineWidth = 13; g.lineCap = 'round'; g.beginPath(); g.moveTo(52, 2); g.quadraticCurveTo(70, 22, 58, 48); g.stroke();
+      g.fillStyle = '#cfe3f2'; g.beginPath(); g.ellipse(12, -2, 15, 21, -0.3, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#ffffff'; g.fillRect(-30, 30, 12, 24); g.fillRect(6, 32, 12, 22);
+      g.fillStyle = '#1b2a44'; g.beginPath(); g.arc(38, -14, 3.6, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#f08a8a'; g.beginPath(); g.ellipse(48, 0, 6, 4, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#f2c230'; g.beginPath(); g.moveTo(14, -38); g.lineTo(20, -58); g.lineTo(28, -44); g.lineTo(35, -62); g.lineTo(42, -44); g.lineTo(50, -58); g.lineTo(54, -36); g.closePath(); g.fill();
+      g.restore();
+    }
+  };
+  scene(0, MW * 0.47, false); scene(MW * 0.53, MW, true);
+  // 彩色立体字：元宇宙电商产业园（位于中央门斗左侧）
+  const word = '元宇宙电商产业园', cols = ['#d8322b', '#e8b021', '#2d6fd1', '#2aa06a', '#8a4cc2', '#2d6fd1', '#c9379a', '#d8322b'];
+  g.font = "bold 88px 'Microsoft YaHei', 'PingFang SC', sans-serif"; g.textBaseline = 'middle'; g.textAlign = 'center';
+  [...word].forEach((ch, i) => {
+    const cx = MW * 0.215 + i * 92, cy = 132, col = cols[i % cols.length];
+    g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillText(ch, cx + 5, cy + 6);
+    g.fillStyle = col; g.fillText(ch, cx, cy);
+  });
+  muralMap = tex(c);
+  return muralMap;
+}
+
+// 福船后方的产业园门厅（原“二楼平台”）：按实景为通高玻璃幕墙 + 上层米色石材、屋顶露台金属栏杆，
+// 幕墙下部贴蓝白浪山插画与彩色立体字，中央深色门斗，屋顶露台。
+function buildPodium(b, p, u, U) {
+  const W = p.w, D = p.d, F1 = b.gf, H = b.height;
+  const shell = new THREE.Group();
+  const fa = (params, extra) => clipMat(params, u.faClip, extra);
+  const gl = fa({ color: 0x2b3b45, roughness: 0.12, metalness: 0.55, emissive: 0xffe2b0, emissiveIntensity: 0.55 }, { night: U.night, lit: u.lit });
+  const mull = fa({ color: 0x2a2c2f, roughness: 0.45, metalness: 0.5 });
+  const dark = fa({ color: 0x1c1d1f, roughness: 0.6, metalness: 0.3 });
+  const win = fa({ color: 0x2c3a44, roughness: 0.18, metalness: 0.4, emissive: 0xffd08a, emissiveIntensity: 0.9 }, { night: U.night, lit: u.lit });
+  const stone = fa({ map: graniteTexture([216, 207, 186], 11), roughness: 0.85 });
+  const rail = fa({ color: 0xc3c7ca, roughness: 0.35, metalness: 0.7 });
+  const railR = clipMat({ color: 0xc3c7ca, roughness: 0.35, metalness: 0.7 }, u.roofClip);
+  const mural = fa({ map: muralTexture(), roughness: 0.35, metalness: 0.1 });
+
+  const bins = new Map();
+  const K = facadeKit(W, D, bins, { win, bar: mull });
+  const { put, box, strip } = K;
+
+  // ---- 下层玻璃幕墙、顶部深色金属压顶、上层米色石材
+  box(gl, W, F1, D, 0, F1 / 2, 0);
+  box(mull, W + 0.3, 0.9, D + 0.3, 0, F1 - 0.2, 0);
+  box(stone, W, H - F1, D, 0, (F1 + H) / 2, 0);
+  // 幕墙竖挺与横档（东西两面）
+  for (const sx of [-1, 1]) {
+    for (let z = -D / 2 + 0.75; z < D / 2; z += 1.5) box(mull, 0.12, F1 - 0.6, 0.14, sx * (W / 2 + 0.05), (F1 - 0.6) / 2, z);
+    for (const y of [0.3, 1.8, 3.4, 4.65]) box(mull, 0.12, 0.1, D, sx * (W / 2 + 0.05), y, 0);
+  }
+  // 东立面（面向福船）：幕墙下部插画、中央门斗
+  put(new THREE.PlaneGeometry(D - 0.5, 3.25), mural, W / 2 + 0.04, 1.95, 0, Math.PI / 2);
+  box(dark, 1.5, 3.9, 6.6, W / 2 + 0.72, 1.95, 0);
+  box(gl, 0.1, 3.4, 5.8, W / 2 + 1.5, 1.75, 0);
+  for (const z of [-1.9, 0, 1.9]) box(mull, 0.08, 3.4, 0.08, W / 2 + 1.56, 1.75, z);
+  // 西立面：上层一排深色窗
+  for (let z = -D / 2 + 2.4; z < D / 2 - 2; z += 3.2) strip('W', win, z, 2.0, F1 + 1.9, 1.5, 0.06, 0.03);
+  // ---- 屋顶露台金属栏杆（南翼只在临宿舍的南面设栏杆，其余三面压在主体屋面下）
+  const railLen = { E: D, W: D, N: W, S: W };
+  for (const f of b.id === 'podium_s' ? ['S'] : ['E', 'W', 'N', 'S']) {
+    for (const y of [H + 0.55, H + 1.1]) strip(f, railR, 0, railLen[f], y, 0.06, 0.06, -0.12);
+    for (let t = -railLen[f] / 2; t <= railLen[f] / 2 + 0.01; t += 1.6) strip(f, railR, t, 0.07, H + 0.55, 1.1, 0.07, -0.12);
+  }
+  return finishShell(shell, bins, W, D, H, u, clipMat({ map: roofTexture('deck'), roughness: 0.9 }, u.roofClip));
+}
+
+// 食堂（B-1）按实景重建：下部两层粉色花岗岩、三层米黄墙身、平屋顶 + 西立面低缓山花山墙。
+// 西立面（面向行政楼）：中央粉石门楼、两层通高窗、带横条窗的两翼；
+// 东立面（接风雨长廊）：底层大拱窗、二层开敞外廊、三层高窄拱窗，交接处包两层玻璃厅。
+function buildCanteen(b, p, u, U) {
+  const W = p.w, D = p.d, F1 = b.gf, F2 = b.gf + b.fh, H = b.height;
+  const shell = new THREE.Group();
+  const fa = (params, extra) => clipMat(params, u.faClip, extra);
+  const pink = fa({ map: graniteTexture(), roughness: 0.88 });
+  const pinkDark = fa({ color: 0x8a6257, roughness: 0.92 });
+  const cream = fa({ color: 0xdccfa4, roughness: 0.9 });
+  const trim = fa({ color: 0xe9dfbd, roughness: 0.8 });
+  const dark = fa({ color: 0x241c19, roughness: 1 });
+  const win = fa({ color: 0x31424a, roughness: 0.2, metalness: 0.35, emissive: 0xffc98a, emissiveIntensity: 0.9 }, { night: U.night, lit: u.lit });
+  const bar = fa({ color: 0x8f8a80, roughness: 0.5, metalness: 0.4 });
+  const rail = fa({ color: 0x3c3a36, roughness: 0.5, metalness: 0.5 });
+  const steel = fa({ color: 0x596466, roughness: 0.4, metalness: 0.65 });
+  const glass = fa({ color: 0xc4e2ea, roughness: 0.06, metalness: 0.15, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide });
+  const floor = fa({ color: 0xcfc6b4, roughness: 0.9 });
+
+  // 同材质几何合并成一个网格，减少绘制调用。
+  const bins = new Map();
+  const { put, box, panel, strip, archShape, archRing, archWin, rectWin, FACE } = facadeKit(W, D, bins, { win, bar });
+  const ew = (f) => f === 'E' || f === 'W';
+  // 小方通风孔：带小雨棚和窗台
+  const vent = (f, t, y) => {
+    strip(f, dark, t, 0.8, y, 0.8, 0.06, 0.03);
+    strip(f, trim, t, 1.3, y + 0.52, 0.16, 0.5, 0.2);
+    strip(f, trim, t, 1.2, y - 0.5, 0.1, 0.3, 0.12);
+  };
+
+  // ---- 主体：两层粉石、三层米黄；东立面二层内退形成外廊
+  const rec = 2.8, pier = 3.4;
+  box(pink, W, F1, D, 0, F1 / 2, 0);
+  box(pink, W - rec, F2 - F1, D, -rec / 2, (F1 + F2) / 2, 0);
+  for (const sz of [-1, 1]) box(pink, rec, F2 - F1, pier, (W - rec) / 2, (F1 + F2) / 2, sz * (D / 2 - pier / 2));
+  box(cream, W, H - F2, D, 0, (F2 + H) / 2, 0);
+
+  // 玻璃厅范围（包住长廊与食堂的交接段）
+  const hall = { x0: W / 2 - 0.3, x1: W / 2 + 9.2, z0: -5.6, z1: 4.5, r: 1.8, h: 13.4 };
+
+  // ---- 南北立面：底层拱窗、二层带雨棚的竖向凹龛、三层拱窗
+  for (const f of ['N', 'S']) {
+    for (let k = 0; k < 11; k++) {
+      const t = -31 + k * 6.2;
+      archWin(f, t, 4.6, 1.8, 0.5, pinkDark, 0.3, 5);
+      strip(f, dark, t, 1.5, F1 + 2.6, 3.7, 0.06, 0.03);
+      strip(f, trim, t, 2.1, F1 + 4.62, 0.2, 0.5, 0.2);
+    }
+    for (let k = 0; k < 15; k++) {
+      const t = -30.8 + k * 4.4;
+      archWin(f, t, 2.0, 2.7, F2 + 1, trim, 0.22, 3);
+      if (k % 2 === 0 && k < 14) vent(f, t + 2.2, F2 + 3);
+    }
+    strip(f, trim, 0, W + 0.6, F1, 0.5, 0.4, 0.12);
+    strip(f, trim, 0, W + 0.6, F2, 0.7, 0.5, 0.15);
+  }
+
+  // ---- 东立面：底层大拱窗、三层高窄拱窗
+  const gl = D / 2 - pier;
+  for (let k = 0; k < 8; k++) archWin('E', -18.9 + k * 5.4, 4.6, 1.8, 0.5, pinkDark, 0.3, 5);
+  for (let k = 0; k < 11; k++) {
+    const t = -22 + k * 4.4;
+    archWin('E', t, 2.0, 2.7, F2 + 1, trim, 0.22, 3);
+    if (k % 2 === 0 && k < 10) vent('E', t + 2.2, F2 + 3);
+  }
+  // 转角粉石墩：二层竖向凹龛
+  for (const sz of [-1, 1]) for (const dz of [-0.85, 0.85]) {
+    const z = sz * (D / 2 - pier / 2 + dz);
+    strip('E', dark, z, 1.2, F1 + 2.6, 3.7, 0.06, 0.03);
+    strip('E', trim, z, 1.7, F1 + 4.62, 0.2, 0.5, 0.2);
+  }
+  // 二层开敞外廊：石柱、栏杆，玻璃厅范围内断开
+  const bay = (2 * gl) / 9;
+  const cols = Array.from({ length: 8 }, (_, k) => -gl + (k + 1) * bay).filter((z) => z < hall.z0 || z > hall.z1);
+  for (const z of cols) box(pink, 0.8, F2 - F1, 0.8, W / 2 - 0.5, (F1 + F2) / 2, z);
+  const chains = [[-gl, ...cols.filter((z) => z < hall.z0), hall.z0], [hall.z1, ...cols.filter((z) => z > hall.z1), gl]];
+  for (const ch of chains) for (let i = 0; i < ch.length - 1; i++) {
+    const a = ch[i], c = ch[i + 1], zc = (a + c) / 2, gx = W / 2 - 0.5;
+    box(rail, 0.1, 0.08, c - a - 0.8, gx, F1 + 1.1, zc);
+    box(rail, 0.1, 0.08, c - a - 0.8, gx, F1 + 0.12, zc);
+    for (let z = a + 0.55; z < c - 0.4; z += 0.33) box(rail, 0.04, 0.95, 0.04, gx, F1 + 0.6, z);
+    rectWin('E', zc, 2.4, 3.4, F1 + 0.4, trim, 0.22, -rec + 0.02);
+  }
+  box(trim, 0.6, 0.6, 2 * gl, W / 2 + 0.05, F2 - 0.02, 0);
+
+  // ---- 西立面（面向行政楼）
+  const pw = 5.5, bayW = 6, wingW = 9; // 半开间：门楼 | 通高窗 | 两翼 | 端部
+  const wo = 0.9, po = 1.8;
+  // 中央粉石门楼：大拱门、小方窗、牌匾、檐口
+  box(pink, po, 12.7, pw * 2, -W / 2 - po / 2, 12.7 / 2, 0);
+  box(pink, 2.4, 0.5, pw * 2 + 0.6, -W / 2 - 0.75, 12.45, 0);
+  panel('W', 0, new THREE.ShapeGeometry(archShape(4.6, 2.9), 24), dark, 0, po + 0.03);
+  panel('W', 0, archRing(4.6, 2.9, 0.32, 0.22), pinkDark, 0, po - 0.02);
+  strip('W', win, 0, 3.8, 1.7, 3.3, 0.06, po + 0.08);
+  for (const dx of [-0.95, 0, 0.95]) strip('W', bar, dx, 0.08, 1.7, 3.2, 0.05, po + 0.12);
+  rectWin('W', 0, 2.7, 2.4, 8.4, trim, 0.25, po);
+  panel('W', 0, new THREE.PlaneGeometry(1.7, 0.75), fa({ map: bannerTexture('学生食堂', '#584634', '#f1ddb3'), roughness: 0.65 }), 7.55, po + 0.06);
+  // 两翼：外凸粉石墙体 + 横条窗（深凹槽内一排短墩）+ 底层玻璃门
+  const letterbox = (tc, len, o) => {
+    strip('W', dark, tc, len, 8.6, 1.4, 0.06, o + 0.02);
+    const n = Math.max(2, Math.round(len / 1.72));
+    for (let i = 0; i <= n; i++) strip('W', pink, tc - len / 2 + (i * len) / n, 0.5, 8.6, 1.7, 0.5, o + 0.22);
+    strip('W', pink, tc, len + 0.6, 9.55, 0.45, 0.7, o + 0.3);
+  };
+  for (const s of [-1, 1]) {
+    const tc = s * (pw + bayW + wingW / 2), te = s * (pw + bayW + wingW + 2.5);
+    box(pink, wo, 11.5, wingW, -W / 2 - wo / 2, 11.5 / 2, tc);
+    box(pink, 1.4, 0.4, wingW + 0.5, -W / 2 - 0.45, 11.3, tc);
+    letterbox(tc, wingW - 2.2, wo);
+    letterbox(te, 3.2, 0);
+    for (const dx of [-2.2, 2.2]) rectWin('W', tc + dx, 2.6, 3.6, 0.25, trim, 0.25, wo);
+    rectWin('W', te, 2.4, 3.6, 0.25, trim, 0.25);
+    // 门楼两侧的两层通高窗：米色窗套内两組三联竖窗
+    const tb = s * (pw + bayW / 2);
+    strip('W', trim, tb, bayW - 0.6, 5.3, 9, 0.3, 0.13);
+    strip('W', win, tb, 4.9, 5.3, 8.2, 0.06, 0.3);
+    for (const dx of [-0.95, 0, 0.95]) strip('W', trim, tb + dx, dx ? 0.2 : 0.5, 5.3, 8.3, 0.1, 0.36);
+    strip('W', bar, tb, 4.9, F1 + 0.1, 0.08, 0.05, 0.36);
+  }
+  strip('W', pink, 0, D + 0.3, F1, 0.6, 0.2, 0.08);
+  strip('W', pink, 0, D + 0.3, F2, 0.45, 0.2, 0.1);
+  // 三层：成组高窗 + 中央小阳台栏杆
+  for (let k = 0; k <= 4; k++) for (const s of k ? [-1, 1] : [1]) {
+    const t = s * 4.8 * k;
+    strip('W', trim, t, 3.9, F2 + 2.45, 4.1, 0.32, 0.14);
+    for (const dx of [-1.2, 0, 1.2]) strip('W', win, t + dx, 0.95, F2 + 2.45, 3.3, 0.06, 0.32);
+    strip('W', bar, t, 3.3, F2 + 3.1, 0.08, 0.05, 0.36);
+  }
+  for (const y of [F2 + 0.12, F2 + 1.08]) strip('W', rail, 0, 3.6, y, 0.08, 0.1, 0.75);
+  for (let t = -1.7; t <= 1.71; t += 0.38) strip('W', rail, t, 0.05, F2 + 0.6, 0.95, 0.05, 0.75);
+  vent('W', 23, F2 + 3); vent('W', -23, F2 + 3);
+
+  // ---- 檐口与西立面女儿墙上的低缓山花
+  for (const f of ['N', 'S']) strip(f, trim, 0, W + 1.4, H - 0.3, 0.6, 0.9, 0.3);
+  strip('E', trim, 0, D + 1.4, H - 0.3, 0.6, 0.9, 0.3);
+  strip('W', trim, 0, D + 1.4, H - 0.3, 0.6, 0.9, 0.3);
+  const gh = 20, gr = 2.3, gy = H + 1.05;
+  const ped = new THREE.Shape();
+  ped.moveTo(-gh, 0); ped.lineTo(gh, 0); ped.lineTo(0, gr); ped.closePath();
+  panel('W', 0, new THREE.ExtrudeGeometry(ped, { depth: 1, bevelEnabled: false }), cream, gy, -0.4);
+  const slope = Math.atan2(gr, gh), rl = Math.hypot(gh, gr);
+  for (const s of [-1, 1]) {
+    const [x, y, z] = FACE.W.at(s * gh / 2, gy + gr / 2 + 0.05, 0.3);
+    put(new THREE.BoxGeometry(rl + 0.6, 0.4, 1.5), trim, x, y, z, FACE.W.rot, -s * slope);
+  }
+
+  // ---- 玻璃厅：幕墙与竖挺横档、圆弧转角、玻璃坡屋顶山花朝外
+  const { x0: hx0, x1: hx1, z0: hz0, z1: hz1, r: hr, h: hh } = hall;
+  const zc = (hz0 + hz1) / 2, hlen = hx1 - hr - hx0, dlen = hz1 - hz0 - 2 * hr;
+  const rise = 3.4, halfZ = (hz1 - hz0) / 2, sl = Math.hypot(halfZ, rise), ang = Math.atan2(rise, halfZ);
+  for (const z of [hz0, hz1]) box(glass, hlen, hh, 0.06, (hx0 + hx1 - hr) / 2, hh / 2, z);
+  box(glass, 0.06, hh, dlen, hx1, hh / 2, zc);
+  for (const [cz, th0] of [[hz1 - hr, 0], [hz0 + hr, Math.PI / 2]]) {
+    put(new THREE.CylinderGeometry(hr, hr, hh, 14, 1, true, th0, Math.PI / 2), glass, hx1 - hr, hh / 2, cz);
+  }
+  const gab = new THREE.Shape();
+  gab.moveTo(-halfZ, 0); gab.lineTo(halfZ, 0); gab.lineTo(0, rise); gab.closePath();
+  put(new THREE.ShapeGeometry(gab), glass, hx1, hh, zc, Math.PI / 2);
+  const cx = (hx0 + hx1) / 2;
+  put(new THREE.BoxGeometry(hx1 - hx0, 0.08, sl), glass, cx, hh + rise / 2, zc - halfZ / 2, 0, 0, ang);
+  put(new THREE.BoxGeometry(hx1 - hx0, 0.08, sl), glass, cx, hh + rise / 2, zc + halfZ / 2, 0, 0, ang);
+  // 二层楼板
+  box(floor, hx1 - hx0 - 1.2, 0.35, hz1 - hz0 - 0.6, cx - 0.3, F1 - 0.175, zc);
+  // 幕墙骨架
+  const levels = [0.2, F1, F1 + 4, hh];
+  for (const z of [hz0, hz1]) {
+    for (let x = hx0 + 0.6; x <= hx1 - hr + 0.01; x += 1.7) box(steel, 0.16, hh, 0.2, x, hh / 2, z);
+    for (const y of levels) box(steel, hlen, 0.2, 0.22, (hx0 + hx1 - hr) / 2, y, z);
+  }
+  for (let z = hz0 + hr; z <= hz1 - hr + 0.01; z += 1.7) box(steel, 0.2, hh, 0.16, hx1, hh / 2, z);
+  for (const y of levels) box(steel, 0.22, 0.2, dlen, hx1, y, zc);
+  for (const [cz, th0] of [[hz1 - hr, 0], [hz0 + hr, Math.PI / 2]]) {
+    for (let k = 0; k <= 2; k++) {
+      const th = th0 + (k * Math.PI) / 4;
+      box(steel, 0.18, hh, 0.18, hx1 - hr + hr * Math.sin(th), hh / 2, cz + hr * Math.cos(th));
+    }
+    for (const y of levels) put(new THREE.TorusGeometry(hr, 0.1, 6, 12, Math.PI / 2), steel, hx1 - hr, y, cz, 0, 0, th0 ? -Math.PI / 2 : Math.PI / 2);
+  }
+  for (const sz of [-1, 1]) put(new THREE.BoxGeometry(0.2, 0.26, sl + 0.3), steel, hx1, hh + rise / 2, zc + (sz * halfZ) / 2, 0, 0, ang);
+  box(steel, hx1 - hx0, 0.26, 0.26, cx, hh + rise, zc);
+  for (const sz of [-1, 1]) box(steel, hx1 - hx0, 0.14, 0.14, cx, hh + rise / 2 + 0.1, zc + (sz * halfZ) / 2);
+  return finishShell(shell, bins, W, D, H, u);
+}
+
 function buildPart(b, p, U, root) {
   const S = sharedMats();
   const H = b.height;
@@ -352,166 +988,209 @@ function buildPart(b, p, U, root) {
     shell = new THREE.Mesh(geo, clipMat({ color: 0xbfc4c8, roughness: 0.8 }, u.faClip));
     const roof = new THREE.Mesh(new THREE.BoxGeometry(p.w * 0.9, 0.4, p.d), clipMat({ color: 0xf3f3f3, roughness: 0.5 }, u.roofClip));
     roof.position.set(-p.w * 0.1, H + 4, 0); roof.rotation.z = -0.12; grp.add(roof);
-    if (b.id === 'stand_e') grp.rotation.y += Math.PI;
+    if (p.flip) grp.rotation.y += Math.PI;
   } else if (b.id === 'corridor') {
-    // 风雨长廊仅二楼连通：一楼采用真实拱洞，保留贯穿视线与地面通道。
+    // 实景为双层通廊：下层车行人行拱洞与上层拱窗均真正镂空。
     shell = new THREE.Group();
-    const upperGeo = facadeBox(p.w, p.d, b.fh, BAY.arcade);
-    const uv = upperGeo.getAttribute('uv');
-    for (let i = 0; i < uv.count; i++) uv.setY(i, 0.5 + uv.getY(i) * 0.5);
-    upperGeo.translate(0, b.gf, 0);
-    const upper = new THREE.Mesh(upperGeo, [fMat, rMat]);
-    shell.add(upper);
-
+    const stone = clipMat({ color: 0xa58d83, roughness: 0.9 }, u.faClip);
+    const cream = clipMat({ color: 0xd9cda9, roughness: 0.86 }, u.faClip);
     const slab = new THREE.Mesh(
-      new THREE.BoxGeometry(p.w + 0.4, 0.35, p.d + 0.4),
-      clipMat({ color: 0xd8bd94, roughness: 0.85 }, u.faClip)
+      new THREE.BoxGeometry(p.w + 0.45, 0.38, p.d + 0.45),
+      clipMat({ color: 0xc7ad96, roughness: 0.86 }, u.faClip)
     );
     slab.position.y = b.gf;
     shell.add(slab);
 
-    const arcadeShape = new THREE.Shape();
-    arcadeShape.moveTo(-p.w / 2, 0);
-    arcadeShape.lineTo(p.w / 2, 0);
-    arcadeShape.lineTo(p.w / 2, b.gf);
-    arcadeShape.lineTo(-p.w / 2, b.gf);
-    arcadeShape.closePath();
+    // 跨护城河段做成一跨过河：河内不设墩，桥台落在两岸。
+    const moatLo = ux(SITE.moatRing.outer.x0) - p.cx, moatHi = ux(SITE.moatRing.inner.x0) - p.cx;
+    const clear = { x: (moatLo + moatHi) / 2, r: (moatHi - moatLo) / 2 - 1.2, ry: 0.9, spring: 3.3 };
     const openings = [
-      { x: 0, r: 4.25, spring: 0.2 },
-      ...[-1, 1].flatMap((side) => [8.7, 19.0, 29.3].map((x) => ({ x: x * side, r: 2.85, spring: 1.15 })))
-    ];
+      { x: 0, r: 4.3, ry: 2.25, spring: 2.05 },
+      ...[-1, 1].flatMap((side) => [
+        { x: side * 8.9, r: 3.0, ry: 1.75, spring: 2.35 },
+        { x: side * 20.0, r: 2.3, ry: 1.55, spring: 2.45 },
+        { x: side * 31.0, r: 1.55, ry: 1.25, spring: 2.55 },
+      ]),
+      clear,
+    ].filter((o) => o === clear || Math.abs(o.x - clear.x) > o.r + clear.r);
+    openings.sort((a, b) => a.x - b.x);
+    // 门楼对准跨河桥跨的中点；两侧上层拱窗按剩余长度重新分开间。
+    const portalHalf = 6.8, portalX = clear.x;
+    const upperWindows = [-1, 1].flatMap((side) => {
+      const span = p.w / 2 - side * portalX - portalHalf, n = Math.max(1, Math.round(span / 7.57)), bw = span / n;
+      return Array.from({ length: n }, (_, i) => ({
+        x: portalX + side * (portalHalf + (i + 0.5) * bw),
+        r: Math.min(1.35, bw * 0.23), sill: 0.35, rectH: 1.25,
+      }));
+    });
     grp.userData.arcadeOpenings = openings;
-    for (const { x, r, spring } of openings) {
+    grp.userData.upperWindows = upperWindows;
+    grp.userData.portalHalf = portalHalf;
+    grp.userData.portalX = portalX;
+
+    const arcadeShape = new THREE.Shape();
+    arcadeShape.moveTo(-p.w / 2, 0); arcadeShape.lineTo(p.w / 2, 0);
+    arcadeShape.lineTo(p.w / 2, b.gf); arcadeShape.lineTo(-p.w / 2, b.gf); arcadeShape.closePath();
+    for (const { x, r, ry, spring } of openings) {
       const opening = new THREE.Path();
-      opening.moveTo(x - r, 0);
-      opening.lineTo(x - r, spring);
-      opening.absarc(x, spring, r, Math.PI, 0, true);
-      opening.lineTo(x + r, 0);
-      opening.closePath();
+      opening.moveTo(x - r, 0); opening.lineTo(x - r, spring);
+      opening.absellipse(x, spring, r, ry, Math.PI, 0, true, 0);
+      opening.lineTo(x + r, 0); opening.closePath();
       arcadeShape.holes.push(opening);
     }
-    const stone = clipMat({ color: 0xb99a8d, roughness: 0.88 }, u.faClip);
+    const upperShape = new THREE.Shape();
+    upperShape.moveTo(-p.w / 2, 0); upperShape.lineTo(p.w / 2, 0);
+    upperShape.lineTo(p.w / 2, b.fh); upperShape.lineTo(-p.w / 2, b.fh); upperShape.closePath();
+    for (const { x, r, sill, rectH } of upperWindows) {
+      const opening = new THREE.Path();
+      opening.moveTo(x - r, sill); opening.lineTo(x - r, sill + rectH);
+      opening.absarc(x, sill + rectH, r, Math.PI, 0, true);
+      opening.lineTo(x + r, sill); opening.closePath();
+      upperShape.holes.push(opening);
+    }
     for (const side of [-1, 1]) {
-      const wallGeo = new THREE.ExtrudeGeometry(arcadeShape, { depth: 0.75, bevelEnabled: false, curveSegments: 16 });
-      wallGeo.translate(0, 0, -0.375);
-      const wall = new THREE.Mesh(wallGeo, stone);
-      wall.position.z = side * (p.d / 2 - 0.375);
-      shell.add(wall);
+      const lowerGeo = new THREE.ExtrudeGeometry(arcadeShape, { depth: 0.75, bevelEnabled: false, curveSegments: 20 });
+      lowerGeo.translate(0, 0, -0.375);
+      const lower = new THREE.Mesh(lowerGeo, stone);
+      lower.position.z = side * (p.d / 2 - 0.375);
+      shell.add(lower);
+      const upperGeo = new THREE.ExtrudeGeometry(upperShape, { depth: 0.55, bevelEnabled: false, curveSegments: 20 });
+      upperGeo.translate(0, 0, -0.275);
+      const upper = new THREE.Mesh(upperGeo, cream);
+      upper.position.set(0, b.gf, side * (p.d / 2 - 0.275));
+      shell.add(upper);
     }
     shell.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  } else if (b.id === 'canteen') {
+    shell = buildCanteen(b, p, u, U);
+  } else if (b.id === 'admin') {
+    shell = buildAdmin(b, p, u, U);
+  } else if (b.id === 'dorm_link') {
+    shell = buildDormLink(b, p, u, U);
+  } else if (b.id === 'podium' || b.id === 'podium_s') {
+    shell = buildPodium(b, p, u, U);
+  } else if (b.sky) {
+    // 架空连廊：底层留空让道路通过，幕墙只取立面贴图的上部楼层，四角设支撑柱。
+    const g = facadeBox(p.w, p.d, H - b.gf, BAY[b.style] || 30), uvA = g.getAttribute('uv'), g0 = b.gf / H;
+    for (let i = 0; i < uvA.count; i++) uvA.setY(i, g0 + uvA.getY(i) * (1 - g0));
+    shell = new THREE.Mesh(g, [fMat, rMat]);
+    shell.position.y = b.gf;
+    const pierMat = clipMat({ color: 0x3f4648, roughness: 0.5, metalness: 0.3 }, u.faClip);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(0.7, b.gf, 0.7), pierMat);
+      pier.position.set(sx * (p.w / 2 - 0.5), b.gf / 2, sz * (p.d / 2 - 2.0));
+      pier.castShadow = true; grp.add(pier);
+    }
   } else {
     shell = new THREE.Mesh(facadeBox(p.w, p.d, H, BAY[b.style] || 30), [fMat, rMat]);
   }
   shell.castShadow = true; shell.receiveShadow = true;
   grp.add(shell);
 
-  if (b.id === 'canteen') {
-    // 食堂入口与立面细部：石材基座、壁柱、门廊、牌匾和分层檐口。
-    const trim = clipMat({ color: 0xead6ae, roughness: 0.82 }, u.faClip);
-    const pink = clipMat({ color: 0xa98a80, roughness: 0.86 }, u.faClip);
-    const glass = clipMat({ color: 0x294553, roughness: 0.22, metalness: 0.35 }, u.faClip);
-    const addBox = (w, h, d, x, y, z, mat = trim) => {
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-      mesh.position.set(x, y, z); mesh.castShadow = true; mesh.receiveShadow = true; grp.add(mesh);
-      return mesh;
-    };
-    addBox(p.w + 0.7, 0.8, p.d + 0.7, 0, 0.4, 0, pink);
-    addBox(p.w + 0.8, 0.45, p.d + 0.8, 0, b.gf - 0.15, 0);
-    addBox(p.w + 1.1, 0.7, p.d + 1.1, 0, H - 0.35, 0);
-    const bay = p.w / 8;
-    for (let i = 0; i <= 8; i++) for (const side of [-1, 1]) {
-      addBox(0.55, H - b.gf - 0.6, 0.35, -p.w / 2 + i * bay, b.gf + (H - b.gf) / 2, side * (p.d / 2 + 0.16));
-    }
-    const front = p.d / 2;
-    addBox(8.2, 3.7, 0.22, 0, 2.05, front + 0.16, glass);
-    addBox(12.2, 0.45, 4.1, 0, 4.35, front + 1.85);
-    addBox(12.8, 0.22, 4.5, 0, 4.67, front + 1.85);
-    for (const x of [-4.6, -1.55, 1.55, 4.6]) {
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.36, 4.0, 12), trim);
-      col.position.set(x, 2.0, front + 3.25); col.castShadow = true; grp.add(col);
-      addBox(0.85, 0.28, 0.85, x, 0.14, front + 3.25, pink);
-    }
-    for (let i = 0; i < 3; i++) addBox(13.2 - i * 0.7, 0.14, 1.0, 0, 0.07 + i * 0.14, front + 4.2 - i * 0.65, pink);
-    const sign = new THREE.Mesh(
-      new THREE.PlaneGeometry(5.8, 0.9),
-      clipMat({ map: bannerTexture('学生食堂', '#584634', '#f1ddb3'), roughness: 0.65 }, u.faClip)
-    );
-    sign.position.set(0, 5.12, front + 0.25); grp.add(sign);
-  }
-
   if (b.id === 'corridor') {
-    // 按实景细化中央主拱、连续拱窗、突出门楼和三角山花。
-    const trim = clipMat({ color: 0xd8b79f, roughness: 0.82 }, u.faClip);
-    const cream = clipMat({ color: 0xead6ae, roughness: 0.84 }, u.faClip);
-    const inset = clipMat({ color: 0xd8c39c, roughness: 0.86, side: THREE.DoubleSide }, u.faClip);
-    const glass = clipMat({ color: 0x263e49, roughness: 0.24, metalness: 0.25, side: THREE.DoubleSide }, u.faClip);
-    const bronze = clipMat({ color: 0x8d7351, roughness: 0.5, metalness: 0.35 }, u.faClip);
-    const bay = p.w / 8, openings = grp.userData.arcadeOpenings;
-    const addArchWindow = (x, y, z, r, rectH, frame = cream) => {
-      const shape = new THREE.Shape();
-      shape.moveTo(-r, 0); shape.lineTo(r, 0); shape.lineTo(r, rectH);
-      shape.absarc(0, rectH, r, 0, Math.PI, false); shape.closePath();
-      const pane = new THREE.Mesh(new THREE.ShapeGeometry(shape, 24), glass);
-      pane.position.set(x, y, z); grp.add(pane);
-      const face = Math.sign(z) || 1;
-      const arch = new THREE.Mesh(new THREE.TorusGeometry(r + 0.1, 0.13, 7, 28, Math.PI), frame);
-      arch.position.set(x, y + rectH, z + face * 0.025); grp.add(arch);
-      for (const sx of [-1, 1]) {
-        const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.22, rectH, 0.18), frame);
-        jamb.position.set(x + sx * (r + 0.1), y + rectH / 2, z + face * 0.025); grp.add(jamb);
-      }
+    // 实景细部：灰瓦坡顶、连续线脚、齿饰、壁柱框和带阳台的三角山花香槟色门楼。
+    const trim = clipMat({ color: 0xc7ad96, roughness: 0.84 }, u.faClip);
+    const cream = clipMat({ color: 0xe1d5b3, roughness: 0.84 }, u.faClip);
+    const inset = clipMat({ color: 0xbfb294, roughness: 0.88, side: THREE.DoubleSide }, u.faClip);
+    const roofMat = clipMat({ color: 0x747773, roughness: 0.92 }, u.roofClip);
+    const openings = grp.userData.arcadeOpenings;
+    const upperWindows = grp.userData.upperWindows;
+    const portalHalf = grp.userData.portalHalf;
+    const portalX = grp.userData.portalX;
+    const addBox = (w, h, d, x, y, z, mat = cream) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      mesh.position.set(x, y, z); grp.add(mesh); return mesh;
     };
+    const archFrame = (x, baseY, z, r, rectH, ry, face, mat = trim, thickness = 0.14) => {
+      const points = Array.from({ length: 33 }, (_, i) => {
+        const a = (i / 32) * Math.PI;
+        return new THREE.Vector3(x + Math.cos(a) * (r + 0.1), baseY + rectH + Math.sin(a) * (ry + 0.1), z + face * 0.035);
+      });
+      const arch = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 40, thickness, 7, false), mat);
+      grp.add(arch);
+      for (const sx of [-1, 1]) addBox(thickness * 1.8, rectH, 0.2, x + sx * (r + 0.1), baseY + rectH / 2, z + face * 0.035, mat);
+    };
+
+    // 低矮双坡屋顶位于上层拱窗之后，屋脊沿长廊方向布置。
+    const roofHalf = p.d / 2 + 0.25, roofRise = 0.85;
+    const roofSlope = Math.atan2(roofRise, roofHalf);
     for (const side of [-1, 1]) {
-      const z = side * (p.d / 2 + 0.12);
-      for (const [y, h, w] of [[b.gf + 0.02, 0.34, 0.5], [H - 0.18, 0.4, 0.58]]) {
-        const band = new THREE.Mesh(new THREE.BoxGeometry(p.w + w, h, w), cream);
-        band.position.set(0, y, z); grp.add(band);
+      const roof = addBox(p.w - 0.7, 0.16, Math.hypot(roofHalf, roofRise), 0, H + roofRise / 2, side * roofHalf / 2, roofMat);
+      roof.rotation.x = side * roofSlope;
+    }
+    addBox(p.w - 0.5, 0.18, 0.28, 0, H + roofRise, 0, roofMat);
+
+    // 下层各柱间增加实景中的矩形凹框，拱门轮廓按真实椭圆起拱描绘。
+    const sorted = [...openings].sort((a, b) => a.x - b.x);
+    const pierRanges = [];
+    let cursor = -p.w / 2;
+    for (const opening of sorted) {
+      pierRanges.push([cursor, opening.x - opening.r]); cursor = opening.x + opening.r;
+    }
+    pierRanges.push([cursor, p.w / 2]);
+    for (const side of [-1, 1]) {
+      const z = side * (p.d / 2 + 0.06);
+      for (const { x, r, ry, spring } of openings) archFrame(x, 0, z, r, spring, ry, side, trim, r > 4 ? 0.2 : 0.13);
+      for (const [a, c] of pierRanges) {
+        if (c - a < 1.15) continue;
+        const x = (a + c) / 2, w = Math.min(0.72, (c - a) * 0.34);
+        addBox(w + 0.24, 1.72, 0.12, x, 1.7, z, trim);
+        addBox(w, 1.46, 0.14, x, 1.7, z + side * 0.04, inset);
       }
-      for (let i = 0; i < 8; i++) {
-        const x = -p.w / 2 + (i + 0.5) * bay;
-        const panel = new THREE.Mesh(new THREE.BoxGeometry(bay - 0.12, b.fh - 0.3, 0.16), cream);
-        panel.position.set(x, b.gf + b.fh / 2, side * (p.d / 2 + 0.1)); grp.add(panel);
-        addArchWindow(x, b.gf + 0.72, side * (p.d / 2 + 0.21), 1.02, 0.72);
-      }
-      for (let i = 0; i <= 8; i++) {
-        const pilaster = new THREE.Mesh(new THREE.BoxGeometry(0.32, b.fh - 0.25, 0.26), cream);
-        pilaster.position.set(-p.w / 2 + i * bay, b.gf + b.fh / 2, z); grp.add(pilaster);
-      }
-      for (const { x, r, spring } of openings) {
-        const arch = new THREE.Mesh(new THREE.TorusGeometry(r + 0.12, r > 4 ? 0.24 : 0.17, 8, 32, Math.PI), trim);
-        arch.position.set(x, spring, side * (p.d / 2 + 0.05)); grp.add(arch);
-        for (const sx of [-1, 1]) {
-          const jamb = new THREE.Mesh(new THREE.BoxGeometry(r > 4 ? 0.46 : 0.3, spring, 0.34), trim);
-          jamb.position.set(x + sx * (r + 0.12), spring / 2, side * (p.d / 2 + 0.05)); grp.add(jamb);
-        }
-      }
+      addBox(p.w + 0.65, 0.24, 0.5, 0, b.gf - 0.02, z, cream);
+      addBox(p.w + 0.35, 0.18, 0.38, 0, H - 0.12, z, cream);
       for (let x = -p.w / 2 + 0.7; x < p.w / 2; x += 1.55) {
-        const dentil = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.42, 0.42), trim);
-        dentil.position.set(x, b.gf - 0.3, side * (p.d / 2 + 0.16)); grp.add(dentil);
+        addBox(0.5, 0.42, 0.42, x, b.gf - 0.32, side * (p.d / 2 + 0.16), trim);
       }
-      const portal = new THREE.Mesh(new THREE.BoxGeometry(13.6, b.fh + 1.1, 0.82), cream);
-      portal.position.set(0, b.gf + (b.fh + 1.1) / 2, side * (p.d / 2 + 0.5)); grp.add(portal);
-      addArchWindow(0, b.gf + 0.38, side * (p.d / 2 + 0.94), 1.75, 0.72);
-      for (const x of [-0.6, 0.6]) {
-        const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.09, 2.05, 0.1), bronze);
-        mullion.position.set(x, b.gf + 1.35, side * (p.d / 2 + 1.0)); grp.add(mullion);
+      for (const { x, r, sill, rectH } of upperWindows) {
+        archFrame(x, b.gf + sill, side * (p.d / 2 + 0.08), r, rectH, r, side, cream, 0.11);
       }
-      const transom = new THREE.Mesh(new THREE.BoxGeometry(3.35, 0.09, 0.1), bronze);
-      transom.position.set(0, b.gf + 1.05, side * (p.d / 2 + 1.0)); grp.add(transom);
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(10.2, 0.18, 0.3), cream);
-      rail.position.set(0, b.gf + 0.45, side * (p.d / 2 + 1.02)); grp.add(rail);
-      for (let x = -4.8; x <= 4.8; x += 0.8) {
-        const baluster = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.72, 0.2), cream);
-        baluster.position.set(x, b.gf + 0.08, side * (p.d / 2 + 1.02)); grp.add(baluster);
+
+      // 中央突出门楼本身也开真拱洞，保持上下层和两侧的通透关系。
+      const portalH = b.fh + 0.9, portalR = 1.75, portalSill = 0.32, portalRect = 1.65;
+      const portalShape = new THREE.Shape();
+      portalShape.moveTo(-portalHalf, 0); portalShape.lineTo(portalHalf, 0);
+      portalShape.lineTo(portalHalf, portalH); portalShape.lineTo(-portalHalf, portalH); portalShape.closePath();
+      const portalHole = new THREE.Path();
+      portalHole.moveTo(-portalR, portalSill); portalHole.lineTo(-portalR, portalSill + portalRect);
+      portalHole.absarc(0, portalSill + portalRect, portalR, Math.PI, 0, true);
+      portalHole.lineTo(portalR, portalSill); portalHole.closePath(); portalShape.holes.push(portalHole);
+      // 门楼整体随 portalX 平移（网格位置），形体本身仍以自身中线为原点。
+      const portalGeo = new THREE.ExtrudeGeometry(portalShape, { depth: 0.82, bevelEnabled: false, curveSegments: 24 });
+      portalGeo.translate(0, 0, -0.41);
+      const portal = new THREE.Mesh(portalGeo, cream);
+      portal.position.set(portalX, b.gf, side * (p.d / 2 + 0.55)); grp.add(portal);
+      const portalFace = side * (p.d / 2 + 1.0);
+      archFrame(portalX, b.gf + portalSill, portalFace, portalR, portalRect, portalR, side, trim, 0.16);
+      for (const x of [portalX - portalHalf + 0.45, portalX + portalHalf - 0.45]) {
+        addBox(0.42, portalH - 0.25, 0.24, x, b.gf + portalH / 2, portalFace, trim);
       }
+
+      // 阳台栏板：实体栏柱、上下扶手及两侧回弯。
+      addBox(11.0, 0.28, 1.65, portalX, b.gf + 0.06, side * (p.d / 2 + 1.25), trim);
+      const railZ = side * (p.d / 2 + 2.0);
+      addBox(10.2, 0.18, 0.28, portalX, b.gf + 1.08, railZ, cream);
+      addBox(10.2, 0.16, 0.3, portalX, b.gf + 0.18, railZ, cream);
+      for (let x = -4.8; x <= 4.81; x += 0.8) addBox(0.18, 0.82, 0.22, portalX + x, b.gf + 0.61, railZ, cream);
+      for (const x of [-5.0, 5.0]) addBox(0.24, 0.18, 1.55, portalX + x, b.gf + 1.08, side * (p.d / 2 + 1.25), cream);
+
+      // 三角山花带内凹三角面和三层轮廓线。
       const pedimentShape = new THREE.Shape();
       pedimentShape.moveTo(-7.1, 0); pedimentShape.lineTo(7.1, 0); pedimentShape.lineTo(0, 2.35); pedimentShape.closePath();
-      const pediment = new THREE.Mesh(new THREE.ExtrudeGeometry(pedimentShape, { depth: 0.82, bevelEnabled: false }), cream);
-      pediment.position.set(0, H + 1.0, side * (p.d / 2 + 0.5) - 0.41); grp.add(pediment);
+      const pedimentGeo = new THREE.ExtrudeGeometry(pedimentShape, { depth: 0.82, bevelEnabled: false });
+      pedimentGeo.translate(0, 0, -0.41);
+      const pediment = new THREE.Mesh(pedimentGeo, cream);
+      pediment.position.set(portalX, H + 0.75, side * (p.d / 2 + 0.55)); grp.add(pediment);
       const innerShape = new THREE.Shape();
       innerShape.moveTo(-5.85, 0); innerShape.lineTo(5.85, 0); innerShape.lineTo(0, 1.78); innerShape.closePath();
       const inner = new THREE.Mesh(new THREE.ShapeGeometry(innerShape), inset);
-      inner.position.set(0, H + 1.27, side * (p.d / 2 + 0.96)); grp.add(inner);
+      inner.position.set(portalX, H + 1.02, side * (p.d / 2 + 0.99)); grp.add(inner);
+      addBox(14.5, 0.2, 0.24, portalX, H + 0.77, portalFace, trim);
+      const slope = Math.atan2(2.35, 7.1), beamLength = Math.hypot(7.1, 2.35);
+      for (const sx of [-1, 1]) {
+        const beam = addBox(beamLength, 0.2, 0.24, portalX + sx * 3.55, H + 1.925, portalFace, trim);
+        beam.rotation.z = -sx * slope;
+      }
     }
     grp.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   }
@@ -669,9 +1348,10 @@ function buildPart(b, p, U, root) {
     const list = [];
     const push = (x, y, z, sx, sy, sz) => list.push(new THREE.Matrix4().compose(
       new THREE.Vector3(x, y, z), new THREE.Quaternion(), new THREE.Vector3(sx, sy, sz)));
+    const y0 = b.sky ? b.gf : 0, ym = (H + y0) / 2, yh = H - y0 - 0.3;
     for (const sign of [1, -1]) {
-      for (let t = -p.w / 2 + 1.2; t <= p.w / 2 - 1.2; t += 2.4) push(t, H / 2, sign * (p.d / 2 + 0.12), 0.13, H - 0.3, 0.2);
-      for (let t = -p.d / 2 + 1.2; t <= p.d / 2 - 1.2; t += 2.4) push(sign * (p.w / 2 + 0.12), H / 2, t, 0.2, H - 0.3, 0.13);
+      for (let t = -p.w / 2 + 1.2; t <= p.w / 2 - 1.2; t += 2.4) push(t, ym, sign * (p.d / 2 + 0.12), 0.13, yh, 0.2);
+      for (let t = -p.d / 2 + 1.2; t <= p.d / 2 - 1.2; t += 2.4) push(sign * (p.w / 2 + 0.12), ym, t, 0.2, yh, 0.13);
       for (let i = 0; i < b.floors; i++) {
         const y = b.gf + i * b.fh;
         push(0, y, sign * (p.d / 2 + 0.13), p.w, 0.13, 0.22);
@@ -683,21 +1363,22 @@ function buildPart(b, p, U, root) {
     grp.add(im);
   }
 
-  // dark metal frame around each glazed dorm link
+  // dark metal frame around each glazed dorm link（架空连廊的框自净空高度起算）
   if (b.link) {
     const fm = clipMat({ color: 0x3f4648, roughness: 0.5, metalness: 0.3 }, u.faClip);
+    const y0 = b.sky ? b.gf : 0;
     const top = new THREE.Mesh(new THREE.BoxGeometry(p.w + 0.5, 0.35, p.d + 0.5), fm);
     top.position.y = H - 0.18; top.castShadow = true; grp.add(top);
     const bot = new THREE.Mesh(new THREE.BoxGeometry(p.w + 0.4, 0.4, p.d + 0.4), fm);
-    bot.position.y = 0.2; grp.add(bot);
+    bot.position.y = y0 + 0.2; grp.add(bot);
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-      const col = new THREE.Mesh(new THREE.BoxGeometry(0.32, H, 0.32), fm);
-      col.position.set(sx * (p.w / 2), H / 2, sz * (p.d / 2)); grp.add(col);
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.32, H - y0, 0.32), fm);
+      col.position.set(sx * (p.w / 2), (H + y0) / 2, sz * (p.d / 2)); grp.add(col);
     }
   }
 
-  // parapet / crenellations
-  if (!['ship', 'stand', 'gym'].includes(b.style)) {
+  // parapet / crenellations（行政楼、宿舍入口厅自带女儿墙）
+  if (!['ship', 'stand', 'gym'].includes(b.style) && !['admin', 'dorm_link', 'podium', 'podium_s'].includes(b.id)) {
     const cr = new THREE.Group(); cr.position.y = H; grp.add(cr);
     const pm = clipMat({ color: (b.style === 'dormC' || b.link) ? 0x4a5052 : 0xe6d3ad, roughness: 0.9 }, u.roofClip);
     const ph = b.crenel ? 1.2 : 1.1;
@@ -744,7 +1425,7 @@ function buildPart(b, p, U, root) {
       const gold = clipMat({ color: 0xd6ab52, roughness: 0.3, metalness: 0.85 }, u.roofClip);
       const fin = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.06, 1.5, 6), gold); fin.position.set(0, ph + 6.2, 0); cr.add(fin);
       const ball = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 6), gold); ball.position.set(0, ph + 6.98, 0); cr.add(ball);
-    } else if (['castle', 'dorm', 'dormC', 'arcade', 'atrium'].includes(b.style)) {
+    } else if (!['canteen', 'admin', 'dorm_link'].includes(b.id) && ['castle', 'dorm', 'dormC', 'arcade', 'atrium'].includes(b.style)) {
       // rooftop equipment boxes
       const n = Math.floor((p.w * p.d) / 900);
       for (let i = 0; i < Math.min(n, 4); i++) {
@@ -754,14 +1435,16 @@ function buildPart(b, p, U, root) {
     }
   }
   if (b.id === 'corridor') {
-    // 食堂二楼标高 4.5 m，教学楼二楼标高 5.6 m，长廊以缓坡对齐两端。
+    // 二层楼面缓坡对齐两端标高；地面墙脚保持落地，拱门随高度平滑过渡。
     const rise = BUILDINGS.find((item) => item.id === 'tb_w').gf - b.gf;
     grp.traverse((o) => {
       if (!o.isMesh) return;
       const pos = o.geometry.getAttribute('position');
       for (let i = 0; i < pos.count; i++) {
         const t = THREE.MathUtils.clamp((pos.getX(i) + o.position.x + p.w / 2) / p.w, 0, 1);
-        pos.setY(i, pos.getY(i) + t * rise);
+        const worldY = pos.getY(i) + o.position.y;
+        const heightWeight = THREE.MathUtils.clamp(worldY / b.gf, 0, 1);
+        pos.setY(i, pos.getY(i) + t * rise * heightWeight);
       }
       pos.needsUpdate = true;
       o.geometry.computeVertexNormals();
@@ -899,6 +1582,73 @@ function makeFence(U) {
   return { g, segs };
 }
 
+// 永久围墙（实景）：米色石砌方柱之间嵌黑色竖杆铁艺栏杆，柱顶上方三道刺铁丝，校门处留口。
+function makeWallFence() {
+  const g = new THREE.Group();
+  const steel = new THREE.MeshStandardMaterial({ color: 0x1b1c1e, roughness: 0.5, metalness: 0.6 });
+  const pierMat = new THREE.MeshStandardMaterial({ color: 0xccc2ac, roughness: 0.86 });
+  const capMat = new THREE.MeshStandardMaterial({ color: 0xb9ae95, roughness: 0.86 });
+  const kerbMat = new THREE.MeshStandardMaterial({ color: 0xb6b1a6, roughness: 0.95 });
+  const pts = SITE.fenceLine, n = pts.length;
+  const gates = [[SITE.schoolGate, 70], ...SITE.sideGates.map((gt) => [gt, gt.w])]
+    .map(([p, w]) => ({ p: new THREE.Vector2(ux(p.x), uz(p.y)), half: w / 2 }));
+  const kerbs = [], frames = [], bars = [], piers = [], caps = [], bases = [];
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
+  // 沿校园边界逐边布置；经过校门（主校门、西侧次校门）的边挖掉门口那一段
+  for (let i = 0; i < n; i++) {
+    const a = new THREE.Vector2(ux(pts[i][0]), uz(pts[i][1])), b = new THREE.Vector2(ux(pts[(i + 1) % n][0]), uz(pts[(i + 1) % n][1]));
+    const d = b.clone().sub(a), L = d.length();
+    if (L < 1) continue;
+    d.divideScalar(L);
+    const ang = Math.atan2(d.y, d.x), rot = q.setFromAxisAngle(up, -ang);
+    const local = (arr, w, h, dd, s, y) => {
+      const geo = new THREE.BoxGeometry(w, h, dd);
+      geo.applyMatrix4(m4.compose(new THREE.Vector3(a.x + d.x * s, y, a.y + d.y * s), rot, one));
+      arr.push(geo);
+    };
+    const inst = (list, s, y) => list.push(m4.clone().compose(new THREE.Vector3(a.x + d.x * s, y, a.y + d.y * s), rot, one));
+    let spans = [[0, L]];
+    for (const { p: gate, half } of gates) {
+      const sGate = (gate.x - a.x) * d.x + (gate.y - a.y) * d.y;
+      if (sGate <= 0 || sGate >= L || Math.abs((gate.x - a.x) * -d.y + (gate.y - a.y) * d.x) > 3) continue;
+      spans = spans.flatMap(([s0, s1]) => [[s0, sGate - half], [sGate + half, s1]]);
+    }
+    for (const [s0, s1] of spans) {
+      const len = s1 - s0;
+      if (len < 1) continue;
+      const sm = (s0 + s1) / 2;
+      local(kerbs, len, 0.22, 0.36, sm, 0.11);                 // 混凝土勒脚
+      local(frames, len, 0.07, 0.07, sm, 2.0);                 // 上横杆
+      local(frames, len, 0.05, 0.05, sm, 1.78);                // 次横杆
+      local(frames, len, 0.06, 0.06, sm, 0.32);                // 下横杆
+      for (const y of [2.56, 2.73, 2.9]) local(frames, len, 0.018, 0.018, sm, y); // 刺铁丝
+      const nb = Math.max(1, Math.round(len / 0.135));
+      for (let k = 0; k <= nb; k++) inst(bars, s0 + (k * len) / nb, 1.13);
+      const np = Math.max(1, Math.round(len / 5.4));
+      for (let k = 0; k <= np; k++) {
+        const s = s0 + (k * len) / np;
+        inst(piers, s, 1.175); inst(caps, s, 2.42); inst(bases, s, 0.15);
+        local(frames, 0.06, 0.62, 0.06, s, 2.73);              // 柱顶挂刺铁丝的小立杆
+      }
+    }
+  }
+  const meshOf = (geos, mat) => {
+    const m = new THREE.Mesh(mergeGeometries(geos, false), mat);
+    m.castShadow = true; m.receiveShadow = true; g.add(m);
+  };
+  meshOf(kerbs, kerbMat); meshOf(frames, steel);
+  const instMesh = (list, w, h, dd, mat) => {
+    const im = new THREE.InstancedMesh(new THREE.BoxGeometry(w, h, dd), mat, list.length);
+    list.forEach((m, i) => im.setMatrixAt(i, m));
+    im.castShadow = true; g.add(im);
+  };
+  instMesh(bars, 0.035, 1.82, 0.035, steel);
+  instMesh(piers, 0.6, 2.35, 0.6, pierMat);
+  instMesh(caps, 0.78, 0.12, 0.78, capMat);
+  instMesh(bases, 0.74, 0.3, 0.74, capMat);
+  return { g };
+}
+
 function makeCamp() {
   const S = sharedMats();
   const g = new THREE.Group();
@@ -982,25 +1732,25 @@ function makeLandmarks(U) {
   flagMat.customProgramCacheKey = () => 'flag';
   const flag = new THREE.Mesh(flagGeo, flagMat); flag.position.set(0.12, 1.35 + poleH - fh / 2 - 0.3, 0); flag.rotation.y = -0.6; flag.castShadow = true; fl.add(flag);
 
-  // two flags crowning the main gate towers
+  // 两面屋顶旗帜跟随门楼塔楼的位置和实际高度。
   const roofFlags = new THREE.Group(); g.add(roofFlags);
-  for (const sx of [-1, 1]) {
-    const px = sx * 13.6, pz = 76.7;
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.16, 11, 8), metal); pole.position.set(px, 44.8 + 5.5, pz); pole.castShadow = true; roofFlags.add(pole);
-    const knob2 = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), new THREE.MeshStandardMaterial({ color: 0xd4a640, metalness: 0.9, roughness: 0.3 })); knob2.position.set(px, 44.8 + 11.1, pz); roofFlags.add(knob2);
+  for (const b of BUILDINGS.filter((item) => item.roofFlag)) {
+    const px = b.parts[0].cx, pz = b.parts[0].cz, baseY = b.height + 1.2;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.16, 11, 8), metal); pole.position.set(px, baseY + 5.5, pz); pole.castShadow = true; roofFlags.add(pole);
+    const knob2 = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), new THREE.MeshStandardMaterial({ color: 0xd4a640, metalness: 0.9, roughness: 0.3 })); knob2.position.set(px, baseY + 11.1, pz); roofFlags.add(knob2);
     const fgeo = new THREE.PlaneGeometry(3.6, 2.2, 16, 4); fgeo.translate(1.8, 0, 0);
     const fp = fgeo.attributes.position;
     for (let i = 0; i < fp.count; i++) { const x = fp.getX(i); fp.setZ(i, Math.sin(x * 2.2) * 0.2 * (x / 3.6)); }
     fgeo.computeVertexNormals();
     const fl2 = new THREE.Mesh(fgeo, new THREE.MeshStandardMaterial({ map: flagTexture(), side: THREE.DoubleSide, roughness: 0.75 }));
-    fl2.position.set(px + 0.12, 44.8 + 9.4, pz); fl2.rotation.y = -0.55; fl2.castShadow = true; roofFlags.add(fl2);
+    fl2.position.set(px + 0.12, baseY + 9.4, pz); fl2.rotation.y = -0.55; fl2.castShadow = true; roofFlags.add(fl2);
   }
 
   // low hedges and shrubs replace the two roads that used to flank the gate stone
   const hedges = new THREE.Group(); g.add(hedges);
   const hedgeMat = new THREE.MeshStandardMaterial({ color: 0x386b30, roughness: 0.9 });
   const bushMat = new THREE.MeshStandardMaterial({ color: 0x2f5a27, roughness: 0.9, flatShading: true });
-  for (const [pa, pb] of [[[495, 795], [680, 811]], [[834, 824], [960, 835]]]) {
+  for (const [pa, pb] of SITE.beds) {
     const ax = ux(pa[0]), az = uz(pa[1]), bx = ux(pb[0]), bz = uz(pb[1]);
     const L = Math.hypot(bx - ax, bz - az), ang = Math.atan2(bz - az, bx - ax);
     for (let d = 1.2; d < L - 1; d += 2.2) {
@@ -1061,11 +1811,51 @@ function makeLandmarks(U) {
       const lampG = new THREE.Mesh(new THREE.SphereGeometry(0.5, 10, 8), S.lamp); lampG.position.set(sx * off, 8.6, 0); lampG.userData.lamp = true; gt.add(lampG);
     }
     const wall = new THREE.Mesh(new THREE.BoxGeometry(14, 3.2, 1.2), pink); wall.position.set(sx * 25, 1.6, 0); wall.castShadow = true; gt.add(wall);
-    const fence = new THREE.Mesh(new THREE.BoxGeometry(30, 2.2, 0.3), new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.5, metalness: 0.6 })); fence.position.set(sx * 50, 1.1, 0); gt.add(fence);
   }
   const plate = new THREE.Mesh(new THREE.PlaneGeometry(12.5, 1.25), new THREE.MeshStandardMaterial({ map: bannerTexture('福州软件职业技术学院', '#a98a80', '#f5e4b8'), roughness: 0.4, metalness: 0.3 }));
   plate.position.set(-25, 2.0, 0.62); gt.add(plate);
   const plate2 = plate.clone(); plate2.material = new THREE.MeshStandardMaterial({ map: bannerTexture('厚德笃行 · 励学强技', '#a98a80', '#f5e4b8'), roughness: 0.4, metalness: 0.3 }); plate2.position.set(25, 2.0, 0.62); gt.add(plate2);
+
+  // 次校门：都开在道路尽端的围墙上。南侧那处车道多，中央安全岛分出两个车道并各设一台红白抬杆道闸；西侧那处只留一对小门墩。
+  const FL = SITE.fenceLine;
+  const fenceYaw = (p) => {
+    const c = new THREE.Vector2(ux(p.x), uz(p.y));
+    for (let i = 0; i < FL.length; i++) {
+      const a = new THREE.Vector2(ux(FL[i][0]), uz(FL[i][1])), b = new THREE.Vector2(ux(FL[(i + 1) % FL.length][0]), uz(FL[(i + 1) % FL.length][1]));
+      const d = b.clone().sub(a), len = d.length(); d.divideScalar(len);
+      const s = (c.x - a.x) * d.x + (c.y - a.y) * d.y;
+      // 局部 +x 沿围墙，+z 朝校内
+      if (s > 0 && s < len && Math.abs((c.x - a.x) * -d.y + (c.y - a.y) * d.x) < 3) return -Math.atan2(d.y, d.x);
+    }
+    return 0;
+  };
+  const asphalt = new THREE.MeshStandardMaterial({ color: 0x505357, roughness: 0.95 });
+  const kerb = new THREE.MeshStandardMaterial({ color: 0xb6b1a6, roughness: 0.95 });
+  const cabMat = new THREE.MeshStandardMaterial({ color: 0xf2b21b, roughness: 0.5 });
+  const armRed = new THREE.MeshStandardMaterial({ color: 0xd8352b, roughness: 0.5 });
+  const armWhite = new THREE.MeshStandardMaterial({ color: 0xf4f4f4, roughness: 0.5 });
+  const sideGates = [];
+  for (const sg of SITE.sideGates) {
+    const grp = new THREE.Group(); grp.position.set(ux(sg.x), 0, uz(sg.y)); grp.rotation.y = fenceYaw(sg); g.add(grp); sideGates.push(grp);
+    const lanes = sg.lanes, ps = lanes ? 2 : 1.2, ph = lanes ? 3.4 : 2.6, off = (sg.w - ps) / 2;
+    if (lanes) {
+      const apron = new THREE.Mesh(new THREE.BoxGeometry(10, 0.06, 9), asphalt); apron.position.y = 0.03; apron.receiveShadow = true; grp.add(apron);
+    }
+    for (const sx of [-1, 1]) {
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(ps, ph, ps), pink); pier.position.set(sx * off, ph / 2, 0); pier.castShadow = true; grp.add(pier);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(ps + 0.6, 0.3, ps + 0.6), stone); cap.position.set(sx * off, ph + 0.15, 0); cap.castShadow = true; grp.add(cap);
+      const lampG = new THREE.Mesh(new THREE.SphereGeometry(ps * 0.15, 10, 8), S.lamp); lampG.position.set(sx * off, ph + 0.5, 0); lampG.userData.lamp = true; grp.add(lampG);
+    }
+    if (!lanes) continue;
+    const island = new THREE.Mesh(new THREE.BoxGeometry(1, 0.22, 5), kerb); island.position.set(0, 0.14, 0.5); island.castShadow = true; grp.add(island);
+    for (const sx of [-1, 1]) {
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(0.36, 1.05, 0.4), cabMat); cab.position.set(sx * 0.28, 0.745, 2.0); cab.castShadow = true; grp.add(cab);
+      for (let k = 0; k < 7; k++) {
+        const seg = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.09, 0.05), k % 2 ? armWhite : armRed);
+        seg.position.set(sx * (0.76 + k * 0.6), 1.38, 2.0); seg.castShadow = true; grp.add(seg);
+      }
+    }
+  }
 
   // FSVC gate monument: one long rectangular granite block on a low plinth
   const st = new THREE.Group(); st.position.set(ux(SITE.stone.x), 0, uz(SITE.stone.y)); g.add(st);
@@ -1174,6 +1964,10 @@ function makeLandmarks(U) {
     foLight.intensity = night * 120 * (day > 630 ? 1 : 0);
     gt.visible = on;
     gt.children.forEach((m) => { if (m.userData.lamp) m.visible = night > 0.3; });
+    for (const grp of sideGates) {
+      grp.visible = on;
+      grp.children.forEach((m) => { if (m.userData.lamp) m.visible = night > 0.3; });
+    }
   };
   return { g, update };
 }
@@ -1261,12 +2055,13 @@ export function createConstruction(U) {
   crawler.position.set(gp.cx, 0, gp.cz);
 
   const fence = makeFence(U); root.add(fence.g);
+  const wallFence = makeWallFence(); root.add(wallFence.g);
   const marks = makeLandmarks(U); root.add(marks.g);
   const camp = makeCamp(); root.add(camp.g);
 
   // trucks on a haul loop
   const loop = [[757, 900], [757, 720], [560, 720], [560, 240], [960, 240], [960, 720], [757, 720]].map(([x, y]) => new THREE.Vector3(ux(x), 0, uz(y)));
-  const loop2 = [[960, 520], [1560, 520], [1560, 300], [1205, 300], [1205, 845], [1000, 845]].map(([x, y]) => new THREE.Vector3(ux(x), 0, uz(y)));
+  const loop2 = [[960, 520], [1560, 520], [1560, 300], [1245, 300], [1245, 845], [1000, 845]].map(([x, y]) => new THREE.Vector3(ux(x), 0, uz(y)));
   const paths = [new THREE.CatmullRomCurve3(loop, true, 'catmullrom', 0.1), new THREE.CatmullRomCurve3(loop2, true, 'catmullrom', 0.1)];
   const trucks = [];
   for (let i = 0; i < 14; i++) {
@@ -1281,7 +2076,7 @@ export function createConstruction(U) {
   sparks.frustumCulled = false; root.add(sparks);
   // site floodlight posts
   const lights = new THREE.Group(); root.add(lights);
-  for (const [x, y] of [[560, 720], [960, 720], [560, 240], [960, 240], [300, 420], [300, 650], [1205, 300], [1205, 700], [1500, 520], [420, 120]]) {
+  for (const [x, y] of [[560, 720], [960, 720], [560, 240], [960, 240], [300, 420], [300, 650], [1245, 300], [1245, 700], [1500, 520], [420, 120]]) {
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.3, 22, 6), S.dark); pole.position.set(ux(x), 11, uz(y)); lights.add(pole);
     const l = new THREE.Mesh(new THREE.BoxGeometry(3, 1.4, 0.6), S.lamp); l.position.set(ux(x), 22, uz(y)); lights.add(l);
   }
@@ -1294,7 +2089,8 @@ export function createConstruction(U) {
     marks.update(day, t, night);
     let pi = 0;
     for (const b of BUILDINGS) {
-      const s = b.sched, H = b.height, isLink = !!b.link;
+      // 风雨长廊与连廊一样不做基础底板和基坑：长廊跨河，否则河面上会浮着一条混凝土板。
+      const s = b.sched, H = b.height, isLink = !!b.link || b.id === 'corridor';
       const kSt = lin(day, s.st0, s.st1);
       // structure height snaps floor by floor with a short pour transition
       const floorsF = kSt * b.floors;
@@ -1328,7 +2124,10 @@ export function createConstruction(U) {
         P.exc.position.set(Math.sin(t * 0.2 + b.seed * 9) * P.pw * 0.25, -depth, Math.cos(t * 0.15) * P.pd * 0.2);
         P.exc.userData.body.rotation.y = Math.sin(t * 0.8 + b.seed * 6) * 1.2;
         P.exc.userData.arm.rotation.z = Math.sin(t * 1.3 + b.seed) * 0.3 - 0.2;
-        P.slabs.forEach((sl, i) => { sl.visible = b.style !== 'gym' && kSt > 0 && sl.position.y <= Hs + 0.1 && kFa < 1; });
+        P.slabs.forEach((sl, i) => {
+          const isGymRoof = b.style === 'gym' && i === P.slabs.length - 1;
+          sl.visible = !isGymRoof && kSt > 0 && sl.position.y <= Hs + 0.1 && kFa < 1;
+        });
         P.skBox.visible = kSt > 0 && kFa < 1;
         P.net.visible = kSt > 0.02 && kFa < 1;
         P.grp.visible = day >= s.ex0;
@@ -1393,6 +2192,8 @@ export function createConstruction(U) {
     const fk = Math.min(lin(day, 2, 16), 1 - lin(day, 632, 648));
     fence.g.visible = fk > 0;
     fence.segs.forEach((m, i) => { m.visible = (i / fence.segs.length) < fk; });
+    // 永久围墙：施工围挡拆除前（第 610 天起）建成
+    wallFence.g.visible = day > 610;
     camp.g.visible = day > 6 && day < 640;
     camp.g.children.forEach((c, i) => { if (c !== camp.yard) c.visible = day > 6 + (i % 20); });
     camp.yard.visible = day > 150 && day < 548;

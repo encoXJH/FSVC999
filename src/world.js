@@ -23,22 +23,25 @@ function stadium(g, t, inset = 0) {
   g.beginPath(); g.moveTo(-r, -s); g.arc(0, -s, r, Math.PI, 0); g.lineTo(r, s); g.arc(0, s, r, 0, Math.PI); g.closePath();
   g.restore();
 }
-function trackDraw(g, t, red = '#b5523f', inner = '#4c8f3c') {
+function trackDraw(g, t) {
   const lanesW = t.lanes * t.w;
-  g.fillStyle = red; stadium(g, { ...t, r: t.r + lanesW }); g.fill();
+  g.fillStyle = t.color || '#b5523f'; stadium(g, { ...t, r: t.r + lanesW }); g.fill();
   g.strokeStyle = 'rgba(255,255,255,0.75)'; g.lineWidth = 1.2;
   for (let i = 0; i <= t.lanes; i++) { stadium(g, { ...t, r: t.r + i * t.w }); g.stroke(); }
-  g.fillStyle = inner; stadium(g, t); g.fill();
-  // mowing stripes
+  g.fillStyle = t.inner || '#4c8f3c'; stadium(g, t); g.fill();
   g.save(); stadium(g, t); g.clip();
   const k = SC / MPP;
   g.translate(...P(t.cx, t.cy)); g.rotate((t.rot * Math.PI) / 180);
   for (let i = -12; i < 12; i++) { g.fillStyle = i % 2 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)'; g.fillRect(-60 * k, i * 6 * k, 120 * k, 6 * k); }
-  g.strokeStyle = 'rgba(255,255,255,0.8)'; g.lineWidth = 1.5;
-  g.strokeRect(-34 * k, -52 * k, 68 * k, 104 * k);
-  g.beginPath(); g.moveTo(-34 * k, 0); g.lineTo(34 * k, 0); g.stroke();
-  g.beginPath(); g.arc(0, 0, 9 * k, 0, Math.PI * 2); g.stroke();
-  g.strokeRect(-20 * k, -52 * k, 40 * k, 16 * k); g.strokeRect(-20 * k, 36 * k, 40 * k, 16 * k);
+  if (t.field) {
+    const fw = t.field.w, fh = t.field.h, boxW = fw * 0.59, boxH = fh * 0.154;
+    g.strokeStyle = 'rgba(255,255,255,0.8)'; g.lineWidth = 1.5;
+    g.strokeRect(-fw * k / 2, -fh * k / 2, fw * k, fh * k);
+    g.beginPath(); g.moveTo(-fw * k / 2, 0); g.lineTo(fw * k / 2, 0); g.stroke();
+    g.beginPath(); g.arc(0, 0, Math.min(9, fw * 0.18) * k, 0, Math.PI * 2); g.stroke();
+    g.strokeRect(-boxW * k / 2, -fh * k / 2, boxW * k, boxH * k);
+    g.strokeRect(-boxW * k / 2, (fh / 2 - boxH) * k, boxW * k, boxH * k);
+  }
   g.restore();
 }
 const dayCol = (d) => { const v = Math.round((d / DAYMAX) * 255); return `rgb(${v},0,0)`; };
@@ -66,8 +69,24 @@ export function buildSiteCanvases() {
   // west plaza & inner paving of the teaching complex
   const ip = SITE.innerPave;
   fillBoth((c) => rrect(c, ip.x0, ip.y0, ip.x1, ip.y1, 18), pave, 585);
+  // 食堂与行政楼之间的广场：灰色岩板铺装，1.8m × 0.9m 错缝排列
   const wp = SITE.westPlaza;
-  fillBoth((c) => rrect(c, wp.x0, wp.y0, wp.x1, wp.y1, 6), pave, 590);
+  g.save(); rrect(g, wp.x0, wp.y0, wp.x1, wp.y1, 6); g.clip();
+  g.fillStyle = '#5d6166'; g.fillRect(0, 0, W, H);
+  const sw = (1.8 * SC) / MPP, sh = (0.9 * SC) / MPP;
+  let seed = 20261125;
+  for (let row = 0, y = wp.y0 * SC; y < wp.y1 * SC; y += sh, row++) {
+    for (let x = wp.x0 * SC - (row % 2) * sw * 0.5; x < wp.x1 * SC; x += sw) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;                                  // 固定种子，不占用全局随机序列
+      const v = 126 + (seed >>> 24) % 20;
+      g.fillStyle = `rgb(${v},${v + 2},${v + 6})`; g.fillRect(x + 0.6, y + 0.6, sw - 1.2, sh - 1.2);
+    }
+  }
+  g.restore();
+  rrect(gd, wp.x0, wp.y0, wp.x1, wp.y1, 6); gd.fillStyle = dayCol(590); gd.fill();
+  // 宿舍入口厅前的小广场
+  const df = SITE.dormForecourt;
+  fillBoth((c) => rrect(c, df.x0, df.y0, df.x1, df.y1, 4), pave, 590);
   // courtyards inside complex get lawns
   for (const [x0, y0, x1, y1] of [[640, 392, 735, 450], [779, 392, 864, 450], [640, 510, 735, 584], [779, 510, 864, 584]]) {
     rrect(g, x0, y0, x1, y1, 4); g.fillStyle = '#6a9446'; g.fill();
@@ -76,7 +95,7 @@ export function buildSiteCanvases() {
   const rg = SITE.ring;
   for (const c of [g, gd]) { rrect(c, rg.x0, rg.y0, rg.x1, rg.y1, rg.r); c.lineWidth = rg.w * SC; c.strokeStyle = c === g ? asphalt : dayCol(548); c.stroke(); }
   g.setLineDash([12, 14]); g.lineWidth = 1.5; g.strokeStyle = 'rgba(255,255,255,0.7)'; rrect(g, rg.x0, rg.y0, rg.x1, rg.y1, rg.r); g.stroke(); g.setLineDash([]);
-  // 护城河保留三座连接桥，风雨长廊旁的西侧水面不再设置桥梁。
+  // 恢复整圈护城河，保留北、南、东三座连接桥。
   const MR = SITE.moatRing;
   const ringPath = (c, pad) => {
     const o = MR.outer, i = MR.inner;
@@ -86,7 +105,6 @@ export function buildSiteCanvases() {
   };
   ringPath(g, 4); g.fillStyle = '#2f9a48'; g.fill('evenodd');
   ringPath(g, 0); g.fillStyle = '#28433f'; g.fill('evenodd');
-  // pale stone coping on both banks keeps the continuous ring legible from the air
   ringPath(g, 1.2); g.strokeStyle = '#c6bda9'; g.lineWidth = 2.6 * SC; g.stroke();
   ringPath(gd, 4); gd.fillStyle = dayCol(572); gd.fill('evenodd');
   ringPath(gm, 0); gm.globalCompositeOperation = 'lighter'; gm.fillStyle = '#0f0'; gm.fill('evenodd'); gm.globalCompositeOperation = 'source-over';
@@ -118,7 +136,7 @@ export function buildSiteCanvases() {
     g.setLineDash([10, 12]); g.lineWidth = 1.2; g.strokeStyle = 'rgba(255,255,255,0.6)'; g.stroke(); g.setLineDash([]);
   }
   // the two former approach roads beside the FSVC stone are now planted beds
-  for (const pts of [[[495, 795], [680, 811]], [[834, 824], [960, 835]]]) {
+  for (const pts of SITE.beds) {
     for (const c of [g, gd]) {
       c.beginPath(); c.moveTo(...P(...pts[0])); for (const p of pts.slice(1)) c.lineTo(...P(...p));
       c.lineCap = 'round';
@@ -149,7 +167,7 @@ export function buildSiteCanvases() {
   // sports facilities
   trackDraw(g, SITE.track1); stadium(gd, { ...SITE.track1, r: SITE.track1.r + 12 }); gd.fillStyle = dayCol(578); gd.fill();
   trackDraw(g, SITE.track2); stadium(gd, { ...SITE.track2, r: SITE.track2.r + 10 }); gd.fillStyle = dayCol(590); gd.fill();
-  trackDraw(g, SITE.blueCourt, '#3e4fa6', '#4d8f45');
+  trackDraw(g, SITE.blueCourt);
   stadium(gd, { ...SITE.blueCourt, r: SITE.blueCourt.r + 8 }); gd.fillStyle = dayCol(596); gd.fill();
   const ct = SITE.courts;
   fillBoth((c) => rrect(c, ct.x0, ct.y0, ct.x1, ct.y1, 2), '#4b8a52', 598);
@@ -204,7 +222,7 @@ export function buildSiteCanvases() {
   // haul roads & material yards during construction
   gd.lineCap = 'round';
   const haul = [[[757, 888], [757, 700], [560, 700], [560, 240], [960, 240], [960, 700], [757, 700]],
-    [[560, 481], [200, 481]], [[300, 795], [300, 40]], [[960, 520], [1560, 520]], [[1205, 230], [1205, 845]], [[1000, 300], [1580, 300]]];
+    [[560, 481], [200, 481]], [[300, 795], [300, 40]], [[960, 520], [1560, 520]], [[1245, 230], [1245, 845]], [[1000, 300], [1580, 300]]];
   for (const pts of haul) { gd.beginPath(); gd.moveTo(...P(...pts[0])); for (const p of pts.slice(1)) gd.lineTo(...P(...p)); gd.lineWidth = 14 * SC; gd.globalCompositeOperation = 'lighter'; gd.strokeStyle = haulCol(22); gd.stroke(); gd.globalCompositeOperation = 'source-over'; }
   for (const [x0, y0, x1, y1] of [[1040, 380, 1200, 700], [560, 730, 700, 860], [200, 600, 300, 700], [1300, 640, 1500, 760]]) {
     gd.globalCompositeOperation = 'lighter'; gd.fillStyle = haulCol(28); gd.fillRect(...P(x0, y0), (x1 - x0) * SC, (y1 - y0) * SC); gd.globalCompositeOperation = 'source-over';
@@ -223,7 +241,7 @@ float vnoise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
 float fbm(vec2 p){ float v=0., a=.5; for(int i=0;i<5;i++){ v+=a*vnoise(p); p*=2.03; a*=.5; } return v; }
 `;
 
-export const MAX_PITS = 80;
+export const MAX_PITS = BUILDINGS.reduce((sum, b) => sum + b.parts.length, 0);
 
 function roundedRectLoop(r, seg = 12) {
   const pts = [[r.x0 + r.r, r.y0]];
@@ -382,14 +400,14 @@ function createMoat(U) {
   const group = new THREE.Group(), MR = SITE.moatRing;
   const outer = roundedRectLoop(MR.outer), inner = roundedRectLoop(MR.inner);
   const stone = moatStoneTexture();
-  const wallMat = new THREE.MeshStandardMaterial({ map: stone, color: 0xd0cbc0, roughness: 0.93 });
+  const wallMat = new THREE.MeshStandardMaterial({ map: stone, color: 0xd0cbc0, roughness: 0.93, side: THREE.DoubleSide });
   wallMat.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vMoatW;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvMoatW=(modelMatrix*vec4(transformed,1.)).xyz;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vMoatW;')
       .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb*=mix(.58,1.,smoothstep(-1.08,-.48,vMoatW.y));');
   };
-  const capMat = new THREE.MeshStandardMaterial({ map: stone, color: 0xe4dccb, roughness: 0.86 });
+  const capMat = new THREE.MeshStandardMaterial({ map: stone, color: 0xe4dccb, roughness: 0.86, side: THREE.DoubleSide });
   capMat.onBeforeCompile = (sh) => {
     sh.uniforms.uDay = U.day;
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uDay;')
@@ -662,12 +680,13 @@ export async function createTrees(satUrl) {
     mg.save(); mg.translate(t.cx, t.cy); mg.rotate((t.rot * Math.PI) / 180);
     mg.beginPath(); mg.moveTo(-r, -s); mg.arc(0, -s, r, Math.PI, 0); mg.lineTo(r, s); mg.arc(0, s, r, 0, Math.PI); mg.closePath(); mg.fill(); mg.restore(); };
   stad(SITE.track1, 10); stad(SITE.track2, 10); stad(SITE.blueCourt, 10);
-  rr(SITE.courts, 6); rr(SITE.kidsPlay, 6); rr(SITE.westPlaza, 4); rr(SITE.frontGarden, 4);
+  rr(SITE.courts, 6); rr(SITE.kidsPlay, 6); rr(SITE.westPlaza, 4); rr(SITE.frontGarden, 4); rr(SITE.dormForecourt, 4);
   rr(SITE.moatRing.outer, 8, SITE.moatRing.outer.r);
   SITE.parking.forEach((p) => rr(p, 4));
   SITE.stone && (mg.beginPath(), mg.arc(SITE.stone.x, SITE.stone.y, 14, 0, Math.PI * 2), mg.fill());
   // 校门及牌匾前方保持净空，避免树冠遮挡入口视线。
   rr({ x0: SITE.schoolGate.x - 95, y0: SITE.schoolGate.y - 8, x1: SITE.schoolGate.x + 95, y1: SITE.schoolGate.y + 115 }, 0, 6);
+  for (const sg of SITE.sideGates) rr({ x0: sg.x - 22, y0: sg.y - 22, x1: sg.x + 22, y1: sg.y + 22 }, 6);
   for (const [x, y, r] of SITE.roundPlay) { mg.beginPath(); mg.arc(x, y, r + 6, 0, Math.PI * 2); mg.fill(); }
   mg.beginPath(); mg.arc(SITE.flag.x, SITE.flag.y, 16, 0, Math.PI * 2); mg.fill();
   mg.lineCap = 'round';
@@ -710,9 +729,7 @@ export async function createTrees(satUrl) {
   along([[522, 481], [215, 481]], 17, 15, 595);
   along([[545, 212], [1600, 226]], 18, 15, 605, [1]);
   along([[960, 838], [1500, 848]], 18, 15, 600, [-1]);
-  along([[495, 795], [680, 811]], 18, 15, 590, [1]);
-  along([[1205, 226], [1205, 462]], 18, 14, 600);
-  along([[1205, 622], [1205, 845]], 18, 14, 600);
+  for (const [pa, pb] of SITE.beds.slice(0, 2)) along([pa, pb], 18, 15, 590, [1]);
   // flanking rows outside the boulevard lawns (frame the axis without blocking it)
   along([[668, 740], [668, 878]], 16, 0, 610, [1]);
   along([[846, 740], [846, 878]], 16, 0, 610, [1]);
@@ -755,6 +772,34 @@ export async function createTrees(satUrl) {
     return true;
   };
   for (const list of [wild, planted]) for (let i = list.length - 1; i >= 0; i--) if (!clearRoads(list[i])) list.splice(i, 1);
+
+  // permanent perimeter fence: no trunk or crown may overlap the wall line (pier half-width included)
+  const FL = SITE.fenceLine;
+  const satOf = (t) => [t.sx != null ? t.sx : t.x / MPP + U0.x, t.sy != null ? t.sy : t.z / MPP + U0.y];
+  const fenceDist = (sx, sy) => {
+    let d = 1e9;
+    for (let i = 0; i < FL.length; i++) { const a = FL[i], b = FL[(i + 1) % FL.length]; d = Math.min(d, segDist(sx, sy, a[0], a[1], b[0], b[1])); }
+    return d;
+  };
+  const fenceClear = (t) => {
+    const [sx, sy] = satOf(t);
+    return fenceDist(sx, sy) >= ((t.pine ? 0.9 : 1) * t.s) / MPP + 1.2 + 1.0;
+  };
+  for (const list of [wild, planted]) for (let i = list.length - 1; i >= 0; i--) if (!fenceClear(list[i])) list.splice(i, 1);
+  // 围墙两侧的绿植放稀：紧邻围墙 8m 内树与树至少隔开 11m，往外逐渐收紧，到 88m 处恢复原密度，更远处不变。
+  // 用间距控制而不是按比例删，这样原来密的地方（东侧松林）和稀的地方放稀后疏密一致，也不会出现生硬的分界线。
+  const band = [];
+  for (const list of [wild, planted]) for (const t of list) {
+    const [sx, sy] = satOf(t), d = fenceDist(sx, sy) * MPP;
+    if (d > 88) continue;
+    band.push({ t, x: t.x, z: t.z, minD: 11 - 9 * Math.min(1, Math.max(0, (d - 8) / 80)) });
+  }
+  const dropped = new Set(), kept = [];
+  for (const o of band) {
+    if (kept.some((k) => (k.x - o.x) ** 2 + (k.z - o.z) ** 2 < o.minD * o.minD)) dropped.add(o.t);
+    else kept.push(o);
+  }
+  for (const list of [wild, planted]) for (let i = list.length - 1; i >= 0; i--) if (dropped.has(list[i])) list.splice(i, 1);
 
   const mk = (list, geo) => {
     const im = new THREE.InstancedMesh(geo, mat, Math.max(1, list.length));
