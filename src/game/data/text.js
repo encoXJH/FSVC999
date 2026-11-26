@@ -1,0 +1,149 @@
+﻿// src/game/data/text.js — 04-STORY §5 教程/闲话/政策评语、§8 离线模板
+export const TUTORIAL = Object.freeze([
+  { id: 'G1', trigger: 'E01_end', text: '经理，场地交给你了。先试着说一句："招两个土方队，开始场地准备"。说话就用下面那个对讲机。', highlight: 'radio' },
+  { id: 'G2', trigger: 'first_radio', text: '收到。队伍 5 天后进场。时间可以按空格暂停，按 1、2、3 调速度。', highlight: 'speed' },
+  { id: 'G3', trigger: 'earth_arrive', text: '挖机到了。你看左边，每个工程包都有进度条，鼠标放到楼上也能看。', highlight: 'packages' },
+  { id: 'G4', trigger: 'E02_end', text: '盖楼得有结构队，还得有塔吊。试试："招四个结构队，租四台塔吊。"', highlight: 'radio' },
+  { id: 'G5', trigger: 'first_ST', text: '主体结构没塔吊，效率只有三成。塔吊不够的楼，名字旁边会亮红灯。', highlight: 'crane' },
+  { id: 'G6', trigger: 'first_rain', text: '下雨了。雨天停工还是冒雨干，你在右边政策里定，也可以直接说"雨天照常干"。', highlight: 'policies' },
+  { id: 'G7', trigger: 'day_30', text: '第一笔进度款到了。甲方每 30 天按完成量付 75%，材料钱是当场就花出去的，账要算细。', highlight: 'cash' },
+  { id: 'G8', trigger: 'first_memory_event', text: '你的每个选择，大家都记着。想聊天，就直接喊名字，比如"阿芳，最近伙食怎么样"。', highlight: 'radio' },
+  { id: 'G9', trigger: 'day_60', text: '不知道哪儿卡了，就问我："李工，现在最卡的是哪里？"', highlight: null },
+  { id: 'G10', trigger: 'first_FA_wait', text: '主体验收要等 15 天，然后才轮到外装。装饰队要提前招，别让楼空等着。', highlight: 'crews' },
+]);
+
+export const CHATTER = Object.freeze([
+  { cond: 'rain_continue', speaker: 'zhou', text: '雨天脚手架滑，大家慢一点！' },
+  { cond: 'crane_short', speaker: 'chen', text: '经理，塔吊不够分啊，排队吊料都排到下午了。' },
+  { cond: 'crane_idle', speaker: 'chen', text: '有几台塔吊闲着晒太阳呢，租金照样在跑。' },
+  { cond: 'morale_low', speaker: 'fang', text: '这两天饭剩得多，大家心里有事。' },
+  { cond: 'morale_high', speaker: 'fang', text: '今天食堂的饭一粒都没剩！' },
+  { cond: 'cash_negative', speaker: 'li', text: '账上红了。别慌，先保关键线路。' },
+  { cond: 'cash_very_negative', speaker: 'li', text: '再透支下去，银行要来人了。' },
+  { cond: 'safety_low', speaker: 'zhou', text: '我今天拦了七个没戴安全帽的。七个！' },
+  { cond: 'fd_done', speaker: 'li', text: '{pkg} 出正负零了。' },
+  { cond: 'st_done', speaker: 'chen', text: '{pkg} 最后一斗混凝土吊上去了！' },
+  { cond: 'pkg_done', speaker: 'huang', text: '{pkg} 的活儿，我摸过了，扎实。' },
+  { cond: 'night_view', speaker: 'chen', text: '夜里从驾驶室往下看，整个福州都是灯。' },
+  { cond: 'heat', speaker: 'fang', text: '绿豆汤在门口，自己舀！' },
+  { cond: 'humid', speaker: 'huang', text: '墙在出汗，人也在出汗。' },
+  { cond: 'day_365', speaker: 'li', text: '一年了。整整一年。' },
+  { cond: 'day_600', speaker: 'zheng', text: '林经理，我来看看。……不错，有学校的样子了。' },
+  { cond: 'spring_back', speaker: 'fang', text: '新年好！我带了家里的线面，大家尝尝！' },
+  { cond: 'quality_high', speaker: 'li', text: '这几栋，拿去评奖都不怕。' },
+  { cond: 'chen_sunny', speaker: 'chen', text: '今天能见度好，我在上面看见鼓山了。' },
+  { cond: 'excellent_30d', speaker: 'huang', text: '创优好，慢工出细活。' },
+]);
+
+export const POLICY_COMMENTS = Object.freeze({
+  'shift.overtime': { speaker: 'li', text: '连轴转可以，但人不是机器。' },
+  'shift.night': { speaker: 'zhou', text: '夜里视线差，我会加派两个人巡查。' },
+  'shift.normal': { speaker: 'fang', text: '好，大家能睡个整觉了。' },
+  'safety.basic': { speaker: 'zhou', text: '……这个钱，不该省。' },
+  'safety.high': { speaker: 'zhou', text: '谢谢经理！安全帽我全换新的。' },
+  'quality.excellent': { speaker: 'huang', text: '好！慢工出细活。' },
+  'quality.pass': { speaker: 'li', text: '达标就是底线，底线不能破。' },
+  'rain.continue': { speaker: 'zhou', text: '冒雨干，我要求所有人加防滑鞋套。' },
+  'rain.stop': { speaker: 'li', text: '雨天歇一歇，质量有保证。' },
+  'meals.extra': { speaker: 'fang', text: '加餐！今晚红烧肉！' },
+  'meals.normal': { speaker: 'fang', text: '哎，好吧，我想办法把素菜做香一点。' },
+  'wages.delay': { speaker: 'fang', text: '经理……这可是他们的命钱啊。' },
+  'wages.ontime': { speaker: 'fang', text: '这才对嘛。' },
+});
+
+export const REPLY_ROUTE = Object.freeze({
+  hire: 'li', dismiss: 'li',
+  rent_crane: 'chen', return_crane: 'chen',
+  set_priority: 'li', lock: 'li', unlock: 'li',
+  'set_policy.shift': 'li', 'set_policy.quality': 'li',
+  'set_policy.safety': 'zhou', 'set_policy.rain': 'zhou',
+  'set_policy.meals': 'fang', 'set_policy.wages': 'fang',
+  'emergency.typhoon_prep': 'chen', 'emergency.heat_break': 'fang',
+  'emergency.pump': 'li', 'emergency.winter_cure': 'li', 'emergency.dehumid': 'huang',
+  ask_advice: 'li', camera: 'li', unknown: 'li',
+});
+
+export const REPLY_TEMPLATES = Object.freeze({
+  hire_ok: ['收到，{n} 个{trade}队，第 {arrive} 天进场。', '好，{trade}队 {n} 个，我去联系。'],
+  hire_truncated: ['市场上{trade}队最多 {max} 个，这回只招到 {n} 个。'],
+  hire_fail: ['经理，{trade}队已经招满了，市场上没人了。'],
+  dismiss: ['{n} 个{trade}队退场，退场费 {fee} 万。', '好，让他们结账走人。'],
+  rent_crane: ['收到收到！{n} 台塔吊，第 {arrive} 天立起来！'],
+  return_crane: ['拆 {n} 台……收到。我心疼啊。'],
+  set_priority_high: ['{pkg} 提到优先，人和塔吊先紧着它。'],
+  set_priority_low: ['{pkg} 先放一放。', '{pkg} 停了，人我调去别处。'],
+  lock: ['{n} 个{trade}队专门盯 {pkg}，明白。'],
+  camera: ['带你去看{pkg}。'],
+  validate_fail: ['经理，这个办不了：{reason}。'],
+  unknown: ['经理，信号不好，没听清。你可以试试："招两个结构队"、"食堂优先"、"台风要来了，全部降臂"。'],
+});
+
+export const TALK_TEMPLATES = Object.freeze({
+  memory_positive: '{mem}，我记着呢。',
+  memory_negative: '{mem}……我没忘。',
+  li: {
+    close: ['经理，你现在看图纸比我还快了。', '有你在，我能安心退休。'],
+    normal: ['嗯。有事说事。', '进度表我每天看。'],
+    cold: ['……按规范来就行。', '你定吧。'],
+    personal: ['我在想，退休以后能不能来这儿听节课。'],
+  },
+  chen: {
+    close: ['经理！今天风小，上面看得老远了！', '有你这句话，我在上面踏实。'],
+    normal: ['收到收到，有啥吩咐？', '塔吊都好着呢。'],
+    cold: ['收到。', '……还有事吗？'],
+    personal: ['小雨昨天又打电话了，说想学编程，我也不懂。'],
+  },
+  fang: {
+    close: ['经理，你又瘦了，来一碗！', '大家都说你是好经理。'],
+    normal: ['吃了没？', '今天有鱼丸汤。'],
+    cold: ['饭在锅里，自己盛。', '……忙着呢。'],
+    personal: ['我那个小本子上，也有你的生日哦。'],
+  },
+  huang: {
+    close: ['后生，你过来看，这个角收得多漂亮。', '手艺人就服你这样的。'],
+    normal: ['慢工出细活。', '模板支好了。'],
+    cold: ['嗯。', '活我会干好的，你放心。'],
+    personal: ['以前这里是田，我外婆家就在那边。'],
+  },
+  zhou: {
+    close: ['林经理，今天又是一个勾！', '谢谢你一直支持我。'],
+    normal: ['安全帽戴好，这不是商量。', '今天巡查完了，三处整改。'],
+    cold: ['……我会写进日志的。', '你说了算。'],
+    personal: ['我有个本子，平安的晚上就画一个勾。'],
+  },
+  zheng: {
+    close: ['林经理，有你在，我晚上睡得着。', '孩子们会喜欢这里的。'],
+    normal: ['九月份，孩子们可不等人。', '进度我每周都看。'],
+    cold: ['合同里写得很清楚。', '我需要一个解释。'],
+    personal: ['我以前教数学。现在每天算的是工期。'],
+  },
+});
+
+export const ADVISOR_RULES = Object.freeze([
+  { id: 1, desc: '离开学还有 {d} 天，宿舍和食堂才完成 {p}%', advice: '把宿舍和食堂提到优先' },
+  { id: 2, desc: '账上只剩 {cash} 万', advice: '撤掉闲着的队伍，把加班停一停' },
+  { id: 3, desc: '{pkg} 缺 {k} 台塔吊', advice: '再租 {k} 台，或者把塔吊先让给 {critical}' },
+  { id: 4, desc: '{pkg} 还能再上 {k} 个{trade}队', advice: '再招 {k} 个{trade}队' },
+  { id: 5, desc: '{pkg} 约 {d} 天后进外装，装饰队还是 0', advice: '提前招装饰队' },
+  { id: 6, desc: '{trade}队有 {k} 个闲着', advice: '撤掉 {k} 个，或开新的工作面' },
+  { id: 7, desc: '{k} 台塔吊在空转', advice: '退掉 {k} 台' },
+  { id: 8, desc: '士气只有 {m}', advice: '加餐，或者恢复正常作息' },
+  { id: 9, desc: '安全只有 {s}', advice: '安全投入调到"加强"' },
+  { id: 10, desc: '比计划落后 {d} 天', advice: '盯住关键线路：{critical}' },
+  { id: 11, desc: '一切正常', advice: '保持节奏。慢就是快。' },
+]);
+
+export const ADVISOR_FORMAT = '经理，现在最卡的是：①{b1}；②{b2}；③{b3}。我的建议：{a1}。';
+
+export const STONE_CANDIDATES = Object.freeze({
+  typhoon_x2: ['风雨同舟九百天', '台风过后城堡还在'],
+  zero_accident: ['平安收工九百夜', '零事故'],
+  xiaoyu_enrolled: ['吊钩稳了再放', '愿你在此长大'],
+  well: ['古井仍在', '此地曾是田野'],
+  apprentice: ['手艺有人接'],
+  S: ['开学快乐', '孩子们欢迎回家'],
+  fail: ['未完待续'],
+  general: ['楼记得', '一层一层托起来', '致所有建设者', '九百九十九个清晨', '慢就是快', '吃饱了才有力气', '给五十年后的你们', '我们来过', '一砖一瓦皆有人', '请替我们好好读书'],
+});
+
+export const BANNED = Object.freeze(['傻逼', '草泥马', '妈的', '他妈的']);
