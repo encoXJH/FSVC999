@@ -289,10 +289,12 @@ async function startGame() {
 
   const toast = createToast(gameUi);
   let speed = demoMode ? 3 : 1;
+  let lastNonZeroSpeed = speed;
   const hud = createHud(gameUi, state, (s) => changeSpeed(s));
   hud.setSpeed(speed);
   function changeSpeed(value) {
     speed = value;
+    if (value > 0) lastNonZeroSpeed = value;
     hud.setSpeed(value);
   }
 
@@ -397,8 +399,10 @@ async function startGame() {
     if (e.key === 'Tab') {
       e.preventDefault();
       gameUi.classList.toggle('collapsed');
-    } else if (e.key.toLowerCase() === 'p' && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
-      roster.toggle();
+    } else if (!['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
+      if (e.code === 'Space') { e.preventDefault(); changeSpeed(speed === 0 ? lastNonZeroSpeed : 0); }
+      else if (e.key.toLowerCase() === 'p') roster.toggle();
+      else if (['1', '2', '3'].includes(e.key)) changeSpeed(Number(e.key));
     }
   });
 
