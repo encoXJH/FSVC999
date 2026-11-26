@@ -1,6 +1,7 @@
 // src/game/sim.js — 每日推进 stepDay（02-TECH §4 的 14 步）
 // 纯函数约束：不碰 DOM、Three.js、Math.random、Date.now
 import { restoreRng, monthOf } from './state.js';
+import { weatherFor, forecast, typhoonWarn } from './weather.js';
 import { PACKAGES, PHASES, ACCEPT_WAIT } from './data/packages.js';
 import { TRADES } from './data/trades.js';
 import { WEATHER } from './data/climate.js';
@@ -8,11 +9,6 @@ import { MORALE_BASE, MORALE_RANGE, SHIFT_MULT, EXCELLENT_MULT, MORALE_PULL, MOR
 import { allocate, craneCoeff } from './alloc.js';
 import { dailyCost, applyDailyCost, materialCost, progressPayment, checkCashFail } from './economy.js';
 import { checkM1, checkM2, checkM3, checkM4, applyLateTrust } from './milestones.js';
-
-// 天气桩函数（T04 会替换）
-function weatherFor(seed, day) {
-  return { type: 'sunny', temp: 25 };
-}
 
 // 事件桩函数（T09 会替换）
 function eventsCheck(state) { return []; }
@@ -210,7 +206,10 @@ export function stepDay(state) {
 
   // 1. 天气
   state.weather.today = weatherFor(state.seed, state.day);
+  state.weather.forecast = forecast(state.seed, state.day, 3);
   if (WEATHER[state.weather.today.type]?.env.rain > 0) state.stats.rainDays++;
+  const warn = typhoonWarn(state.seed, state.day);
+  if (warn) outputs.push(warn);
 
   // 2. 队伍和塔吊到达
   arrivals(state);
