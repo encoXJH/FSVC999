@@ -16,6 +16,9 @@ import { createMetricsPanel } from './ui/metrics.js';
 import { createRadio } from './ui/radio.js';
 import { createModal } from './ui/modal.js';
 import { createToast } from './ui/toast.js';
+import { radio as aiRadio } from './ai/radio.js';
+import { advisor as aiAdvisor } from './ai/advisor.js';
+import { checkStatus, isOnline } from './ai/llm.js';
 
 // 注入游戏 CSS（原生 ESM 不支持 import css）
 const cssLink = document.createElement('link');
@@ -157,46 +160,52 @@ async function startGame() {
     toast.show(`选择了 ${eventId} 的 ${key}`);
   });
 
-  const radio = createRadio(gameUi, state, (text) => {
+  const radio = createRadio(gameUi, state, async (text) => {
     radio.addLine('player', text);
-    // T07/T08 对讲解析接入，先简单处理
-    handleRadio(text);
+    state.stats.radioTotal++;
+    // 发送时自动暂停
+    const prevSpeed = speed;
+    speed = 0;
+    hud.setSpeed(0);
+    radio.setBusy(true);
+    try {
+      const result = await aiRadio(state, text);
+      radio.addLine(result.speaker, result.text, { typewriter: true });
+      if (result.actions.length > 0) state.stats.radioValid++;
+      // 处理 ask_advice
+      if (result.actions.some((a) => a.op === 'ask_advice')) {
+        const adv = await aiAdvisor(state);
+        radio.addLine('li', adv.reply, { typewriter: true });
+        for (const s of adv.suggestions) {
+          if (s.actions.length > 0) {
+            radio.addSuggestion(s.text, async () => {
+              for (const a of s.actions) {
+                const r = execute(state, a);
+                if (r.ok) toast.show(r.summary);
+              }
+            });
+          }
+        }
+      }
+    } finally {
+      radio.setBusy(false);
+      speed = prevSpeed;
+      hud.setSpeed(prevSpeed);
+    }
   });
 
-  // 简单对讲处理（T07/T08 替换）
-  function handleRadio(text) {
-    state.stats.radioTotal++;
-    // 极简解析：招 N 个 X 队
-    const m = text.match(/招(\d+|[一二两三四五六七八九十]+)个?(土方|结构|装饰|装修)队/);
-    if (m) {
-      const nums = { '一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9, '十': 10 };
-      const n = nums[m[1]] || Number(m[1]) || 2;
-      const trade = { '土方': 'earth', '结构': 'structure', '装饰': 'finish', '装修': 'finish' }[m[2]];
-      const r = execute(state, { op: 'hire', trade, n });
-      if (r.ok) {
-        state.stats.radioValid++;
-        radio.addLine('li', r.summary, { typewriter: true });
-      } else {
-        radio.addLine('li', r.human);
-      }
-      return;
-    }
-    // 租塔吊
-    const m2 = text.match(/租(\d+|[一二两三四五六七八九十]+)台?塔吊/);
-    if (m2) {
-      const nums = { '一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9, '十': 10 };
-      const n = nums[m2[1]] || Number(m2[1]) || 2;
-      const r = execute(state, { op: 'rent_crane', n });
-      if (r.ok) {
-        state.stats.radioValid++;
-        radio.addLine('chen', r.summary, { typewriter: true });
-      } else {
-        radio.addLine('chen', r.human);
-      }
-      return;
-    }
-    radio.addLine('li', '经理，信号不好，没听清。你可以试试："招两个结构队"、"食堂优先"、"台风要来了，全部降臂"。');
+  // AI 状态显示
+  const aiStatus = document.createElement('div');
+  aiStatus.id = 'ai-status';
+  aiStatus.style.cssText = 'position:fixed;top:8px;right:8px;z-index:100;font:12px/1.5 sans-serif;color:#aaa;';
+  document.body.appendChild(aiStatus);
+  async function updateAiStatus() {
+    const online = await checkStatus();
+    aiStatus.textContent = online ? '● AI 在线' : '○ AI 离线';
+    aiStatus.style.color = online ? '#7f7' : '#777';
   }
+  updateAiStatus();
+  setInterval(updateAiStatus, 30000);
 
   // Tab 键收起面板
   document.addEventListener('keydown', (e) => {

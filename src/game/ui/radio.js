@@ -95,5 +95,43 @@ export function createRadio(root, state, onSend) {
     while (logEl.children.length > 50) logEl.firstChild.remove();
   }
 
-  return { addLine, inputEl };
+  // 设置忙碌状态（对讲中……）
+  function setBusy(busy) {
+    if (busy) {
+      sendBtn.disabled = true;
+      sendBtn.textContent = '对讲中……';
+      inputEl.disabled = true;
+    } else {
+      sendBtn.disabled = false;
+      sendBtn.textContent = '发送';
+      inputEl.disabled = false;
+    }
+  }
+
+  // 添加可点击的建议按钮
+  function addSuggestion(text, onClick) {
+    const line = document.createElement('div');
+    line.className = 'radio-line';
+    const avatar = document.createElement('div');
+    avatar.className = 'avatar';
+    avatar.textContent = '💡';
+    const textEl = document.createElement('div');
+    textEl.className = 'text';
+    const btn = document.createElement('button');
+    btn.className = 'suggestion-btn';
+    btn.textContent = text;
+    btn.style.cssText = 'background:rgba(243,200,115,.2);border:1px solid var(--gold);color:var(--gold);padding:4px 12px;border-radius:4px;cursor:pointer;font:inherit;';
+    btn.addEventListener('click', () => {
+      btn.disabled = true;
+      btn.style.opacity = '0.5';
+      onClick();
+    });
+    textEl.appendChild(btn);
+    line.appendChild(avatar);
+    line.appendChild(textEl);
+    logEl.appendChild(line);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  return { addLine, inputEl, setBusy, addSuggestion };
 }

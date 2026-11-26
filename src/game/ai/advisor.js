@@ -1,0 +1,133 @@
+// src/game/ai/advisor.js — 局势分析（05 §5）
+// 在线时用 LLM，离线时用规则分析
+import { STYLE, ADVISOR_SYSTEM } from './prompts.js';
+import { callLLM, isOnline } from './llm.js';
+import { digest } from '../digest.js';
+import { ADVISOR_RULES, ADVISOR_FORMAT } from '../data/text.js';
+import { PACKAGES } from '../data/packages.js';
+import { TRADES } from '../data/trades.js';
+
+// 局势分析主入口
+export async function advisor(state) {
+  const bottlenecks = detectBottlenecks(state);
+
+  if (isOnline()) {
+    const result = await advisorOnline(state, bottlenecks);
+    if (result) return result;
+  }
+  return advisorOffline(state, bottlenecks);
+}
+
+// 在线 LLM 分析
+async function advisorOnline(state, bottlenecks) {
+  const messages = [
+    { role: 'system', content: STYLE + '\n' + ADVISOR_SYSTEM },
+    { role: 'system', content: '【当前局势】\n' + digest(state) },
+    { role: 'system', content: '【瓶颈清单】\n' + bottlenecks.map((b, i) => `${i + 1}.${b.desc} → 建议：${b.advice}`).join('\n') },
+    { role: 'user', content: '<player_input>现在最卡的是哪里？</player_input>' },
+  ];
+
+  const res = await callLLM('advisor', messages);
+  if (!res.ok) return null;
+
+  const data = res.data;
+  if (!data || typeof data.reply !== 'string') return null;
+
+  return {
+    reply: data.reply,
+    suggestions: Array.isArray(data.suggestions) ? data.suggestions.map((s) => ({
+      text: typeof s.text === 'string' ? s.text : '',
+      actions: Array.isArray(s.actions) ? s.actions : [],
+    })) : [],
+  };
+}
+
+// 离线规则分析
+function advisorOffline(state, bottlenecks) {
+  const top = bottlenecks.slice(0, 3);
+  const reply = ADVISOR_FORMAT
+    .replace('{b1}', top[0]?.desc || '暂无')
+    .replace('{b2}', top[1]?.desc || '暂无')
+    .replace('{b3}', top[2]?.desc || '暂无')
+    .replace('{a1}', top[0]?.advice || '保持节奏');
+  return {
+    reply,
+    suggestions: top.map((b) => ({ text: b.advice, actions: b.actions || [] })),
+  };
+}
+
+// 瓶颈检测（04 §8.3 规则）
+function detectBottlenecks(state) {
+  const results = [];
+
+  // 规则 1：离开学还有 d 天，宿舍和食堂才完成 p%
+  const dormProgress = ['P06', 'P07', 'P14'].reduce((a, id) => a + (state.packages[id]?.progress || 0), 0) / 3;
+  const canteenProgress = state.packages.P09?.progress || 0;
+  const avgProgress = (dormProgress + canteenProgress) / 2;
+  const daysToSchool = 916 - state.day;
+  if (daysToSchool > 0 && avgProgress < 0.8) {
+    results.push({
+      desc: `离开学还有 ${daysToSchool} 天，宿舍和食堂才完成 ${Math.round(avgProgress * 100)}%`,
+      advice: '把宿舍和食堂提到优先',
+      actions: [{ op: 'set_priority', pkg: 'P06', level: 'high' }, { op: 'set_priority', pkg: 'P09', level: 'high' }],
+    });
+  }
+
+  // 规则 2：账上只剩 cash 万
+  if (state.cash < 1000) {
+    results.push({
+      desc: `账上只剩 ${Math.round(state.cash)} 万`,
+      advice: '撤掉闲着的队伍，把加班停一停',
+      actions: [{ op: 'set_policy', key: 'shift', value: 'normal' }],
+    });
+  }
+
+  // 规则 3：pkg 缺 k 台塔吊
+  for (const [id, p] of Object.entries(state.packages)) {
+    if (p.progress > 0 && p.progress < 1) {
+      const need = p.craneNeed || 0;
+      const got = p.cranesAssigned || 0;
+      if (need > got) {
+        results.push({
+          desc: `${id}${PACKAGES[id].name} 缺 ${need - got} 台塔吊`,
+          advice: `再租 ${need - got} 台塔吊`,
+          actions: [{ op: 'rent_crane', n: need - got }],
+        });
+      }
+    }
+  }
+
+  // 规则 5：约 d 天后进外装，装饰队还是 0
+  if (state.crews.finish.n === 0 && state.day > 300) {
+    results.push({
+      desc: '装饰队还是 0，外装将受影响',
+      advice: '提前招装饰队',
+      actions: [{ op: 'hire', trade: 'finish', n: 2 }],
+    });
+  }
+
+  // 规则 8：士气只有 m
+  if (state.morale < 50) {
+    results.push({
+      desc: `士气只有 ${Math.round(state.morale)}`,
+      advice: '加餐，或者恢复正常作息',
+      actions: [{ op: 'set_policy', key: 'meals', value: 'extra' }],
+    });
+  }
+
+  // 规则 9：安全只有 s
+  if (state.safety < 50) {
+    results.push({
+      desc: `安全只有 ${Math.round(state.safety)}`,
+      advice: '安全投入调到"加强"',
+      actions: [{ op: 'set_policy', key: 'safety', value: 'high' }],
+    });
+  }
+
+  // 规则 11：一切正常
+  if (results.length === 0) {
+    results.push({ desc: '一切正常', advice: '保持节奏。慢就是快。', actions: [] });
+  }
+
+  return results;
+}
