@@ -7,6 +7,8 @@ import { targetVday, siteDay, envFromState, smoothVday } from './visual-bridge.j
 import { PACKAGES } from './data/packages.js';
 import { SPEEDS } from './data/config.js';
 import { BUILDINGS } from '../layout.js';
+import { createPickBoxes, createPicker } from './picking.js';
+import { createCameraRig } from './camera.js';
 
 const q = new URLSearchParams(location.search);
 const mode = q.get('mode') || 'game';
@@ -58,6 +60,46 @@ async function startGame() {
   core.camera.lookAt(0, 24, 80);
   if (cameraRig.target) cameraRig.target.set(0, 24, 80);
 
+  // 拾取
+  const pickBoxes = createPickBoxes(core.scene);
+  const tooltip = document.createElement('div');
+  tooltip.style.cssText = 'position:fixed;pointer-events:none;background:rgba(8,12,18,.85);color:#f3c873;padding:6px 12px;border-radius:4px;font:14px/1.5 "Noto Serif SC",serif;display:none;z-index:99';
+  document.body.appendChild(tooltip);
+  const picker = createPicker(core.camera, pickBoxes, (hit) => {
+    if (!hit) { tooltip.style.display = 'none'; return; }
+    const pkg = hit.pkg ? state.packages[hit.pkg] : null;
+    const def = hit.pkg ? PACKAGES[hit.pkg] : null;
+    const phase = pkg && def ? def.phases[pkg.phaseIdx] : null;
+    const pct = pkg && def ? Math.round((pkg.wuDone / Object.values(def.wu).reduce((a, b) => a + b, 0)) * 100) : 0;
+    tooltip.textContent = pkg ? `${hit.name} · ${def.name} · ${phase || '未开工'} ${pct}%` : `${hit.name} · 未开工`;
+    tooltip.style.display = 'block';
+  });
+  document.addEventListener('mousemove', (e) => {
+    tooltip.style.left = (e.clientX + 12) + 'px';
+    tooltip.style.top = (e.clientY + 12) + 'px';
+  });
+
+  // 镜头飞行
+  const camFly = createCameraRig(core.camera, cameraRig.controls || cameraRig);
+  document.addEventListener('click', (e) => {
+    const hit = picker.lastHit;
+    if (!hit || !hit.pkg) return;
+    const b = BUILDINGS.find((x) => x.id === hit.bid);
+    if (!b) return;
+    const center = new THREE.Vector3(b.parts[0].cx, 10, b.parts[0].cz);
+    camFly.flyTo(center, 150);
+  });
+
+  // 画质档位
+  function setQuality(q) {
+    const sizes = { high: 4096, mid: 2048, low: 1024 };
+    const size = sizes[q] || 2048;
+    core.sun.shadow.mapSize.set(size, size);
+    if (core.sun.shadow.map) { core.sun.shadow.map.dispose(); core.sun.shadow.map = null; }
+    core.bloom.enabled = q !== 'low';
+    core.renderer.setPixelRatio(q === 'low' ? 0.75 : 1);
+  }
+
   // 速度档位：0 暂停，1/2/3 对应 SPEEDS
   let speed = 1;
   let acc = 0;  // 小数天累加器
@@ -93,6 +135,7 @@ async function startGame() {
   // 调试接口
   window.__game = {
     state,
+    setQuality,
     jump(n) {
       while (state.day < n && state.phase === 'play') {
         autoHire(state);
@@ -129,10 +172,13 @@ async function startGame() {
 
   const clock = new THREE.Clock();
   let lastShadowUpdate = 0;
+  // 天气画面参数插值（1.5 秒过渡）
+  let envCur = { cloud: 0.3, rain: 0, wet: 0, fog: 0.0006 };
 
   function frame() {
     const dt = Math.min(clock.getDelta(), 0.1);
     cameraRig.update(dt);
+    camFly.update(dt);
 
     // 按速度档推进 stepDay（累加器处理小数天，一帧最多 3 天）
     if (speed > 0 && state.phase === 'play') {
@@ -158,6 +204,13 @@ async function startGame() {
       vis.set(b.id, next);
     }
 
+    // 天气画面参数 1.5 秒插值过渡
+    const k = Math.min(1, dt / 1.5);
+    envCur.cloud += (env.cloud - envCur.cloud) * k;
+    envCur.rain += (env.rain - envCur.rain) * k;
+    envCur.wet += (env.wet - envCur.wet) * k;
+    envCur.fog += (env.fog - envCur.fog) * k;
+
     // 阴影节流：vday 变化超过 0.5 或天气变化时，每秒最多 6 次
     const now = performance.now();
     if (anyVdayChanged && now - lastShadowUpdate > 166) {
@@ -165,8 +218,14 @@ async function startGame() {
       lastShadowUpdate = now;
     }
 
+    // 台风时镜头轻微抖动（振幅 0.3 m）
+    if (env.wind > 0) {
+      core.camera.position.x += (Math.random() - 0.5) * 0.3;
+      core.camera.position.y += (Math.random() - 0.5) * 0.3;
+    }
+
     // 渲染
-    const envRender = { ...env, t: performance.now() / 1000, siteDay: sd };
+    const envRender = { ...env, ...envCur, t: performance.now() / 1000, siteDay: sd };
     const derived = core.applyEnvironment(envRender);
     envRender._derived = derived;
     core.updateScene((b) => vis.get(b.id), performance.now() / 1000, { night: derived.night, siteDay: sd });
