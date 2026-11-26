@@ -1,25 +1,28 @@
 // src/game/cond.js — 条件表达式解析（04 §0.2，不用 eval）
 // 支持：aff.chen>=20、flags.well、Q<75、pkg.P07.EX>=0.4、!flags.x、chen_leave==granted5
 
-export function evalCond(state, cond) {
-  if (!cond) return true;
+export function evalCond(state, cond, derived = {}) {
+  if (!cond || cond === 'default') return true;
   // 逻辑或
   if (cond.includes('||')) {
-    return cond.split('||').some((c) => evalCond(state, c.trim()));
+    return cond.split('||').some((c) => evalCond(state, c.trim(), derived));
   }
   // 逻辑与
   if (cond.includes('&&')) {
-    return cond.split('&&').every((c) => evalCond(state, c.trim()));
+    return cond.split('&&').every((c) => evalCond(state, c.trim(), derived));
   }
   // 否定
   if (cond.startsWith('!')) {
-    return !evalCond(state, cond.slice(1));
+    return !evalCond(state, cond.slice(1), derived);
   }
   // 比较运算
   const m = cond.match(/^(.+?)(>=|<=|==|!=|>|<)(.+)$/);
   if (m) {
-    const left = resolveValue(state, m[1].trim());
-    const right = resolveValue(state, m[3].trim());
+    const left = resolveValue(state, m[1].trim(), derived);
+    const rightPath = m[3].trim();
+    const resolvedRight = resolveValue(state, rightPath, derived);
+    // 04 的枚举值不加引号，例如 well==protected、chen_leave==denied。
+    const right = resolvedRight === undefined && !rightPath.includes('.') ? rightPath : resolvedRight;
     switch (m[2]) {
       case '>=': return left >= right;
       case '<=': return left <= right;
@@ -30,17 +33,28 @@ export function evalCond(state, cond) {
     }
   }
   // 单值：flags.x、emergency.x、pkg.Pxx.done 等
-  const v = resolveValue(state, cond.trim());
+  const v = resolveValue(state, cond.trim(), derived);
   return Boolean(v);
 }
 
-function resolveValue(state, path) {
+function resolveValue(state, path, derived = {}) {
   // 数字字面量
   if (/^-?\d+(\.\d+)?$/.test(path)) return Number(path);
   // 字符串字面量
   if (/^'.*'$/.test(path) || /^".*"$/.test(path)) return path.slice(1, -1);
+  if (Object.hasOwn(derived, path)) return derived[path];
   // Q = 展示质量
   if (path === 'Q') return state.metrics.quality + (state.metrics.qualityAdj || 0);
+  if (path === 'aff.li' || path === 'aff.chen' || path === 'aff.fang' || path === 'aff.huang' || path === 'aff.zhou' || path === 'aff.zheng') {
+    return state.npcs[path.slice(4)]?.aff;
+  }
+  if (path === 'M3_onTime') return state.milestones.M3.onTime;
+  if (path === 'zero_accident' || path === 'accidents.total') {
+    const total = state.accidents.light + state.accidents.severe + state.accidents.major;
+    return path === 'zero_accident' ? total === 0 : total;
+  }
+  if (path === 'has_accident') return state.accidents.light + state.accidents.severe + state.accidents.major > 0;
+  if (Object.hasOwn(state.flags, path)) return state.flags[path];
 
   const parts = path.split('.');
 
@@ -59,7 +73,7 @@ function resolveValue(state, path) {
   if (path === 'cranes') return state.cranes.n;
   if (path === 'cranesNeed') return Object.values(state.packages).reduce((a, p) => a + (p.craneNeed || 0), 0);
 
-  let cur = state;
+  let cur = Object.hasOwn(derived, parts[0]) ? derived : state;
   for (const p of parts) {
     if (cur === null || cur === undefined) return undefined;
     cur = cur[p];

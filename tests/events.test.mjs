@@ -82,5 +82,7 @@ describe('events', () => {
     s.day = 105;
     check(s);
     assert.equal(s.events.active, 'E16b');
+    assert.equal(getActiveEvent(s).options.length, 1);
+    assert.equal(applyChoice(s, 'E16b', 'A').ok, true);
   });
 });

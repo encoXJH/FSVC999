@@ -70,14 +70,21 @@ function activate(state, eventId) {
   const event = REGISTRY[eventId];
   if (!event) return;
 
-  // 选择变体文本
+  // 选择变体文本和选项
   let text = event.text;
+  let options = event.options || [];
   if (event.variants) {
     for (const v of event.variants) {
       if (evalCond(state, v.if)) {
         text = v.text;
+        if (v.options) options = v.options;
         break;
       }
+    }
+    if (text === undefined && event.variants.length) {
+      const fallback = event.variants[event.variants.length - 1];
+      text = fallback.text;
+      options = fallback.options || options;
     }
   }
 
@@ -89,6 +96,7 @@ function activate(state, eventId) {
   state.events.active = eventId;
   state.events.activeText = text;
   state.events.activeSpeaker = event.speaker;
+  state.events.activeOptions = options;
   state.events.fired[eventId] = state.day;
 
   // 记录最近事件
@@ -101,7 +109,8 @@ function activate(state, eventId) {
 export function applyChoice(state, eventId, key) {
   const event = REGISTRY[eventId];
   if (!event) return { ok: false, error: '事件不存在' };
-  const option = event.options.find((o) => o.key === key);
+  const options = state.events.active === eventId && state.events.activeOptions ? state.events.activeOptions : (event.options || []);
+  const option = options.find((o) => o.key === key);
   if (!option) return { ok: false, error: '选项不存在' };
 
   // 检查锁定条件
@@ -123,6 +132,7 @@ export function applyChoice(state, eventId, key) {
   state.events.active = null;
   state.events.activeText = null;
   state.events.activeSpeaker = null;
+  state.events.activeOptions = null;
 
   // 处理队列中的下一个事件
   if (state.events.queue && state.events.queue.length > 0) {
@@ -177,7 +187,7 @@ export function getActiveEvent(state) {
     text: state.events.activeText || event.text,
     art: event.art,
     custom: event.custom === true,
-    options: event.options.map((o) => ({
+    options: (state.events.activeOptions || event.options || []).map((o) => ({
       key: o.key,
       label: o.label,
       hint: o.hint,

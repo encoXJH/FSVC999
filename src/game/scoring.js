@@ -1,6 +1,8 @@
 // src/game/scoring.js — 计分、评级、结局判定
 // 03-DATA §10、01-GDD §16
 import { SCORE, DEADLINE, SEMESTER_DAY, HARD_CAP, EARLY_BONUS_PER_DAY, EARLY_BONUS_MAX, LATE_PENALTY_PER_DAY, LATE_PENALTY_MAX, FINAL_RATE } from './data/config.js';
+import { ACHIEVEMENTS } from './data/achievements.js';
+import { evalCond } from './cond.js';
 
 // 计分（满分 1000）
 export function computeScore(state) {
@@ -87,4 +89,20 @@ export function finalSettlement(state) {
     state.received += delta;
   }
   return delta;
+}
+
+// 成就只读判定；stones 由结算页在刻字后传入，避免把 localStorage 带进规则层。
+export function achievements(state, { stones = [] } = {}) {
+  const score = computeScore(state);
+  const derived = {
+    quality: state.metrics.quality + (state.metrics.qualityAdj || 0),
+    grade: grade(score.total),
+    profit: score.profit,
+    finishDay: state.milestones.M4.day || state.day,
+    stones,
+  };
+  return ACHIEVEMENTS.filter((a) => {
+    if (a.key === 'listener') return Object.values(state.npcs).every((n) => n.talks >= 3);
+    return evalCond(state, a.cond, derived);
+  });
 }

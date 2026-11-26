@@ -26,6 +26,11 @@ import { getActiveEvent, applyChoice, check as checkEvents } from './events.js';
 import { showTitle } from './ui/title.js';
 import { playIntro } from './intro.js';
 import { tutorialCheck } from './tutorial.js';
+import { buildEnding } from './ending.js';
+import { finalSettlement, earlyLateBonus } from './scoring.js';
+import { showEnding } from './ui/ending.js';
+import { showCredits } from './ui/credits.js';
+import { showScore } from './ui/score.js';
 
 // 注入游戏 CSS（原生 ESM 不支持 import css）
 const cssLink = document.createElement('link');
@@ -66,6 +71,44 @@ async function startFilm() {
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
+}
+
+// 竣工演出：先用 6 秒完成场地，再复用原片 100–127 秒镜头。
+function playCompletion(core, state, rate = 1) {
+  return new Promise((resolve) => {
+    const filmUi = document.getElementById('ui');
+    const big = document.querySelector('#big666 .n');
+    const label = document.querySelector('#big666 .l');
+    const n = state.milestones.M4.day || state.day;
+    big.textContent = String(n);
+    label.textContent = `它用了 ${n} 天`;
+    filmUi.style.display = 'none';
+    const from = Math.min(630, siteDay(state));
+    const start = performance.now();
+    function frame(now) {
+      const elapsed = (now - start) / 1000 * rate;
+      if (elapsed < 6) {
+        const sd = from + (666 - from) * Math.min(1, elapsed / 6);
+        const env = { day: sd, siteDay: sd, tod: 10, cloud: 0.25, rain: 0, wet: 0, fog: 0.0006, t: elapsed };
+        const derived = core.applyEnvironment(env);
+        env._derived = derived;
+        core.updateScene(() => 666, elapsed, { night: derived.night, siteDay: sd });
+        core.renderFrame(env, { usePostProcessing: true, updateShadow: true, draw: true });
+        requestAnimationFrame(frame);
+        return;
+      }
+      if (elapsed < 33) {
+        filmUi.style.display = '';
+        core.renderAt(Math.min(127, 100 + elapsed - 6), true, true, true);
+        requestAnimationFrame(frame);
+        return;
+      }
+      core.renderAt(127, true, true, true);
+      filmUi.style.display = 'none';
+      resolve();
+    }
+    requestAnimationFrame(frame);
+  });
 }
 
 // 游戏模式
@@ -279,6 +322,37 @@ async function startGame() {
     }
   }
 
+  let endingStarted = false;
+  async function startEnding() {
+    if (endingStarted) return;
+    endingStarted = true;
+    const failed = state.phase === 'failed';
+    if (!failed && !state.flags._finalSettled) {
+      finalSettlement(state);
+      const bonus = earlyLateBonus(state);
+      state.cash += bonus;
+      if (bonus >= 0) state.received += bonus;
+      else state.spent.penalty -= bonus;
+      state.flags._finalSettled = true;
+    }
+    const content = buildEnding(state);
+    window.__game.endingContent = content;
+    window.__game.endingStage = failed ? 'ending' : 'completion';
+    state.phase = 'ending';
+    speed = 0;
+    hud.setSpeed(0);
+    modal.hide();
+    gameUi.style.display = 'none';
+    document.getElementById('ui').style.display = 'none';
+    if (!failed) await playCompletion(core, state, debug ? 6 : 1);
+    window.__game.endingStage = 'ending';
+    await showEnding(content);
+    window.__game.endingStage = 'credits';
+    await showCredits(content.credits, { duration: debug ? 12000 : 90000 });
+    showScore(content);
+    window.__game.endingStage = 'score';
+  }
+
   // 调试接口
   window.__game = {
     state,
@@ -322,6 +396,8 @@ async function startGame() {
         pkg.wuDone = Object.values(PACKAGES[id].wu).reduce((a, b) => a + b, 0);
       }
       state.stats.wuDone = Object.values(state.packages).reduce((a, p) => a + p.wuDone, 0);
+      state.flags.E26_passed = true;
+      state.milestones.M4 = { done: true, day: state.day, onTime: state.day <= 999 };
       for (const b of BUILDINGS) vis.set(b.id, 666);
     },
   };
@@ -340,17 +416,27 @@ async function startGame() {
     const dt = Math.min(clock.getDelta(), 0.1);
     cameraRig.update(dt);
     camFly.update(dt);
+    if (endingStarted) {
+      requestAnimationFrame(frame);
+      return;
+    }
 
     // 按速度档推进 stepDay（累加器处理小数天，一帧最多 3 天）
     if (speed > 0 && state.phase === 'play' && !modal.visible) {
       acc += dt * SPEEDS[speed];
       let steps = 0;
-      while (acc >= 1 && steps < 3) {
+      while (acc >= 1 && steps < 3 && state.phase === 'play') {
         stepDay(state);
         tutorialCheck(state);
         acc -= 1;
         steps++;
       }
+    }
+
+    if ((state.phase === 'failed' || state.milestones.M4.done) && !endingStarted) {
+      void startEnding();
+      requestAnimationFrame(frame);
+      return;
     }
 
     // AI 动态事件：模拟层先下单，UI 层异步到货；失败自动回退随机池
