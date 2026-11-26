@@ -1,0 +1,122 @@
+// src/game/data/config.js — 03-DATA §1、§4、§6–§10、§13 的常量与公式参数
+// 全部原样搬运，注释注明来源章节
+
+// §1 全局常量
+export const START_DATE = '2023-03-01';
+export const DEADLINE = 999;
+export const SEMESTER_DAY = 916;
+export const HARD_CAP = 1199;
+export const SPEEDS = Object.freeze({ 1: 2, 2: 4, 3: 8 });
+export const INIT = Object.freeze({ morale: 70, safety: 70, trust: 60, ownFunds: 3000 });
+
+// §1 关键日期
+export const KEY_DAYS = Object.freeze({
+  typhoon1: 150,    // 杜苏芮登陆
+  spring1: 347,     // 春节
+  gaokao: 465,      // 高考
+  typhoon2: 513,    // 格美登陆
+  spring2: 701,     // 春节
+  semester: 916,    // 开学
+  deadline: 999,
+});
+
+// §4 生产效率公式参数
+export const MORALE_BASE = 0.8;          // M = 0.8 + 0.45 * morale/100
+export const MORALE_RANGE = 0.45;
+export const SHIFT_MULT = Object.freeze({ normal: 1.0, overtime: 1.2, night: { structure: 1.35, finish: 1.35, earth: 1.15 } });
+export const EXCELLENT_MULT = 0.92;      // 创优效率
+export const CRANE_BASE = 0.3;           // 塔吊不足时效率下限
+export const CRANE_RANGE = 0.7;          // C = 0.3 + 0.7 * min(1, got/need)
+export const CHEN_BONUS = 1.1;           // 老陈好感 ≥60
+export const CHEN_PENALTY = 0.8;         // 老陈好感 ≤−30
+
+// §5 政策（详见 policies.js）
+// §6 指标动态
+export const MORALE_PULL = 0.01;         // (60 - morale) * 0.01
+export const MORALE_ANCHOR = 60;
+export const SAFETY_PULL = 0.05;         // (target - safety) * 0.05
+export const QUALITY_BASE = 78;
+export const QUALITY_NOISE = 2;          // N(0, 2)
+export const QUALITY_ADJ_MAX = 10;       // qualityAdj 范围 ±10
+
+// §7 安全事故
+export const ACC_BASE = 0.0035;
+export const ACC_CREW_DIV = 20;
+export const ACC_SAFETY_DIV = 25;
+export const ACC_SAFETY_MID = 70;
+export const SEVERE_RATE = 0.17;         // 重伤
+export const MAJOR_RATE = 0.03;          // 重大
+export const MAJOR_SAFE_MIN = 45;        // safety >= 45 时重大改判重伤
+export const ZHOU_BONUS = 0.85;          // 小周好感 ≥60
+export const ZHOU_PENALTY = 1.2;         // 小周好感 ≤−30
+
+// 事故后果
+export const ACC_LIGHT = Object.freeze({ cash: -20, morale: -3, safety: 2 });
+export const ACC_SEVERE = Object.freeze({ cash: -200, morale: -10, trust: -10, stopDays: 7 });
+export const ACC_MAJOR = Object.freeze({ cash: -2000, morale: -25, trust: -30, stopDays: 30 });
+
+// §8 经济
+export const PRICE = Object.freeze({ SITE: 30, EX: 7, FD: 17, ST: 22, TR: 20, FA: 19, OUT: 14 });  // 万元/WU
+export const MATERIAL_RATE = 0.6;        // 材料成本 = WU 价值 × 60%
+export const PREPAY_RATE = 0.1;          // 预付款 = 合同额 × 10%
+export const PROGRESS_RATE = 0.75;       // 进度款比例默认
+export const PROGRESS_TRUST_BONUS = 0.05;   // 郑处长好感 ≥60
+export const PROGRESS_TRUST_PENALTY = 0.05; // 信任 < 40
+export const FINAL_RATE = 0.97;          // 竣工结算到 97%
+export const OVERHEAD = 6;               // 管理费/天
+export const MILESTONE_REWARD = 500;     // M1–M3 按期各奖
+export const EARLY_BONUS_PER_DAY = 20;   // 提前奖
+export const EARLY_BONUS_MAX = 3000;
+export const LATE_PENALTY_PER_DAY = 50;  // 延期罚款
+export const LATE_PENALTY_MAX = 12000;
+export const INTEREST_RATE = 0.0003;     // 透支日息 0.03%
+export const FAIL_CASH = -25000;         // 资金低于此值持续 30 天失败
+export const FAIL_CASH_DAYS = 30;
+
+// §9 里程碑（详见 milestones.js）
+export const MILESTONES = Object.freeze({
+  M1: { day: 300, trustOnTime: 10, trustLate: -10, trustPer10d: -1 },
+  M2: { day: 560, trustOnTime: 10, trustLate: -10, trustPer10d: -1 },
+  M3: { day: 916, trustOnTime: 15, trustLate: 0 },
+  M4: { day: 999 },
+});
+
+// §10 计分
+export const SCORE = Object.freeze({
+  durationMax: 300, durationEarly: 850, durationLate: 999, durationHard: 1199,
+  qualityMax: 250, qualityBase: 60, qualityRange: 32, bribePenalty: -60,
+  safetyMax: 200, light: -15, severe: -50, major: -200,
+  costMax: 150, profitHigh: 0.10, profitLow: -0.10,
+  heartMax: 100, moraleW: 0.6, affW: 0.4,
+  gradeS: 900, gradeA: 800, gradeB: 650, gradeC: 500,
+});
+
+// §13 AI 导演参数
+export const DIRECTOR = Object.freeze({
+  progressW: 25, progressDiv: 40,
+  cashW: 25, cashAnchor: 3000,
+  moraleW: 25, moraleAnchor: 60, moraleDiv: 40,
+  safetyW: 25, safetyAnchor: 70, safetyDiv: 40,
+  eventW: 8, eventMax: 25, eventDays: 30,
+  challengeMultLow: 2, restMultHigh: 3, challengeMultHigh: 0.3,
+  tensionLow: 35, tensionHigh: 70,
+  scriptGap: 20, randomCooldown: 120, randomGap: 15,
+  aiCooldown: 60, aiChance: 0.4,
+});
+
+// §13 AI 事件效果白名单
+export const AI_EVENT_LIMITS = Object.freeze({
+  cash: [-300, 300],
+  morale: [-8, 8], safety: [-8, 8], quality: [-4, 4], trust: [-8, 8],
+  aff: [-12, 12],
+  delayDays: [1, 7],
+  prodMult: [0.85, 1.15], prodDays: [3, 20],
+});
+
+// §14 平衡目标（T16 用）
+export const BALANCE_GOALS = Object.freeze({
+  balanced: { finish: [900, 960], profit: [0.03, 0.10], minCash: -5000, score: [700, 850] },
+  rush: { finish: [720, 820], profit: [-0.05, 0.05], avgAccidents: 2 },
+  cautious: { finish: [1000, 1080], profit: [0.05, 0.12] },
+  random: { finishRate: 0.9 },
+});
