@@ -34,9 +34,11 @@ import { showScore } from './ui/score.js';
 import { generateChronicle, offlineStoneCandidates } from './ai/chronicle.js';
 import { waitForChronicle } from './ui/chronicle.js';
 import { createSettings } from './ui/settings.js';
-import { readStones, readSave, writeSave, clearSave, loadSettings, saveSettings } from './save.js';
+import { readStones, readSave, writeSave, clearSave, loadSettings, saveSettings, deserializeState } from './save.js';
 import { createAudio } from './audio.js';
 import { ERROR_TEXT } from './data/text.js';
+import { createDemo, DEMO_CHAPTERS } from './demo.js';
+import { createDebugPanel } from './ui/debug.js';
 
 // 注入游戏 CSS（原生 ESM 不支持 import css）
 const cssLink = document.createElement('link');
@@ -46,7 +48,8 @@ document.head.appendChild(cssLink);
 
 const q = new URLSearchParams(location.search);
 const mode = q.get('mode') || 'game';
-const seed = Number(q.get('seed') || 20230301);
+const demoMode = q.get('demo') === '1';
+const seed = demoMode ? 20230301 : Number(q.get('seed') || 20230301);
 const debug = q.get('debug') === '1';
 
 let activeState = null;
@@ -173,7 +176,7 @@ async function startGame() {
 
   let state = null;
   let resume = false;
-  let tutorialEnabled = !debug;
+  let tutorialEnabled = !debug && !demoMode;
   const settings = loadSettings();
   setAiMode(settings.aiMode);
   const audio = createAudio(settings);
@@ -192,20 +195,29 @@ async function startGame() {
   setQuality(settings.quality);
 
   // 正常模式先标题和开场；debug/jump 直通，便于自动化验收
-  if (!debug && !q.has('jump')) {
+  if (!debug && !q.has('jump') && !demoMode) {
     const saved = readSave();
     const saveError = saved.reason === 'version' ? '存档来自旧版本，请重新开始' : saved.reason === 'corrupt' ? '存档损坏，请重新开始' : '';
     const choice = await showTitle(core, {
       hasSave: saved.ok,
       stones: readStones(),
       saveError,
+      chapters: DEMO_CHAPTERS,
       onSettings: settingsPanel.open,
     });
     resume = choice.action === 'continue' && saved.ok;
     tutorialEnabled = !choice.skipTutorial && !settings.skipTutorial;
+    let chapterState = null;
+    if (choice.action === 'chapter') {
+      const response = await fetch(`/assets/game/demo-saves/${choice.chapter}.json`);
+      if (!response.ok) throw new Error(`章节存档不存在: ${choice.chapter}`);
+      chapterState = deserializeState(await response.text());
+      resume = true;
+      tutorialEnabled = false;
+    }
     if (!resume) await playIntro(core);
     document.getElementById('ui').style.display = 'none';
-    state = resume ? saved.state : createState(seed);
+    state = resume ? (chapterState || saved.state) : createState(seed);
   } else {
     document.getElementById('ui').style.display = 'none';
     state = createState(seed);
@@ -276,9 +288,13 @@ async function startGame() {
   gameUi.appendChild(hudMain);
 
   const toast = createToast(gameUi);
-  let speed = 1;
-  const hud = createHud(gameUi, state, (s) => { speed = s; hud.setSpeed(s); });
+  let speed = demoMode ? 3 : 1;
+  const hud = createHud(gameUi, state, (s) => changeSpeed(s));
   hud.setSpeed(speed);
+  function changeSpeed(value) {
+    speed = value;
+    hud.setSpeed(value);
+  }
 
   const packagesPanel = createPackagesPanel(hudMain, state, (pkgId) => {
     // 选中工程包，镜头飞过去
@@ -304,8 +320,8 @@ async function startGame() {
   });
 
   const dressRequests = new Map();
-  const modal = createModal(gameUi, (eventId, key) => {
-    const r = applyChoice(state, eventId, key);
+  function chooseEvent(eventId, key, speech = '') {
+    const r = applyChoice(state, eventId, key, speech);
     if (r.ok) {
       // 弹出角色回话
       if (r.reply) radio.addLine(r.reply.npc, r.reply.text, { typewriter: true });
@@ -315,7 +331,9 @@ async function startGame() {
     } else {
       toast.show(r.error || '选择失败');
     }
-  });
+    return r;
+  }
+  const modal = createModal(gameUi, chooseEvent);
 
   const roster = createRoster(gameUi, state);
   const radio = createRadio(gameUi, state, async (text) => {
@@ -323,12 +341,12 @@ async function startGame() {
     state.stats.radioTotal++;
     // 发送时自动暂停
     const prevSpeed = speed;
-    speed = 0;
-    hud.setSpeed(0);
+    changeSpeed(0);
     radio.setBusy(true);
     try {
       const result = await aiRadio(state, text);
       radio.addLine(result.speaker, result.text, { typewriter: true });
+      if (result.actions.some((action) => action.op === 'answer_event') && !state.events.active) modal.hide();
       if (result.actions.length > 0) state.stats.radioValid++;
       // 处理 ask_advice
       if (result.actions.some((a) => a.op === 'ask_advice')) {
@@ -347,10 +365,18 @@ async function startGame() {
       }
     } finally {
       radio.setBusy(false);
-      speed = prevSpeed;
-      hud.setSpeed(prevSpeed);
+      changeSpeed(prevSpeed);
     }
   }, () => roster.toggle(), audio);
+  const demo = demoMode ? createDemo({
+    state,
+    radio,
+    chooseEvent(id, key, speech = '') {
+      const result = chooseEvent(id, key, speech);
+      modal.hide();
+      return result;
+    },
+  }) : null;
 
   // AI 状态显示
   const aiStatus = document.createElement('div');
@@ -440,8 +466,7 @@ async function startGame() {
     window.__game.endingStage = failed ? 'chronicle-wait' : 'completion';
     state.phase = 'ending';
     audio.setScene('ending');
-    speed = 0;
-    hud.setSpeed(0);
+    changeSpeed(0);
     modal.hide();
     gameUi.style.display = 'none';
     document.getElementById('ui').style.display = 'none';
@@ -462,6 +487,9 @@ async function startGame() {
   window.__game = {
     state,
     audio,
+    demo,
+    get speed() { return speed; },
+    get modalVisible() { return modal.visible; },
     setQuality,
     openSettings: settingsPanel.open,
     saveNow,
@@ -471,9 +499,14 @@ async function startGame() {
     generateAiEvent() {
       state.pendingAiEvent = { day: state.day, tension: state.director?.T || 50, recent: (state.events.recent || []).slice(-5).map((e) => e.title) };
     },
-    answerEvent(key) {
-      if (state.events.active) return applyChoice(state, state.events.active, key);
+    answerEvent(key, speech = '') {
+      if (!state.events.active) return { ok: false };
+      const result = chooseEvent(state.events.active, key, speech);
+      modal.hide();
+      return result;
     },
+    addCash(amount) { state.cash += Number(amount) || 0; },
+    setAiOnline(online) { setAiMode(online ? 'auto' : 'offline'); void updateAiStatus(); },
     jump(n) {
       while (state.day < n && state.phase === 'play') {
         autoHire(state);
@@ -489,7 +522,7 @@ async function startGame() {
         vis.set(b.id, pkg ? targetVday(b, state.packages[pkg], PACKAGES[pkg]) : (state.packages.P01?.doneDay ? 666 : b.sched.ex0 - 1));
       }
     },
-    setSpeed(k) { speed = k; },
+    setSpeed(k) { changeSpeed(k); },
     hire(trade, n) {
       const def = { earth: 10, structure: 10, finish: 8 }[trade] || 10;
       state.cash -= def * n;
@@ -509,6 +542,15 @@ async function startGame() {
       for (const b of BUILDINGS) vis.set(b.id, 666);
     },
   };
+  const debugPanel = debug ? createDebugPanel(gameUi, state, {
+    jump: window.__game.jump,
+    addCash: window.__game.addCash,
+    triggerEvent: window.__game.triggerEvent,
+    setAiOnline: window.__game.setAiOnline,
+  }) : null;
+  if (debugPanel) document.addEventListener('keydown', (event) => {
+    if (event.key === 'F2') { event.preventDefault(); debugPanel.toggle(); }
+  });
 
   // 快进参数
   const jumpTo = Number(q.get('jump') || 0);
@@ -519,12 +561,14 @@ async function startGame() {
   let lastShadowUpdate = 0;
   // 天气画面参数插值（1.5 秒过渡）
   let envCur = { cloud: 0.3, rain: 0, wet: 0, fog: 0.0006 };
+  let fps = 0, fpsFrames = 0, fpsMark = performance.now();
 
   function frameBody() {
     const dt = Math.min(clock.getDelta(), 0.1);
     cameraRig.update(dt);
     camFly.update(dt);
     if (endingStarted) return;
+    demo?.tick();
 
     // 按速度档推进 stepDay（累加器处理小数天，一帧最多 3 天）
     if (speed > 0 && state.phase === 'play' && !modal.visible) {
@@ -617,6 +661,7 @@ async function startGame() {
       hud.update();
       packagesPanel.update();
       metricsPanel.update();
+      debugPanel?.update(fps);
       if (roster.visible) roster.update();
       while (state.tutorialLines?.length) {
         const g = state.tutorialLines.shift();
@@ -640,7 +685,13 @@ async function startGame() {
     }
 
   }
-  function frame() {
+  function frame(now = performance.now()) {
+    fpsFrames++;
+    if (now - fpsMark >= 500) {
+      fps = fpsFrames * 1000 / (now - fpsMark);
+      fpsFrames = 0;
+      fpsMark = now;
+    }
     if (!errorVisible) {
       try { frameBody(); } catch (error) { showGameError(error); }
     }

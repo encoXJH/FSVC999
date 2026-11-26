@@ -122,7 +122,7 @@ function randomCommands(state) {
   state.rng = rng.state;
 }
 
-export function runBot(strategy, seed, maxDays = 1199) {
+export function runBot(strategy, seed, maxDays = 1199, hooks = {}) {
   const state = createState(seed);
   const log = [];
   while (state.day <= maxDays && state.phase === 'play' && !state.milestones.M4.done) {
@@ -131,6 +131,7 @@ export function runBot(strategy, seed, maxDays = 1199) {
     else if (strategy === 'cautious') cautious(state);
     else randomCommands(state);
     const outputs = stepDay(state);
+    hooks.beforeEvents?.(state);
     answerEvents(state, strategy);
     for (const o of outputs) {
       if (o.type === 'milestone') log.push(`day ${state.day}: ${o.id} ${o.onTime ? 'onTime' : 'late'}`);

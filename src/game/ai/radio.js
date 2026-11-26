@@ -10,6 +10,7 @@ import { PACKAGES } from '../data/packages.js';
 import { TRADES } from '../data/trades.js';
 import { POLICIES, EMERGENCY } from '../data/policies.js';
 import { talkToNpc } from './talk.js';
+import { applyChoice } from '../events.js';
 
 // 对讲主入口
 export async function radio(state, playerInput) {
@@ -29,15 +30,27 @@ export async function radio(state, playerInput) {
   const summaries = [];
   let speaker = result.speaker || 'li';
   let talkResult = null;
+  let eventReply = null;
   for (const action of result.actions || []) {
-    const r = execute(state, action);
+    let r;
+    if (action.op === 'answer_event') {
+      if (!state.events.active) r = { ok: false, human: '现在没有待处理的事件' };
+      else {
+        r = applyChoice(state, state.events.active, action.option);
+        if (r.ok) {
+          r.summary = '已记录你的选择';
+          eventReply = r.reply;
+          if (eventReply) speaker = eventReply.npc;
+        } else r.human = r.error;
+      }
+    } else r = execute(state, action);
     if (r.ok && r.summary) summaries.push(r.summary);
     if (!r.ok && r.human) summaries.push(`（${r.human}）`);
     // 更新 speaker 路由
     if (REPLY_ROUTE[action.op]) speaker = REPLY_ROUTE[action.op];
     else if (action.op === 'set_policy') speaker = REPLY_ROUTE[`set_policy.${action.key}`] || 'li';
     else if (action.op === 'emergency') speaker = REPLY_ROUTE[`emergency.${action.key}`] || 'li';
-    else if (action.op === 'answer_event') speaker = state.events.activeSpeaker || 'li';
+    else if (action.op === 'answer_event') speaker = eventReply?.npc || speaker;
     else if (action.op === 'talk') {
       speaker = action.npc;
       talkResult = await talkToNpc(state, action.npc, action.topic || clean);
@@ -45,7 +58,7 @@ export async function radio(state, playerInput) {
   }
 
   // 拼接回话
-  let text = talkResult?.text || result.reply || '';
+  let text = talkResult?.text || eventReply?.text || result.reply || '';
   if (summaries.length > 0) {
     const summaryText = summaries.slice(0, 3).join('；');
     text = text ? `${text}（${summaryText}）` : summaryText;

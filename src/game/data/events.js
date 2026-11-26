@@ -323,7 +323,7 @@ export const EVENTS = Object.freeze({
     ],
   },
   E16b: {
-    id: 'E16b', title: '成绩出来了', speaker: 'chen', once: true, hidden: true,
+    id: 'E16b', title: '成绩出来了', speaker: 'chen', once: true,
     trigger: { day: 482 },
     variants: [
       { if: 'chen_leave==granted5 || chen_leave==granted2',

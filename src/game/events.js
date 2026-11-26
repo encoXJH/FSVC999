@@ -122,7 +122,7 @@ function activate(state, eventId) {
 }
 
 // 玩家选择选项
-export function applyChoice(state, eventId, key) {
+export function applyChoice(state, eventId, key, speechText = '') {
   const event = REGISTRY[eventId];
   if (!event) return { ok: false, error: '事件不存在' };
   const options = state.events.active === eventId && state.events.activeOptions ? state.events.activeOptions : (event.options || []);
@@ -136,6 +136,15 @@ export function applyChoice(state, eventId, key) {
 
   // 执行效果
   applyEffects(state, option.effects, option.effects);
+  if (event.speech && String(speechText).trim()) {
+    const text = String(speechText).replace(/<[^>]*>/g, '').replace(/[<>]/g, '').trim().slice(0, event.speech.maxLen || 50);
+    if (text) {
+      const w = Number(event.speech.fact.match(/w(\d)/)?.[1] || 1);
+      const template = event.speech.fact.replace(/\s+w\d+$/, '');
+      if (!state.facts) state.facts = [];
+      state.facts.push({ day: state.day, text: template.replace('{text}', text), w });
+    }
+  }
 
   // 角色回话
   const reply = option.reply;
@@ -203,6 +212,7 @@ export function getActiveEvent(state) {
     text: state.events.activeText || event.text,
     art: event.art,
     custom: event.custom === true,
+    speech: event.speech || null,
     options: (state.events.activeOptions || event.options || []).map((o) => ({
       key: o.key,
       label: o.label,

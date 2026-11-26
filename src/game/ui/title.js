@@ -1,5 +1,5 @@
 // src/game/ui/title.js — 标题画面（背景循环影片 0–27 秒）
-export function showTitle(core, { hasSave = false, stones = [], saveError = '', onSettings } = {}) {
+export function showTitle(core, { hasSave = false, stones = [], saveError = '', chapters = [], onSettings } = {}) {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.id = 'title-screen';
@@ -42,6 +42,16 @@ export function showTitle(core, { hasSave = false, stones = [], saveError = '', 
     if (hasSave) addButton('继续', () => finish({ action: 'continue', skipTutorial }));
     addButton('跳过教程并开始', () => { skipTutorial = true; finish({ action: 'start', skipTutorial }); });
     addButton('设置', () => onSettings?.());
+    const chapterList = document.createElement('div');
+    chapterList.style.cssText = 'display:none;flex-direction:column;gap:8px;margin-top:4px;padding-top:12px;border-top:1px solid rgba(243,200,115,.35);';
+    addButton('评委通道', () => { chapterList.style.display = chapterList.style.display === 'none' ? 'flex' : 'none'; });
+    buttons.appendChild(chapterList);
+    for (const chapter of chapters) {
+      const button = addButton(chapter.name, () => finish({ action: 'chapter', chapter: chapter.id }));
+      button.style.fontSize = '15px';
+      button.style.padding = '8px 16px';
+      chapterList.appendChild(button);
+    }
     addButton('观看原片', () => { location.href = '?mode=film'; });
 
     document.body.appendChild(overlay);

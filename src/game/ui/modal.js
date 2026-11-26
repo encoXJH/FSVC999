@@ -62,6 +62,18 @@ export function createModal(root, onChoice) {
     dressBadge.id = 'modal-dress-badge';
     dressBadge.textContent = '原文';
     dressBadge.style.cssText = 'align-self:flex-end;font-size:11px;color:var(--text-dim);margin-bottom:8px;';
+    let speechInput = null;
+    if (event.speech) {
+      const prompt = document.createElement('label');
+      prompt.id = 'modal-speech-label';
+      prompt.textContent = event.speech.prompt;
+      speechInput = document.createElement('textarea');
+      speechInput.id = 'modal-speech';
+      speechInput.maxLength = event.speech.maxLen || 50;
+      speechInput.rows = 2;
+      prompt.appendChild(speechInput);
+      body.append(title, text, dressBadge, prompt);
+    }
     const options = document.createElement('div');
     options.id = 'modal-options';
     for (const opt of event.options || []) {
@@ -82,16 +94,14 @@ export function createModal(root, onChoice) {
         btn.appendChild(lock);
       } else {
         btn.addEventListener('click', () => {
-          onChoice(event.id, opt.key);
+          onChoice(event.id, opt.key, speechInput?.value || '');
           hide();
         });
       }
       options.appendChild(btn);
     }
 
-    body.appendChild(title);
-    body.appendChild(text);
-    body.appendChild(dressBadge);
+    if (!event.speech) body.append(title, text, dressBadge);
     body.appendChild(options);
     card.appendChild(art);
     card.appendChild(body);

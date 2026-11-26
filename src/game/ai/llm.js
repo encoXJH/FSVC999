@@ -8,6 +8,13 @@ const MAX_TOKENS = { radio: 400, talk: 300, advisor: 500, dress: 300, event: 800
 let aiMode = 'auto'; // auto | offline
 let online = false;
 let lastError = null;
+const llmLog = [];
+function record(kind, result) {
+  llmLog.push({ kind, ok: result.ok, error: result.error || '', latencyMs: result.latencyMs || 0, at: new Date().toISOString() });
+  if (llmLog.length > 20) llmLog.shift();
+  return result;
+}
+export function getLlmLog() { return llmLog.map((entry) => ({ ...entry })); }
 
 export function setAiMode(mode) { aiMode = mode; }
 export function getAiMode() { return aiMode; }
@@ -35,7 +42,7 @@ export async function callLLM(kind, messages, { json = true, timeoutMs, temperat
   const tokens = maxTokens ?? MAX_TOKENS[kind] ?? 600;
 
   if (!isOnline()) {
-    return { ok: false, error: 'offline', latencyMs: 0 };
+    return record(kind, { ok: false, error: 'offline', latencyMs: 0 });
   }
 
   const start = Date.now();
@@ -50,7 +57,7 @@ export async function callLLM(kind, messages, { json = true, timeoutMs, temperat
     const latencyMs = Date.now() - start;
     if (!data.ok) {
       lastError = data.error;
-      return { ok: false, error: data.error, latencyMs };
+      return record(kind, { ok: false, error: data.error, latencyMs });
     }
     if (json) {
       const parsed = parseJson(data.content);
@@ -60,15 +67,15 @@ export async function callLLM(kind, messages, { json = true, timeoutMs, temperat
           const retryMessages = [...messages, { role: 'user', content: '你上一次的输出不是合法 JSON，请只输出 JSON。' }];
           return callLLM(kind, retryMessages, { json, timeoutMs: timeout, temperature: temp, maxTokens: tokens });
         }
-        return { ok: false, error: 'invalid_json', latencyMs, raw: data.content };
+        return record(kind, { ok: false, error: 'invalid_json', latencyMs, raw: data.content });
       }
-      return { ok: true, data: parsed.data, latencyMs, raw: data.content };
+      return record(kind, { ok: true, data: parsed.data, latencyMs, raw: data.content });
     }
-    return { ok: true, text: data.content, latencyMs, raw: data.content };
+    return record(kind, { ok: true, text: data.content, latencyMs, raw: data.content });
   } catch (e) {
     const latencyMs = Date.now() - start;
     lastError = e.message;
-    return { ok: false, error: e.message, latencyMs };
+    return record(kind, { ok: false, error: e.message, latencyMs });
   }
 }
 

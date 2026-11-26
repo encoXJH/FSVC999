@@ -4,6 +4,8 @@ import assert from 'node:assert';
 import { EVENTS } from '../src/game/data/events.js';
 import { check, applyChoice, getActiveEvent } from '../src/game/events.js';
 import { createState } from '../src/game/state.js';
+import { radio } from '../src/game/ai/radio.js';
+import { setAiMode } from '../src/game/ai/llm.js';
 
 describe('events', () => {
   it('遍历每个事件的每个选项，不抛错', () => {
@@ -61,6 +63,28 @@ describe('events', () => {
     assert.ok(r.ok);
     assert.equal(s.npcs.chen.aff, before + 30);
     assert.equal(s.flags.chen_leave, 'granted5');
+  });
+
+  it('对讲的 answer_event 会结算事件并返回角色回话', async () => {
+    const s = createState(1, '测试');
+    s.day = 147;
+    s.events.active = 'E04';
+    s.events.activeSpeaker = 'zhou';
+    setAiMode('offline');
+    const result = await radio(s, '全面防台，塔吊全部降臂，停工两天');
+    assert.equal(s.events.active, null);
+    assert.equal(s.flags.typhoon1, 'full');
+    assert.equal(result.speaker, 'chen');
+    assert.ok(result.text.includes('一台一台降'));
+  });
+
+  it('E20 封顶致辞写入本局事实并过滤 HTML', () => {
+    const s = createState(1, '测试');
+    s.events.active = 'E20';
+    const result = applyChoice(s, 'E20', 'A', '谢谢大家，<b>这楼有你们的名字</b>');
+    assert.ok(result.ok);
+    assert.equal(s.facts.at(-1).text, "封顶时你说：'谢谢大家，这楼有你们的名字'");
+    assert.equal(s.facts.at(-1).w, 5);
   });
 
   it('同一天最多弹 1 个事件', () => {
