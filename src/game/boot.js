@@ -19,6 +19,7 @@ import { createToast } from './ui/toast.js';
 import { radio as aiRadio } from './ai/radio.js';
 import { advisor as aiAdvisor } from './ai/advisor.js';
 import { checkStatus, isOnline } from './ai/llm.js';
+import { dressEvent } from './ai/dress.js';
 import { getActiveEvent, applyChoice, check as checkEvents } from './events.js';
 
 // 注入游戏 CSS（原生 ESM 不支持 import css）
@@ -156,6 +157,7 @@ async function startGame() {
     else toast.show(r.human);
   });
 
+  const dressRequests = new Map();
   const modal = createModal(gameUi, (eventId, key) => {
     const r = applyChoice(state, eventId, key);
     if (r.ok) {
@@ -326,7 +328,15 @@ async function startGame() {
     // 事件弹窗：有活跃事件且未显示时弹出
     if (state.events.active && !modal.visible) {
       const ev = getActiveEvent(state);
-      if (ev) modal.show(ev);
+      if (ev) {
+        modal.show(ev);
+        if (!dressRequests.has(ev.id)) {
+          const request = dressEvent(state, ev.speaker, ev.text)
+            .then((r) => { if (state.events.active === ev.id) modal.updateText(r.text, r.dressed); })
+            .catch(() => {});
+          dressRequests.set(ev.id, request);
+        }
+      }
     }
 
     // 更新每栋楼的虚拟日（平滑）

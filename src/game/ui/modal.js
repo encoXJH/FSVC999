@@ -52,6 +52,10 @@ export function createModal(root, onChoice) {
     const text = document.createElement('div');
     text.id = 'modal-text';
     text.textContent = event.text || '';
+    const dressBadge = document.createElement('div');
+    dressBadge.id = 'modal-dress-badge';
+    dressBadge.textContent = '原文';
+    dressBadge.style.cssText = 'align-self:flex-end;font-size:11px;color:var(--text-dim);margin-bottom:8px;';
     const options = document.createElement('div');
     options.id = 'modal-options';
     for (const opt of event.options || []) {
@@ -81,6 +85,7 @@ export function createModal(root, onChoice) {
 
     body.appendChild(title);
     body.appendChild(text);
+    body.appendChild(dressBadge);
     body.appendChild(options);
     card.appendChild(art);
     card.appendChild(body);
@@ -92,5 +97,13 @@ export function createModal(root, onChoice) {
     if (mask) { mask.remove(); mask = null; }
   }
 
-  return { show, hide, get visible() { return !!mask; } };
+  function updateText(text, dressed) {
+    if (!mask) return;
+    const textEl = mask.querySelector('#modal-text');
+    const badge = mask.querySelector('#modal-dress-badge');
+    if (textEl) textEl.textContent = text;
+    if (badge) badge.textContent = dressed ? 'AI 润色' : '原文';
+  }
+
+  return { show, hide, updateText, get visible() { return !!mask; } };
 }
