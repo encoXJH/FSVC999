@@ -6,7 +6,7 @@
 > - 状态表和四个固定栏目**原地修改**，保持最新。
 > - 日志**只追加，不删除**，新的写在最上面。
 
-最后更新：2026-11-26 13:20 · T04
+最后更新：2026-11-26 14:00 · T05-A
 
 ---
 
@@ -22,7 +22,7 @@
 | T02-B | 文本数据搬运 | 已完成 | 9175c78 | 2026-11-26 | |
 | T03 | 模拟核心 | 已完成 | c9de8e7 | 2026-11-26 | |
 | T04 | 天气 | 已完成 | a61a726 | 2026-11-26 | |
-| T05-A | 渲染桥接 | 未开始 | | | |
+| T05-A | 渲染桥接 | 已完成 | 455815c | 2026-11-26 | |
 | T05-B | 拾取、镜头、天气画面、画质 | 未开始 | | | |
 | T06 | 游戏界面 | 未开始 | | | |
 | T07 | 指令与离线解析 | 未开始 | | | |
@@ -124,6 +124,23 @@
 ---
 
 <!-- 日志从这里开始追加，新的在上 -->
+
+### 2026-11-26 14:00 · T05-A · 已完成
+
+- **做了什么**：
+  - `src/game/visual-bridge.js`：targetVday（每栋楼按所属工程包进度映射到原施工动画时间轴）、stagger（同包楼错峰 0..0.3）、siteDay（P01 进度 → 40，B → 40+460B，O → 500+130O）、envFromState、smoothVday（dt*4 平滑）
+  - `construction.js` 改造：update(day, t, env) 同时接受数字（旧调用，行为不变）或函数 dayOf(b)（游戏模式，每栋楼各自的虚拟日）；siteDay 驱动围挡/临建/灯/卡车/焊花
+  - `main.js` 拆出 applyEnvironment（天空/太阳/雾/曝光/U uniform）、updateScene（constr.update + trees.update）、renderFrame（后期参数）；renderAt 改为调用这三个函数，行为不变
+  - `boot.js` 游戏模式：创建 state，每帧按速度档推进 stepDay（累加器处理小数天，一帧最多 3 天），通过桥接渲染；最小调试接口 window.__game = { state, jump, setSpeed, hire, finishAll }
+  - sim.js 补 startDay 设置（包第一次被分配队伍时）
+  - `tests/bridge.test.mjs`：6 个用例（vday 单调、端点、stagger、siteDay 分段、smooth 收敛、体育馆 TR）
+- **怎么验证的**：
+  - `npm test`：57 个通过，0 个失败
+  - **影片回归**：t=60 diff 0.000%，t=95 diff 0.000%（construction 和 main 两次改造后均通过）
+  - 截图：tmp/shots/t05a-game-jump400-v5.png（教学主楼群+综合楼在建，有塔吊）、t05a-jump700.png（多栋楼主体完成，绿色防护网）、t05a-game-finishAll-v2.png（完整校园，水系/道路/运动场/绿化与 viewer 一致）
+  - jump=1 空地、jump=150 有基坑和围挡（雾天）、jump=400 多栋楼主体在建、jump=700 多数楼外装完成
+- **遗留**：jump=150 雾天画面太模糊（天气 fog 的 env.fog=0.0018，正常现象）；autoHire 重复招人导致结构队超额（48 个），不影响渲染，T16 调数值时处理
+- **下一步**：T05-B 拾取、镜头、天气画面、画质
 
 ### 2026-11-26 13:20 · T04 · 已完成
 
