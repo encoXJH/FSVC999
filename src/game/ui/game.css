@@ -279,6 +279,9 @@
 .roster-footer { padding: 12px 20px; border-top: 1px solid var(--border); color: var(--text-dim); text-align: center; font-size: 13px; }
 @media (max-width: 1000px) { .roster-cards { grid-template-columns: 1fr; } #roster-panel { inset: 3vh 3vw; } }
 
+/* 教程高亮 */
+.tutorial-highlight { outline: 2px solid var(--gold) !important; outline-offset: 3px; box-shadow: 0 0 18px rgba(243,200,115,.45); }
+
 /* 面板收起 */
 #game-ui.collapsed #hud-packages,
 #game-ui.collapsed #hud-right,

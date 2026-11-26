@@ -1,0 +1,30 @@
+// src/game/tutorial.js — G1–G10 教程触发（04 §5.1）
+import { TUTORIAL } from './data/text.js';
+import { PACKAGES } from './data/packages.js';
+
+export function tutorialCheck(state) {
+  if (!state.tutorial) state.tutorial = { enabled: true, seen: [] };
+  if (!state.tutorial.enabled) return null;
+  const next = TUTORIAL.find((g) => !state.tutorial.seen.includes(g.id) && matches(state, g.trigger));
+  if (!next) return null;
+  state.tutorial.seen.push(next.id);
+  if (!state.tutorialLines) state.tutorialLines = [];
+  state.tutorialLines.push(next);
+  return next;
+}
+
+function matches(state, trigger) {
+  switch (trigger) {
+    case 'E01_end': return !!state.events.fired.E01 && state.events.active !== 'E01';
+    case 'first_radio': return state.stats.radioValid > 0;
+    case 'earth_arrive': return state.crews.earth.n > 0;
+    case 'E02_end': return !!state.events.fired.E02 && state.events.active !== 'E02';
+    case 'first_ST': return Object.entries(state.packages).some(([id, p]) => PACKAGES[id].phases[p.phaseIdx] === 'ST');
+    case 'first_rain': return ['light_rain', 'rain', 'storm', 'typhoon'].includes(state.weather.today.type);
+    case 'day_30': return state.day >= 30;
+    case 'first_memory_event': return Object.values(state.npcs).some((n) => n.mem.length > 0);
+    case 'day_60': return state.day >= 60;
+    case 'first_FA_wait': return Object.values(state.packages).some((p) => p.wait > 0);
+    default: return false;
+  }
+}

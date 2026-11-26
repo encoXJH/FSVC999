@@ -23,6 +23,9 @@ import { checkStatus, isOnline } from './ai/llm.js';
 import { dressEvent } from './ai/dress.js';
 import { generateAiEvent } from './ai/director-gen.js';
 import { getActiveEvent, applyChoice, check as checkEvents } from './events.js';
+import { showTitle } from './ui/title.js';
+import { playIntro } from './intro.js';
+import { tutorialCheck } from './tutorial.js';
 
 // 注入游戏 CSS（原生 ESM 不支持 import css）
 const cssLink = document.createElement('link');
@@ -72,7 +75,21 @@ async function startGame() {
   loading.classList.add('done');
   setTimeout(() => loading.remove(), 500);
 
+  // 正常模式先标题和开场；debug/jump 直通，便于自动化验收
+  let tutorialEnabled = !debug;
+  if (!debug && !q.has('jump')) {
+    let stones = [];
+    try { stones = JSON.parse(localStorage.getItem('campus999.stones') || '[]'); } catch { /* 损坏时使用默认题字 */ }
+    const choice = await showTitle(core, { hasSave: !!localStorage.getItem('campus999.save.v1'), stones });
+    tutorialEnabled = !choice.skipTutorial;
+    await playIntro(core);
+    document.getElementById('ui').style.display = 'none';
+  } else {
+    document.getElementById('ui').style.display = 'none';
+  }
+
   const state = createState(seed);
+  state.tutorial = { enabled: tutorialEnabled, seen: [] };
   const cameraRig = core.setupControls(core.camera, core.renderer.domElement);
   core.renderer.shadowMap.autoUpdate = false;
   // 初始相机位置：和 viewer 一样，俯瞰整个校园
@@ -330,6 +347,7 @@ async function startGame() {
       let steps = 0;
       while (acc >= 1 && steps < 3) {
         stepDay(state);
+        tutorialCheck(state);
         acc -= 1;
         steps++;
       }
@@ -402,6 +420,16 @@ async function startGame() {
       packagesPanel.update();
       metricsPanel.update();
       if (roster.visible) roster.update();
+      while (state.tutorialLines?.length) {
+        const g = state.tutorialLines.shift();
+        radio.addLine('li', g.text, { typewriter: true });
+        const selectors = { radio: '#radio-input-row', speed: '#hud-speed', packages: '#hud-packages', crane: '#hud-packages', policies: '#hud-right', cash: '#hud-top', crews: '#hud-right' };
+        const target = g.highlight && document.querySelector(selectors[g.highlight] || '#radio-input-row');
+        if (target) {
+          target.classList.add('tutorial-highlight');
+          setTimeout(() => target.classList.remove('tutorial-highlight'), 5000);
+        }
+      }
       while (state.npcLines?.length) {
         const line = state.npcLines.shift();
         radio.addLine(line.speaker, line.text, { typewriter: true });
