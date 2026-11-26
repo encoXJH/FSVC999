@@ -1,71 +1,174 @@
-// tests/helpers/bot.mjs — 平衡机器人
-// T16 会复用，本卡先实现 balanced 一种策略（03 §14）
-import { createState } from '../../src/game/state.js';
+// 四种平衡机器人：所有经营操作都经过 commands.execute，事件按 tag 选择
+import { createState, restoreRng } from '../../src/game/state.js';
 import { stepDay } from '../../src/game/sim.js';
 import { PACKAGES } from '../../src/game/data/packages.js';
 import { TRADES } from '../../src/game/data/trades.js';
+import { POLICIES } from '../../src/game/data/policies.js';
+import { execute } from '../../src/game/commands.js';
+import { getActiveEvent, applyChoice } from '../../src/game/events.js';
+import { computeScore, ending, finalSettlement, earlyLateBonus } from '../../src/game/scoring.js';
 
-// balanced 策略：土 4、结构从 6 逐步加到 10、装饰从第 330 天起 8 个、塔吊 10–12 台
+function crewTotal(state, trade) {
+  return state.crews[trade].n + state.crews[trade].incoming.reduce((a, i) => a + i.n, 0);
+}
+function craneTotal(state) {
+  return state.cranes.n + state.cranes.incoming.reduce((a, i) => a + i.n, 0);
+}
+function ensureCrew(state, trade, target) {
+  const n = Math.min(target, TRADES[trade].max) - crewTotal(state, trade);
+  if (n > 0) execute(state, { op: 'hire', trade, n });
+}
+function ensureCranes(state, target) {
+  const n = Math.min(target, TRADES.crane.max) - craneTotal(state);
+  if (n > 0) execute(state, { op: 'rent_crane', n });
+}
+function policy(state, key, value) {
+  if (state.policies[key] !== value) execute(state, { op: 'set_policy', key, value });
+}
+function answerEvents(state, strategy) {
+  while (state.events.active) {
+    const event = getActiveEvent(state);
+    if (!event) break;
+    const unlocked = event.options.filter((o) => !o.locked);
+    if (!unlocked.length) throw new Error(`${event.id} 没有可用选项`);
+    let option;
+    if (strategy === 'random') {
+      const rng = restoreRng(state);
+      option = rng.pick(unlocked);
+      state.rng = rng.state;
+    } else {
+      const tag = strategy === 'rush' ? 'fast' : 'safe';
+      option = unlocked.find((o) => o.tag === tag) || unlocked[0];
+    }
+    const result = applyChoice(state, event.id, option.key);
+    if (!result.ok) throw new Error(`${event.id}/${option.key}: ${result.error}`);
+  }
+}
+function hasActivePhase(state, ids) {
+  return Object.entries(state.packages).some(([id, p]) => !p.doneDay && ids.includes(PACKAGES[id].phases[p.phaseIdx]));
+}
+
+function balanced(state) {
+  const structureNeeded = hasActivePhase(state, ['FD', 'ST', 'TR']);
+  const finishNeeded = hasActivePhase(state, ['ST', 'TR', 'FA']);
+  if (state.day === 1) ensureCrew(state, 'earth', 4);
+  if (state.packages.P01.doneDay && structureNeeded) {
+    ensureCrew(state, 'structure', 6);
+    if (hasActivePhase(state, ['ST', 'TR'])) ensureCranes(state, 10);
+  }
+  if (state.day >= 200 && structureNeeded) ensureCrew(state, 'structure', 8);
+  if (state.day >= 330 && structureNeeded) ensureCrew(state, 'structure', 10);
+  if (state.day >= 330 && finishNeeded) ensureCrew(state, 'finish', 8);
+  if (state.day > 60 && hasActivePhase(state, ['ST', 'TR']) && craneTotal(state) < 10) ensureCranes(state, 10);
+  if (!hasActivePhase(state, ['ST', 'TR']) && state.cranes.n > 0) execute(state, { op: 'return_crane', n: state.cranes.n });
+  if (!structureNeeded && state.crews.structure.n > 0) execute(state, { op: 'dismiss', trade: 'structure', n: state.crews.structure.n });
+  if (!hasActivePhase(state, ['FA']) && state.crews.finish.n > 0) execute(state, { op: 'dismiss', trade: 'finish', n: state.crews.finish.n });
+}
+
+function rush(state) {
+  const earthNeeded = hasActivePhase(state, ['SITE', 'EX', 'OUT']);
+  const structureNeeded = hasActivePhase(state, ['FD', 'ST', 'TR']);
+  const finishNeeded = hasActivePhase(state, ['FA']);
+  if (state.day === 1 || earthNeeded) ensureCrew(state, 'earth', 6);
+  if (state.day === 1 || structureNeeded) ensureCrew(state, 'structure', 14);
+  if (state.day === 1 || finishNeeded) ensureCrew(state, 'finish', 12);
+  if (state.day === 1 || hasActivePhase(state, ['ST', 'TR'])) ensureCranes(state, 18);
+  if (!earthNeeded && state.crews.earth.n > 0) execute(state, { op: 'dismiss', trade: 'earth', n: state.crews.earth.n });
+  if (!structureNeeded && state.crews.structure.n > 0) execute(state, { op: 'dismiss', trade: 'structure', n: state.crews.structure.n });
+  if (!finishNeeded && state.crews.finish.n > 0) execute(state, { op: 'dismiss', trade: 'finish', n: state.crews.finish.n });
+  if (!hasActivePhase(state, ['ST', 'TR']) && state.cranes.n > 0) execute(state, { op: 'return_crane', n: state.cranes.n });
+  policy(state, 'safety', 'basic');
+  policy(state, 'rain', 'continue');
+  policy(state, 'shift', state.packages.P01.doneDay && !state.milestones.M2.done ? 'night' : 'overtime');
+}
+
+function cautious(state) {
+  const structureNeeded = hasActivePhase(state, ['FD', 'ST', 'TR']);
+  if (state.day === 1) ensureCrew(state, 'earth', 3);
+  if (state.packages.P01.doneDay && structureNeeded) {
+    ensureCrew(state, 'structure', 7);
+    if (hasActivePhase(state, ['ST', 'TR'])) ensureCranes(state, 8);
+  }
+  if (state.day >= 330 && hasActivePhase(state, ['ST', 'TR', 'FA'])) ensureCrew(state, 'finish', 6);
+  policy(state, 'safety', 'high');
+  if (!hasActivePhase(state, ['ST', 'TR']) && state.cranes.n > 0) execute(state, { op: 'return_crane', n: state.cranes.n });
+  if (!structureNeeded && state.crews.structure.n > 0) execute(state, { op: 'dismiss', trade: 'structure', n: state.crews.structure.n });
+  if (!hasActivePhase(state, ['FA']) && state.crews.finish.n > 0) execute(state, { op: 'dismiss', trade: 'finish', n: state.crews.finish.n });
+}
+
+function randomCommands(state) {
+  if (state.day % 30 !== 0) return;
+  const rng = restoreRng(state);
+  const candidates = [];
+  for (const trade of ['earth', 'structure', 'finish']) {
+    const room = TRADES[trade].max - crewTotal(state, trade);
+    if (room > 0) for (let i = 0; i < 5; i++) candidates.push({ op: 'hire', trade, n: rng.int(1, Math.min(3, room)) });
+    if (state.crews[trade].n > 0 && state.cash < 5000) for (let i = 0; i < 3; i++) candidates.push({ op: 'dismiss', trade, n: 1 });
+  }
+  const craneRoom = TRADES.crane.max - craneTotal(state);
+  if (craneRoom > 0) for (let i = 0; i < 5; i++) candidates.push({ op: 'rent_crane', n: rng.int(1, Math.min(3, craneRoom)) });
+  if (state.cranes.n > 0 && state.cash < 5000) for (let i = 0; i < 3; i++) candidates.push({ op: 'return_crane', n: 1 });
+  const packageIds = Object.keys(PACKAGES);
+  for (let i = 0; i < 3; i++) candidates.push({ op: 'set_priority', pkg: rng.pick(packageIds), level: rng.pick(['high', 'normal', 'normal', 'low']) });
+  const policyEntries = Object.entries(POLICIES);
+  for (let i = 0; i < 2; i++) {
+    const [key, def] = rng.pick(policyEntries);
+    candidates.push({ op: 'set_policy', key, value: rng.pick(Object.keys(def.options)) });
+  }
+  for (let i = 0; i < 3; i++) {
+    const command = candidates[rng.int(0, candidates.length - 1)];
+    if (command) execute(state, command);
+  }
+  state.rng = rng.state;
+}
+
 export function runBot(strategy, seed, maxDays = 1199) {
   const state = createState(seed);
   const log = [];
-
-  while (state.day <= maxDays && state.phase === 'play') {
-    // 简单策略：按需招人
-    if (strategy === 'balanced') {
-      // 第 1 天招 4 个土方队
-      if (state.day === 1) hire(state, 'earth', 4);
-      // P01 完成后招结构队和塔吊
-      if (state.packages.P01.doneDay && state.crews.structure.n < 6) {
-        hire(state, 'structure', 6);
-        rentCrane(state, 10);
-      }
-      // 第 200 天结构加到 8
-      if (state.day === 200 && state.crews.structure.n < 8) hire(state, 'structure', 2);
-      // 第 330 天结构加到 10，装饰 8
-      if (state.day === 330) {
-        if (state.crews.structure.n < 10) hire(state, 'structure', 2);
-        if (state.crews.finish.n < 8) hire(state, 'finish', 8);
-      }
-      // 塔吊保持 10–12
-      if (state.cranes.n < 10 && state.day > 60) rentCrane(state, 2);
-    }
-
+  while (state.day <= maxDays && state.phase === 'play' && !state.milestones.M4.done) {
+    if (strategy === 'balanced') balanced(state);
+    else if (strategy === 'rush') rush(state);
+    else if (strategy === 'cautious') cautious(state);
+    else randomCommands(state);
     const outputs = stepDay(state);
+    answerEvents(state, strategy);
     for (const o of outputs) {
       if (o.type === 'milestone') log.push(`day ${state.day}: ${o.id} ${o.onTime ? 'onTime' : 'late'}`);
       if (o.type === 'failed') log.push(`day ${state.day}: FAILED ${o.cause}`);
     }
   }
-
-  // 汇总
-  const finishDay = state.milestones.M4.day || state.day;
+  answerEvents(state, strategy);
+  if (!state.milestones.M4.done && state.events.active === null) {
+    // E26 在全部包完工的次日验收；补一天让 M4 规则执行。
+    if (Object.values(state.packages).every((p) => p.doneDay) && state.flags.E26_passed && state.day <= maxDays) stepDay(state);
+  }
+  if (state.milestones.M4.done) {
+    finalSettlement(state);
+    const bonus = earlyLateBonus(state);
+    state.cash += bonus;
+    if (bonus >= 0) state.received += bonus;
+    else state.spent.penalty -= bonus;
+  }
+  const score = computeScore(state);
+  const result = ending(state);
   const totalSpent = Object.values(state.spent).reduce((a, b) => a + b, 0);
   const profit = state.contract > 0 ? (state.received - totalSpent) / state.contract : 0;
+  const totalAccidents = state.accidents.light + state.accidents.severe + state.accidents.major;
   return {
-    finishDay,
+    finishDay: state.milestones.M4.day || null,
+    completed: !!state.milestones.M4.done,
     profit,
     minCash: state.stats.minCash,
+    score: score.total,
     accidents: { ...state.accidents },
-    milestones: { ...state.milestones },
+    totalAccidents,
+    ending: result.id + (result.variant ? `_${result.variant}` : ''),
     phase: state.phase,
+    unfinished: Object.entries(state.packages).filter(([, p]) => !p.doneDay).map(([id, p]) => ({ id, phase: PACKAGES[id].phases[p.phaseIdx], prog: p.prog, wuDone: p.wuDone, startDay: p.startDay })),
+    cash: state.cash,
+    received: state.received,
+    spent: { ...state.spent },
     log,
-    summary: `竣工第 ${finishDay} 天, 利润率 ${(profit * 100).toFixed(1)}%, 资金最低 ${Math.round(state.stats.minCash)}, 事故 轻${state.accidents.light} 重${state.accidents.severe} 重大${state.accidents.major}`,
+    summary: `竣工第 ${state.milestones.M4.day || state.day} 天, 利润率 ${(profit * 100).toFixed(1)}%, 资金最低 ${Math.round(state.stats.minCash)}, 评分 ${score.total}, 事故 ${totalAccidents}`,
   };
-}
-
-function hire(state, trade, n) {
-  const def = TRADES[trade];
-  const can = Math.min(n, def.max - state.crews[trade].n - state.crews[trade].incoming.reduce((a, i) => a + i.n, 0));
-  if (can <= 0) return;
-  state.cash -= def.hireCost * can;
-  state.crews[trade].incoming.push({ arrive: state.day + def.arriveDays, n: can });
-}
-
-function rentCrane(state, n) {
-  const def = TRADES.crane;
-  const can = Math.min(n, def.max - state.cranes.n - state.cranes.incoming.reduce((a, i) => a + i.n, 0));
-  if (can <= 0) return;
-  state.cash -= def.hireCost * can;
-  state.cranes.incoming.push({ arrive: state.day + def.arriveDays, n: can });
 }

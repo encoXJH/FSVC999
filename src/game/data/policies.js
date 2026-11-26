@@ -4,8 +4,8 @@ export const POLICIES = Object.freeze({
     key: 'shift', name: '作息',
     options: {
       normal:   { value: 'normal',   name: '正常',       dailyCost: 0,    mult: 1.0,  morale: 0,    safety: 0,   quality: 0 },
-      overtime: { value: 'overtime', name: '加班',       dailyCost: 1.3,  mult: 1.2,  morale: -0.12, safety: -8,  quality: -3 },
-      night:    { value: 'night',    name: '夜间连续',   dailyCost: 1.5,  mult: 1.0,  morale: -0.2, safety: -12, quality: -5, accMult: 1.2 },
+      overtime: { value: 'overtime', name: '加班',       dailyCost: 1.1,  mult: 1.01, morale: -0.12, safety: -8,  quality: -3 },
+      night:    { value: 'night',    name: '夜间连续',   dailyCost: 1.2,  mult: 1.05, morale: -0.2, safety: -12, quality: -5, accMult: 1.2 },
     },
     default: 'normal',
   },

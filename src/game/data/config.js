@@ -21,9 +21,10 @@ export const KEY_DAYS = Object.freeze({
 });
 
 // §4 生产效率公式参数
+export const WORK_SCALE = 1.193;         // T16 第 7 轮：整体施工耗时系数
 export const MORALE_BASE = 0.8;          // M = 0.8 + 0.45 * morale/100
 export const MORALE_RANGE = 0.45;
-export const SHIFT_MULT = Object.freeze({ normal: 1.0, overtime: 1.2, night: { structure: 1.35, finish: 1.35, earth: 1.15 } });
+export const SHIFT_MULT = Object.freeze({ normal: 1.0, overtime: 1.01, night: { structure: 1.05, finish: 1.05, earth: 1.01 } });
 export const EXCELLENT_MULT = 0.92;      // 创优效率
 export const CRANE_BASE = 0.3;           // 塔吊不足时效率下限
 export const CRANE_RANGE = 0.7;          // C = 0.3 + 0.7 * min(1, got/need)
@@ -59,7 +60,7 @@ export const ACC_MAJOR = Object.freeze({ cash: -2000, morale: -25, trust: -30, s
 export const PRICE = Object.freeze({ SITE: 30, EX: 7, FD: 17, ST: 22, TR: 20, FA: 19, OUT: 14 });  // 万元/WU
 export const MATERIAL_RATE = 0.6;        // 材料成本 = WU 价值 × 60%
 export const PREPAY_RATE = 0.1;          // 预付款 = 合同额 × 10%
-export const PROGRESS_RATE = 0.75;       // 进度款比例默认
+export const PROGRESS_RATE = 0.9;        // T16 第 2/5 轮：改善中期现金流，最终仍结算到 97%
 export const PROGRESS_TRUST_BONUS = 0.05;   // 郑处长好感 ≥60
 export const PROGRESS_TRUST_PENALTY = 0.05; // 信任 < 40
 export const FINAL_RATE = 0.97;          // 竣工结算到 97%

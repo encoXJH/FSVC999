@@ -2,6 +2,7 @@
 // 03-DATA §8
 import { PACKAGES } from './data/packages.js';
 import { TRADES, SPRING_FESTIVAL_DISCOUNT } from './data/trades.js';
+import { POLICIES } from './data/policies.js';
 import { PRICE, MATERIAL_RATE, PROGRESS_RATE, PROGRESS_TRUST_BONUS, PROGRESS_TRUST_PENALTY, OVERHEAD, INTEREST_RATE, FAIL_CASH, FAIL_CASH_DAYS } from './data/config.js';
 import { monthOf } from './state.js';
 
@@ -25,8 +26,7 @@ export function dailyCost(state) {
 
   // 政策费用
   const shiftOpt = state.policies.shift;
-  if (shiftOpt === 'overtime') costs.policy += costs.labor * 0.3;
-  else if (shiftOpt === 'night') costs.policy += costs.labor * 0.5;
+  if (shiftOpt === 'overtime' || shiftOpt === 'night') costs.policy += costs.labor * (POLICIES.shift.options[shiftOpt].dailyCost - 1);
   const safetyCosts = { basic: 0.5, standard: 1.5, high: 3.0 };
   costs.policy += safetyCosts[state.policies.safety] || 0;
   if (state.policies.quality === 'excellent') costs.policy += 2.0;

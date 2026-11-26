@@ -7,6 +7,7 @@ import { execute } from './commands.js';
 import { restoreRng } from './state.js';
 import { addMemory } from './memory.js';
 import { changeAffinity } from './npc.js';
+import { ACC_LIGHT } from './data/config.js';
 
 // 解析单条效果记法，返回对象
 export function parseEffect(str) {
@@ -77,6 +78,7 @@ export function parseEffect(str) {
   }
   // rework <Pxx> N
   if (head === 'rework') return { type: 'rework', pkg: parts[1], value: Number(parts[2]) };
+  if (head === 'accident') return { type: 'accident', level: parts[1] };
   // contract +N
   if (head === 'contract') return { type: 'contract', value: Number(parts[1]) };
   // policy k=v [Nd]
@@ -201,7 +203,20 @@ export function applyEffect(state, effect) {
     case 'rework': {
       const pkg = state.packages[effect.pkg];
       if (pkg) {
-        pkg.wuDone = Math.max(0, (pkg.wuDone || 0) - effect.value);
+        const actual = Math.min(pkg.prog, effect.value);
+        pkg.prog = Math.max(0, pkg.prog - effect.value);
+        pkg.wuDone = Math.max(0, (pkg.wuDone || 0) - actual);
+        state.stats.wuDone = Math.max(0, state.stats.wuDone - actual);
+      }
+      break;
+    }
+    case 'accident': {
+      if (effect.level === 'light') {
+        state.accidents.light++;
+        state.accidents.log.push({ day: state.day, level: 'light' });
+        state.cash += ACC_LIGHT.cash;
+        state.metrics.morale = clamp(state.metrics.morale + ACC_LIGHT.morale, 0, 100);
+        state.metrics.safety = clamp(state.metrics.safety + ACC_LIGHT.safety, 0, 100);
       }
       break;
     }
@@ -256,6 +271,24 @@ export function applyEffect(state, effect) {
       break;
     }
     case 'inspect': {
+      // E26 竣工验收：低质量返工 20 天；受贿线按剧本概率曝光。
+      if (effect.mode === 'final') {
+        const Q = state.metrics.quality + (state.metrics.qualityAdj || 0);
+        if (Q < 75) {
+          for (const pkg of Object.values(state.packages)) {
+            if (!pkg.doneDay) pkg.pausedUntil = Math.max(pkg.pausedUntil, state.day + 20);
+          }
+          state.cash -= 300;
+          state.spent.event += 300;
+        }
+        if (state.flags.bribe_taken) {
+          const rng = restoreRng(state);
+          if (rng.chance(0.5)) state.flags.bribe_exposed = true;
+          state.rng = rng.state;
+        }
+        state.flags.E26_passed = true;
+        break;
+      }
       // E12 质量抽检：根据 mode 和展示质量 Q 结算
       const Q = state.metrics.quality + (state.metrics.qualityAdj || 0);
       if (effect.mode === 'fake') {

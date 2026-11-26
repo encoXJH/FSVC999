@@ -49,6 +49,13 @@ function resolveValue(state, path, derived = {}) {
     return state.npcs[path.slice(4)]?.aff;
   }
   if (path === 'M3_onTime') return state.milestones.M3.onTime;
+  if (path === 'allPkg.done') return Object.keys(PKG_DEFS).every((id) => !!state.packages[id]?.doneDay);
+  if (path === 'allST.done') {
+    return Object.entries(PKG_DEFS).filter(([id]) => id >= 'P02' && id <= 'P14').every(([id, def]) => {
+      const last = def.phases.includes('TR') ? def.phases.indexOf('TR') : def.phases.indexOf('ST');
+      return state.packages[id].phaseIdx > last || state.packages[id].doneDay;
+    });
+  }
   if (path === 'zero_accident' || path === 'accidents.total') {
     const total = state.accidents.light + state.accidents.severe + state.accidents.major;
     return path === 'zero_accident' ? total === 0 : total;
@@ -72,6 +79,15 @@ function resolveValue(state, path, derived = {}) {
   // 特殊处理：cranes、nightDays、wagesOwed 等简写
   if (path === 'cranes') return state.cranes.n;
   if (path === 'cranesNeed') return Object.values(state.packages).reduce((a, p) => a + (p.craneNeed || 0), 0);
+  if (path === 'weather') return state.weather.today.type;
+  if (path === 'wages') return state.policies.wages;
+  if (path === 'typhoonDamage') return state.stats.typhoonDamage;
+  if (parts[0] === 'anyPkg' && parts.length === 2) {
+    return Math.max(0, ...Object.entries(PKG_DEFS).map(([id, def]) => {
+      const pkg = state.packages[id];
+      return !pkg.doneDay && def.phases[pkg.phaseIdx] === parts[1] ? pkg.prog / (def.wu[parts[1]] || 1) : 0;
+    }));
+  }
 
   let cur = Object.hasOwn(derived, parts[0]) ? derived : state;
   for (const p of parts) {

@@ -5,7 +5,7 @@ import { weatherFor, forecast, typhoonWarn } from './weather.js';
 import { PACKAGES, PHASES, ACCEPT_WAIT } from './data/packages.js';
 import { TRADES } from './data/trades.js';
 import { WEATHER } from './data/climate.js';
-import { MORALE_BASE, MORALE_RANGE, SHIFT_MULT, EXCELLENT_MULT, MORALE_PULL, MORALE_ANCHOR, SAFETY_PULL, QUALITY_BASE, QUALITY_NOISE, ACC_BASE, ACC_CREW_DIV, ACC_SAFETY_DIV, ACC_SAFETY_MID, SEVERE_RATE, MAJOR_RATE, MAJOR_SAFE_MIN, ZHOU_BONUS, ZHOU_PENALTY, ACC_LIGHT, ACC_SEVERE, ACC_MAJOR } from './data/config.js';
+import { WORK_SCALE, MORALE_BASE, MORALE_RANGE, SHIFT_MULT, EXCELLENT_MULT, MORALE_PULL, MORALE_ANCHOR, SAFETY_PULL, QUALITY_BASE, QUALITY_NOISE, ACC_BASE, ACC_CREW_DIV, ACC_SAFETY_DIV, ACC_SAFETY_MID, SEVERE_RATE, MAJOR_RATE, MAJOR_SAFE_MIN, ZHOU_BONUS, ZHOU_PENALTY, ACC_LIGHT, ACC_SEVERE, ACC_MAJOR, PRICE } from './data/config.js';
 import { allocate, craneCoeff } from './alloc.js';
 import { dailyCost, applyDailyCost, materialCost, progressPayment, checkCashFail } from './economy.js';
 import { checkM1, checkM2, checkM3, checkM4, applyLateTrust } from './milestones.js';
@@ -71,7 +71,7 @@ function produce(state, assignments, mods, rng) {
     if (crews === 0) continue;
 
     // 基础进度 = 队伍数 × 1.0
-    let prod = crews * 1.0;
+    let prod = crews * 1.0 / WORK_SCALE;
     // 天气系数
     const group = phaseDef.id === 'FA' ? 'FINISH' : (phaseDef.id === 'FD' || phaseDef.id === 'ST' || phaseDef.id === 'TR') ? 'STRUCT' : 'EARTH';
     let w = weather.W[group] ?? 1;
@@ -80,7 +80,7 @@ function produce(state, assignments, mods, rng) {
     // 士气系数
     prod *= MORALE_BASE + MORALE_RANGE * state.metrics.morale / 100;
     // 作息系数
-    if (shift === 'overtime') prod *= 1.2;
+    if (shift === 'overtime') prod *= SHIFT_MULT.overtime;
     else if (shift === 'night') prod *= (SHIFT_MULT.night[trade] || 1.35);
     // 质量政策
     if (state.policies.quality === 'excellent') prod *= EXCELLENT_MULT;
@@ -99,6 +99,7 @@ function produce(state, assignments, mods, rng) {
     if (actualProd > 0 && !pkg.startDay) pkg.startDay = state.day;
     pkg.wuDone += actualProd;
     state.stats.wuDone += actualProd;
+    state.flags._unpaidValue = (state.flags._unpaidValue || 0) + actualProd * (PRICE[phase] || 0);
 
     // 材料费
     const matCost = materialCost(phase, actualProd);
@@ -244,16 +245,8 @@ export function stepDay(state) {
 
   // 10. 进度款（每 30 天）
   if (state.day % 30 === 0) {
-    // 本期完成 WU 价值 = 最近 30 天的 wuDone × 平均单价（简化：用合同单价加权）
-    let wuValue = 0;
-    for (const [pkgId, pkg] of Object.entries(state.packages)) {
-      const def = PACKAGES[pkgId];
-      const phase = def.phases[pkg.phaseIdx];
-      // 简化：用当前阶段的单价估算
-      wuValue += (pkg.wuDone - (state.flags[`_wu_${pkgId}`] || 0)) * 20;  // 平均单价约 20
-      state.flags[`_wu_${pkgId}`] = pkg.wuDone;
-    }
-    const amount = progressPayment(state, wuValue);
+    const amount = progressPayment(state, state.flags._unpaidValue || 0);
+    state.flags._unpaidValue = 0;
     outputs.push({ type: 'payment', amount });
   }
 

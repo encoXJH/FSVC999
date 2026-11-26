@@ -4,6 +4,7 @@ import { EVENTS } from './data/events.js';
 import { evalCond } from './cond.js';
 import { applyEffects } from './effects.js';
 import { NPCS } from './data/npcs.js';
+import { PACKAGES as PACKAGES_FOR_EVENTS } from './data/packages.js';
 import { restoreRng } from './state.js';
 
 // 剧本事件只读；AI 自定义事件放进可写注册表
@@ -56,6 +57,14 @@ export function check(state) {
 
 // 入队事件
 export function enqueue(state, eventId) {
+  const event = REGISTRY[eventId];
+  if (event?.effects && !event.options) {
+    const target = Object.entries(state.packages).find(([id, p]) => !p.doneDay && PACKAGES_FOR_EVENTS[id]?.phases[p.phaseIdx] === 'EX') || Object.entries(state.packages).find(([, p]) => !p.doneDay);
+    const effects = event.effects.map((e) => e.replaceAll('{pkg}', target?.[0] || 'P02'));
+    applyEffects(state, effects, effects);
+    state.events.fired[eventId] = state.day;
+    return;
+  }
   if (state.events.active) {
     // 已有活跃事件，顺延到明天
     if (!state.events.queue) state.events.queue = [];
@@ -73,10 +82,16 @@ function activate(state, eventId) {
   // 选择变体文本和选项
   let text = event.text;
   let options = event.options || [];
+  if (event.branches) {
+    const branch = state.milestones.M3.onTime ? event.branches.onTime : event.branches.late;
+    text = branch.text;
+    options = branch.options || options;
+    if (branch.appendix && evalCond(state, branch.appendix.if)) text += `\n${branch.appendix.text}`;
+  }
   if (event.variants) {
     for (const v of event.variants) {
       if (evalCond(state, v.if)) {
-        text = v.text;
+        if (v.text !== undefined) text = v.text;
         if (v.options) options = v.options;
         break;
       }
@@ -89,6 +104,7 @@ function activate(state, eventId) {
   }
 
   // 替换占位符
+  if (typeof text !== 'string') throw new Error(`事件 ${eventId} 缺少正文变体`);
   text = text.replace(/\{player\}/g, state.playerName || '林经理');
   text = text.replace(/\{day\}/g, state.day);
   text = text.replace(/\{date\}/g, state.date || '');
