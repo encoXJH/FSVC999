@@ -1,0 +1,390 @@
+// src/game/parser-offline.js — 离线自然语言解析器
+// 05-AI-PROMPTS §6.1 算法：规范化 → 分句 → 识别动词 → 匹配别名 → 识别否定词
+import { PKG_ALIASES, GROUP_ALIASES, TRADE_ALIASES, NUM_WORDS, ACTION_WORDS, POLICY_WORDS, EMERGENCY_WORDS, NEGATION_WORDS } from './data/aliases.js';
+import { EVENTS } from './data/events.js';
+
+// 规范化：转半角、去空格和语气词、中文数字转阿拉伯数字
+function normalize(text) {
+  let s = text
+    .replace(/\s+/g, '')
+    .replace(/[啊吧呢嘛哈]$/g, '');
+  // 保护固定搭配和时间词，不转其中的"一"
+  const protectedPatterns = [
+    /放一放/g, /缓一缓/g, /等一等/g, /看一看/g, /试一试/g, /想一想/g,
+    /一周/g, /一天/g, /一个月/g, /一年/g, /一小时/g, /一分钟/g,
+    /第一个/g, /第二个/g, /第三个/g,
+  ];
+  const placeholders = [];
+  for (const p of protectedPatterns) {
+    s = s.replace(p, (m) => { placeholders.push(m); return `__P${placeholders.length - 1}__`; });
+  }
+  // 中文数字转阿拉伯数字：先处理"十X""X十"组合，再转单个数字
+  s = s.replace(/([一二两三四五六七八九])十([一二两三四五六七八九])/g, (m, a, b) => String(NUM_WORDS[a] * 10 + NUM_WORDS[b]));
+  s = s.replace(/十([一二两三四五六七八九])/g, (m, a) => String(10 + NUM_WORDS[a]));
+  s = s.replace(/([一二两三四五六七八九])十/g, (m, a) => String(NUM_WORDS[a] * 10));
+  s = s.replace(/十/g, '10');
+  for (const [word, n] of Object.entries(NUM_WORDS)) {
+    if (n > 0) s = s.replace(new RegExp(word, 'g'), String(n));
+  }
+  // 恢复占位符
+  for (let i = 0; i < placeholders.length; i++) {
+    s = s.replace(`__P${i}__`, placeholders[i]);
+  }
+  return s;
+}
+
+// 反规范化：把阿拉伯数字转回中文数字（用于事件选项匹配）
+function denormalize(text) {
+  let s = text;
+  // 先处理"十X""X十"组合
+  s = s.replace(/(\d)0(\d)/g, (m, a, b) => NUM_WORDS[a] + '十' + NUM_WORDS[b]);
+  s = s.replace(/1(\d)/g, (m, a) => '十' + NUM_WORDS[a]);
+  s = s.replace(/(\d)0/g, (m, a) => NUM_WORDS[a] + '十');
+  s = s.replace(/10/g, '十');
+  // 再转单个数字
+  const numToWord = { '1': '一', '2': '二', '3': '三', '4': '四', '5': '五', '6': '六', '7': '七', '8': '八', '9': '九' };
+  for (const [digit, word] of Object.entries(numToWord)) {
+    s = s.replace(new RegExp(digit, 'g'), word);
+  }
+  return s;
+}
+
+// 分句：按"，。；、和然后再并且"切分。"和"只在两个工程包别名之间时，作为并列处理。
+function splitSentences(text) {
+  // 先保护"和"连接两个包别名的情况
+  const pkgAliases = Object.values(PKG_ALIASES).flat();
+  const protectedAnd = [];
+  let s = text;
+  for (const a1 of pkgAliases) {
+    for (const a2 of pkgAliases) {
+      if (a1 !== a2) {
+        const pattern = new RegExp(`${a1}和${a2}`, 'g');
+        s = s.replace(pattern, (m) => { protectedAnd.push(m); return `__A${protectedAnd.length - 1}__`; });
+      }
+    }
+  }
+  const parts = s.split(/[，。；、]|然后再|并且|和(?![^，。；、]*$)/).filter((p) => p.length > 0);
+  // 恢复占位符
+  return parts.map((p) => {
+    for (let i = 0; i < protectedAnd.length; i++) {
+      p = p.replace(`__A${i}__`, protectedAnd[i]);
+    }
+    return p;
+  });
+}
+
+// 找包号：别名 → Pxx
+function findPkg(s) {
+  for (const [pkg, aliases] of Object.entries(PKG_ALIASES)) {
+    for (const a of aliases) {
+      if (s.includes(a)) return pkg;
+    }
+  }
+  return null;
+}
+
+// 找组别名：展开成多个包
+function findGroup(s) {
+  for (const [word, pkgs] of Object.entries(GROUP_ALIASES)) {
+    if (s.includes(word)) return pkgs;
+  }
+  return null;
+}
+
+// 找工种
+function findTrade(s) {
+  for (const [trade, aliases] of Object.entries(TRADE_ALIASES)) {
+    for (const a of aliases) {
+      if (s.includes(a)) return trade;
+    }
+  }
+  return null;
+}
+
+// 找数字
+function findNum(s, defaultN = 2) {
+  const m = s.match(/(\d+)/);
+  if (m) return Number(m[1]);
+  for (const [word, n] of Object.entries(NUM_WORDS)) {
+    if (s.includes(word)) return n === -1 ? 'all' : n;
+  }
+  return defaultN;
+}
+
+// 找动作
+function findAction(s, words) {
+  for (const w of words) {
+    if (s.includes(w)) return true;
+  }
+  return false;
+}
+
+// 识别否定词
+function hasNegation(s) {
+  return NEGATION_WORDS.some((w) => s.startsWith(w) || s.includes(w));
+}
+
+// 事件选项匹配（Jaccard 字符二元组重叠度）
+function matchEventOption(text, event) {
+  if (!event || !event.options) return null;
+  // 直接匹配 A/B/C
+  if (/^选?[ABC]$/i.test(text)) return text.replace('选', '').toUpperCase();
+  const ordinal = { '第一个': 0, '第二个': 1, '第三个': 2, '第1个': 0, '第2个': 1, '第3个': 2, '前面那个': 0, '最后那个': -1 };
+  for (const [word, idx] of Object.entries(ordinal)) {
+    if (text.includes(word)) {
+      const i = idx === -1 ? event.options.length - 1 : idx;
+      return event.options[i]?.key || null;
+    }
+  }
+  // 关键词匹配：句子包含选项 label 的关键词
+  for (const opt of event.options) {
+    const keywords = opt.label.split(/[：:，、\s]+/).filter((w) => w.length >= 1);
+    for (const kw of keywords) {
+      if (text.includes(kw)) return opt.key;
+    }
+  }
+  // 共同词匹配：句子和选项 label 有共同的词（长度 >= 2）
+  const denormText = denormalize(text);
+  for (const opt of event.options) {
+    // 按分隔符 split，再按 2 字滑动窗口提取子串
+    const segments = opt.label.split(/[：:，、\s]+/).filter((w) => w.length >= 2);
+    const words = new Set();
+    for (const seg of segments) {
+      words.add(seg);
+      for (let i = 0; i < seg.length - 1; i++) words.add(seg.slice(i, i + 2));
+    }
+    for (const w of words) {
+      if (denormText.includes(w)) return opt.key;
+    }
+  }
+  // Jaccard 字符二元组
+  const bigrams = (s) => {
+    const set = new Set();
+    for (let i = 0; i < s.length - 1; i++) set.add(s.slice(i, i + 2));
+    return set;
+  };
+  const textBi = bigrams(denormText);
+  let best = null, bestScore = 0.15;
+  for (const opt of event.options) {
+    const optBi = bigrams(opt.label);
+    const intersection = new Set([...textBi].filter((x) => optBi.has(x)));
+    const union = new Set([...textBi, ...optBi]);
+    const score = intersection.size / union.size;
+    if (score > bestScore) { bestScore = score; best = opt.key; }
+  }
+  return best;
+}
+
+// 主入口：解析玩家输入，返回 { actions, speaker, reply, clarify }
+export function parseOffline(text, state) {
+  const normalized = normalize(text);
+  const activeEvent = state.events.active ? EVENTS[state.events.active] : null;
+
+  // 有 activeEvent 时，先尝试匹配整个输入（不分句）
+  if (activeEvent) {
+    const optKey = matchEventOption(normalized, activeEvent);
+    if (optKey) {
+      return { actions: [{ op: 'answer_event', option: optKey }], speaker: 'li', reply: '', clarify: null };
+    }
+  }
+
+  const sentences = splitSentences(normalized);
+  const actions = [];
+  let clarify = null;
+
+  for (const s of sentences) {
+    // 1. 有待处理事件时，匹配事件选项
+    if (activeEvent) {
+      const optKey = matchEventOption(s, activeEvent);
+      if (optKey) {
+        actions.push({ op: 'answer_event', option: optKey });
+        continue;
+      }
+    }
+
+    // 2. 应急措施
+    let emergencyFound = false;
+    const emergencyKeys = new Set();
+    for (const [word, key] of Object.entries(EMERGENCY_WORDS)) {
+      if (s.includes(word)) emergencyKeys.add(key);
+    }
+    for (const key of emergencyKeys) {
+      if (activeEvent && actions.some((a) => a.op === 'answer_event')) {
+        const chosenOpt = activeEvent.options.find((o) => o.key === actions[actions.length - 1].option);
+        if (chosenOpt?.effects?.some((e) => e.includes(key))) { emergencyFound = true; continue; }
+      }
+      actions.push({ op: 'emergency', key });
+      emergencyFound = true;
+    }
+    if (emergencyFound) continue;
+
+    // 3. 政策（含否定词）
+    let policyFound = false;
+    for (const [word, policy] of Object.entries(POLICY_WORDS)) {
+      if (s.includes(word)) {
+        if (hasNegation(s)) {
+          const defaults = { shift: 'normal', safety: 'standard', quality: 'pass', rain: 'stop', meals: 'normal', wages: 'ontime' };
+          actions.push({ op: 'set_policy', key: policy.key, value: defaults[policy.key] });
+        } else {
+          actions.push({ op: 'set_policy', key: policy.key, value: policy.value });
+        }
+        policyFound = true;
+        break;
+      }
+    }
+    if (policyFound) continue;
+
+    // 4. 数量指令
+    const trade = findTrade(s);
+    if (trade) {
+      const toNum = s.match(/[加招减]到(\d+)/);
+      if (toNum) {
+        actions.push({ op: 'set_count', trade, n: Number(toNum[1]) });
+        continue;
+      }
+      if (s.includes('加到') || s.includes('招到')) {
+        const n = findNum(s);
+        if (n !== 'all') { actions.push({ op: 'set_count', trade, n }); continue; }
+      }
+      if (s.includes('减到')) {
+        const n = findNum(s);
+        if (n !== 'all') { actions.push({ op: 'set_count', trade, n }); continue; }
+      }
+      if ((s.includes('全部') || s.includes('所有')) && findAction(s, ACTION_WORDS.dismiss)) {
+        actions.push({ op: 'set_count', trade, n: 0 });
+        continue;
+      }
+      if (findAction(s, ACTION_WORDS.hire)) {
+        const n = findNum(s);
+        if (n !== 'all') { actions.push({ op: 'hire', trade, n }); continue; }
+      }
+      if (findAction(s, ACTION_WORDS.dismiss)) {
+        const n = findNum(s);
+        if (n === 'all') actions.push({ op: 'set_count', trade, n: 0 });
+        else actions.push({ op: 'dismiss', trade, n });
+        continue;
+      }
+      if (trade === 'crane') {
+        if (findAction(s, ACTION_WORDS.rent_crane)) {
+          const n = findNum(s);
+          if (n !== 'all') { actions.push({ op: 'rent_crane', n }); continue; }
+        }
+        if (findAction(s, ACTION_WORDS.return_crane)) {
+          const n = findNum(s);
+          if (n === 'all') actions.push({ op: 'set_count', trade: 'crane', n: 0 });
+          else actions.push({ op: 'return_crane', n });
+          continue;
+        }
+      }
+    }
+
+    // 5. 优先级（先处理多包情况，按别名在句子中出现的顺序）
+    if (s.includes('都') && (s.includes('优先') || s.includes('先做') || s.includes('抢'))) {
+      const foundPkgs = [];
+      const positions = [];
+      for (const [pkgId, aliases] of Object.entries(PKG_ALIASES)) {
+        for (const a of aliases) {
+          const idx = s.indexOf(a);
+          if (idx >= 0 && !foundPkgs.includes(pkgId)) {
+            foundPkgs.push(pkgId);
+            positions.push(idx);
+          }
+        }
+      }
+      if (foundPkgs.length > 1) {
+        // 按出现顺序排序
+        const sorted = foundPkgs.map((p, i) => ({ p, idx: positions[i] })).sort((a, b) => a.idx - b.idx);
+        for (const { p } of sorted) actions.push({ op: 'set_priority', pkg: p, level: 'high' });
+        continue;
+      }
+    }
+    const pkg = findPkg(s);
+    const group = findGroup(s);
+    if (pkg || group) {
+      const pkgs = group || [pkg];
+      if (findAction(s, ACTION_WORDS.set_priority_high)) {
+        for (const p of pkgs) actions.push({ op: 'set_priority', pkg: p, level: 'high' });
+        continue;
+      }
+      if (findAction(s, ACTION_WORDS.set_priority_paused)) {
+        for (const p of pkgs) actions.push({ op: 'set_priority', pkg: p, level: 'paused' });
+        continue;
+      }
+      if (findAction(s, ACTION_WORDS.set_priority_low)) {
+        for (const p of pkgs) actions.push({ op: 'set_priority', pkg: p, level: 'low' });
+        continue;
+      }
+    }
+
+    // 6. 锁定："专门盯""只做"
+    if ((s.includes('专门盯') || s.includes('只做')) && pkg && trade) {
+      const n = findNum(s);
+      if (n !== 'all') { actions.push({ op: 'lock', pkg, trade, n }); continue; }
+    }
+
+    // 7. 镜头
+    if (s.includes('带我去看') || s.includes('去看看')) {
+      if (pkg) { actions.push({ op: 'camera', target: pkg }); continue; }
+      if (s.includes('全景') || s.includes('overview')) { actions.push({ op: 'camera', target: 'overview' }); continue; }
+      if (s.includes('校石')) { actions.push({ op: 'camera', target: 'stone' }); continue; }
+    }
+    if (s.includes('回到全景')) { actions.push({ op: 'camera', target: 'overview' }); continue; }
+
+    // 8. 速度
+    if (s === '暂停' || s.includes('暂停')) { actions.push({ op: 'speed', value: 0 }); continue; }
+    if (s.includes('继续')) { actions.push({ op: 'speed', value: 1 }); continue; }
+    if (s.includes('快一点')) { actions.push({ op: 'speed', value: 2 }); continue; }
+    const speedMatch = s.match(/([123])倍速/);
+    if (speedMatch) { actions.push({ op: 'speed', value: Number(speedMatch[1]) }); continue; }
+
+    // 9. 局势分析：检查整个输入是否包含局势词（避免分句后人名单独成句）
+    if (normalized.includes('卡') || normalized.includes('怎么办') || normalized.includes('建议') || normalized.includes('分析')) {
+      // 如果当前句子是人名，跳过，等后面的句子处理
+      if (!s.match(/^(李工|老陈|阿芳|黄师傅|小周|郑处长)$/)) {
+        actions.push({ op: 'ask_advice' });
+        continue;
+      }
+    }
+
+    // 10. 聊天：句首出现人名或称呼（但如果整个输入包含局势词，跳过聊天）
+    const npcMatch = s.match(/^(李工|老陈|阿芳|黄师傅|小周|郑处长)/);
+    if (npcMatch) {
+      const hasAdvice = normalized.includes('卡') || normalized.includes('怎么办') || normalized.includes('建议') || normalized.includes('分析');
+      if (!hasAdvice) {
+        const npcIds = { '李工': 'li', '老陈': 'chen', '阿芳': 'fang', '黄师傅': 'huang', '小周': 'zhou', '郑处长': 'zheng' };
+        actions.push({ op: 'talk', npc: npcIds[npcMatch[1]], topic: s.slice(npcMatch[1].length) });
+        continue;
+      }
+    }
+  }
+
+  // 去重：同一句话里已经有 answer_event，而所选选项的效果本来就包含某个 emergency 时，删掉重复的 emergency
+  const hasAnswer = actions.some((a) => a.op === 'answer_event');
+  if (hasAnswer && activeEvent) {
+    const answer = actions.find((a) => a.op === 'answer_event');
+    const chosenOpt = activeEvent.options.find((o) => o.key === answer.option);
+    if (chosenOpt) {
+      const coveredEmergencies = chosenOpt.effects.filter((e) => e.startsWith('emergency')).map((e) => e.split(' ')[1]);
+      for (let i = actions.length - 1; i >= 0; i--) {
+        if (actions[i].op === 'emergency' && coveredEmergencies.includes(actions[i].key)) actions.splice(i, 1);
+      }
+    }
+  }
+
+  // 无法识别时的 clarify
+  if (actions.length === 0) {
+    if (normalized.includes('停了') && !findPkg(normalized) && !findTrade(normalized)) {
+      clarify = '经理，停哪一栋？还是停加班？';
+    }
+  }
+
+  // 去重：完全相同的 action 只保留一个
+  const seen = new Set();
+  const uniqueActions = [];
+  for (const a of actions) {
+    const key = JSON.stringify(a);
+    if (!seen.has(key)) { seen.add(key); uniqueActions.push(a); }
+  }
+
+  return { actions: uniqueActions, speaker: 'li', reply: '', clarify };
+}

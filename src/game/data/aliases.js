@@ -44,7 +44,7 @@ export const NUM_WORDS = Object.freeze({
 
 // 动作词
 export const ACTION_WORDS = Object.freeze({
-  hire: ['招', '雇', '加', '调来', '进场'],
+  hire: ['招', '雇', '加', '调来', '进场', '再来'],
   dismiss: ['撤', '退', '解散', '遣散', '减'],
   rent_crane: ['租'],
   return_crane: ['拆'],
@@ -63,9 +63,12 @@ export const POLICY_WORDS = Object.freeze({
   '创优': { key: 'quality', value: 'excellent' },
   '达标': { key: 'quality', value: 'pass' },
   '冒雨': { key: 'rain', value: 'continue' },
+  '接着干': { key: 'rain', value: 'continue' },
   '停工避雨': { key: 'rain', value: 'stop' },
   '加餐': { key: 'meals', value: 'extra' },
   '发工资': { key: 'wages', value: 'ontime' },
+  '工资发了': { key: 'wages', value: 'ontime' },
+  '缓一缓': { key: 'wages', value: 'delay' },
 });
 
 // 应急词
