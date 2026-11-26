@@ -1,6 +1,21 @@
 // src/game/ui/modal.js — 通用事件卡弹窗
+let assetManifest = { img: [], portraits: [] };
+let manifestPromise = null;
+const warnedAssets = new Set();
+
+function loadManifest() {
+  if (!manifestPromise) {
+    manifestPromise = fetch('/assets/game/manifest.json')
+      .then((r) => r.ok ? r.json() : assetManifest)
+      .then((m) => { assetManifest = m; })
+      .catch(() => {});
+  }
+  return manifestPromise;
+}
+
 export function createModal(root, onChoice) {
   let mask = null;
+  loadManifest();
 
   function show(event) {
     hide();
@@ -9,16 +24,23 @@ export function createModal(root, onChoice) {
     const card = document.createElement('div');
     card.id = 'modal-card';
 
-    // 左边：插画或人物名字
+    // 左边：插画 → 人物头像 → 名字首字。素材清单不存在的文件不发起 404 请求。
     const art = document.createElement('div');
     art.id = 'modal-art';
-    if (event.art) {
+    const hasArt = event.art && assetManifest.img.includes(event.art);
+    const hasPortrait = event.speaker && assetManifest.portraits.includes(event.speaker);
+    if (hasArt || hasPortrait) {
       const img = document.createElement('img');
-      img.src = `/assets/game/img/${event.art}.webp`;
+      img.src = hasArt ? `/assets/game/img/${event.art}.webp` : `/assets/game/portraits/${event.speaker}.webp`;
       img.onerror = () => { img.remove(); art.textContent = (event.speaker || '事')[0]; };
       art.appendChild(img);
     } else {
       art.textContent = (event.speaker || '事')[0];
+      const missing = event.art || event.speaker;
+      if (missing && !warnedAssets.has(missing)) {
+        warnedAssets.add(missing);
+        console.warn(`[modal] 素材缺失，使用人物首字: ${missing}`);
+      }
     }
 
     // 右边：正文和选项

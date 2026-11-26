@@ -19,11 +19,17 @@ export function digest(state) {
   // 第二行：资金、指标、总进度
   const cash = Math.round(state.cash);
   const owed = state.wagesOwed ? ` 欠薪${Math.round(state.wagesOwed)}` : ' 欠薪0';
-  const totalProgress = Math.round(state.totalProgress * 100);
+  // 总进度 = 已完成 WU / 总 WU
+  let wuDone = 0, wuTotal = 0;
+  for (const [id, def] of Object.entries(PACKAGES)) {
+    wuTotal += Object.values(def.wu).reduce((a, b) => a + b, 0);
+    wuDone += state.packages[id]?.wuDone || 0;
+  }
+  const totalProgress = wuTotal > 0 ? Math.round((wuDone / wuTotal) * 100) : 0;
   const refDay = Math.round(state.day * 0.666);
   const behind = state.day - refDay;
   const behindStr = behind > 0 ? `｜落后参考进度${behind}天` : '';
-  lines.push(`【资金${cash}万${owed}｜质量${Math.round(state.quality)} 安全${Math.round(state.safety)} 士气${Math.round(state.morale)} 信任${Math.round(state.trust)}｜总进度${totalProgress}%${behindStr}】`);
+  lines.push(`【资金${cash}万${owed}｜质量${Math.round(state.metrics.quality)} 安全${Math.round(state.metrics.safety)} 士气${Math.round(state.metrics.morale)} 信任${Math.round(state.metrics.trust)}｜总进度${totalProgress}%${behindStr}】`);
 
   // 第三行：队伍和塔吊
   const crews = Object.entries(state.crews).map(([k, c]) => {
@@ -81,8 +87,8 @@ export function digest(state) {
 
   // 第八行：最近记忆（最多 3 条）
   const memories = [];
-  for (const [npc, mems] of Object.entries(state.memories || {})) {
-    for (const m of mems.slice(-2)) {
+  for (const [npc, npcState] of Object.entries(state.npcs || {})) {
+    for (const m of (npcState.mem || []).slice(-2)) {
       memories.push(`${npc}:D${m.day} ${m.text}(${m.s > 0 ? '+' : m.s < 0 ? '-' : '0'})`);
     }
   }

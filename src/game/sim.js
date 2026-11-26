@@ -10,8 +10,9 @@ import { allocate, craneCoeff } from './alloc.js';
 import { dailyCost, applyDailyCost, materialCost, progressPayment, checkCashFail } from './economy.js';
 import { checkM1, checkM2, checkM3, checkM4, applyLateTrust } from './milestones.js';
 
-// 事件桩函数（T09 会替换）
-function eventsCheck(state) { return []; }
+// 事件系统（T09）和导演（T11 替换桩函数）
+import { check as eventsCheckImpl, fireAccidentEvent } from './events.js';
+function eventsCheck(state) { eventsCheckImpl(state); return []; }
 function directorTick(state) { return null; }
 
 // 汇总当日修正：政策、角色加成、应急措施、mods
@@ -156,6 +157,9 @@ function accidentCheck(state, assignments, mods, rng) {
   state.accidents.log.push({ day: state.day, level });
   if (level === 'major') state.flags.major_accident = true;
   if (level !== 'light') state.stats.nightAccidentFree = false;
+  // 事故触发事件（E14 重伤、E14M 重大）
+  if (level === 'severe') fireAccidentEvent(state, 'severe');
+  else if (level === 'major') fireAccidentEvent(state, 'major');
   outputs.push({ type: 'accident', level, effect });
   return outputs;
 }

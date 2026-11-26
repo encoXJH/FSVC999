@@ -19,6 +19,7 @@ import { createToast } from './ui/toast.js';
 import { radio as aiRadio } from './ai/radio.js';
 import { advisor as aiAdvisor } from './ai/advisor.js';
 import { checkStatus, isOnline } from './ai/llm.js';
+import { getActiveEvent, applyChoice, check as checkEvents } from './events.js';
 
 // 注入游戏 CSS（原生 ESM 不支持 import css）
 const cssLink = document.createElement('link');
@@ -156,8 +157,15 @@ async function startGame() {
   });
 
   const modal = createModal(gameUi, (eventId, key) => {
-    // T09 事件系统接入
-    toast.show(`选择了 ${eventId} 的 ${key}`);
+    const r = applyChoice(state, eventId, key);
+    if (r.ok) {
+      // 弹出角色回话
+      if (r.reply) radio.addLine(r.reply.npc, r.reply.text, { typewriter: true });
+      // 显示事件结算效果（toast 摘要）
+      toast.show('已记录你的选择');
+    } else {
+      toast.show(r.error || '选择失败');
+    }
   });
 
   const radio = createRadio(gameUi, state, async (text) => {
@@ -250,11 +258,21 @@ async function startGame() {
   window.__game = {
     state,
     setQuality,
+    triggerEvent(id) {
+      state.events.active = id;
+    },
+    answerEvent(key) {
+      if (state.events.active) return applyChoice(state, state.events.active, key);
+    },
     jump(n) {
       while (state.day < n && state.phase === 'play') {
         autoHire(state);
         stepDay(state);
+        // 快进时自动回答事件（选第一个选项），但到达目标天数后不再自动回答，让事件弹出
+        if (state.events.active && state.day < n) applyChoice(state, state.events.active, 'A');
       }
+      // 到达目标天后补做一次事件检查，确保 jump=147 能弹出当天事件
+      checkEvents(state);
       // 快进后同步 vis
       for (const b of BUILDINGS) {
         const pkg = bidToPkg.get(b.id);
@@ -295,7 +313,7 @@ async function startGame() {
     camFly.update(dt);
 
     // 按速度档推进 stepDay（累加器处理小数天，一帧最多 3 天）
-    if (speed > 0 && state.phase === 'play') {
+    if (speed > 0 && state.phase === 'play' && !modal.visible) {
       acc += dt * SPEEDS[speed];
       let steps = 0;
       while (acc >= 1 && steps < 3) {
@@ -303,6 +321,12 @@ async function startGame() {
         acc -= 1;
         steps++;
       }
+    }
+
+    // 事件弹窗：有活跃事件且未显示时弹出
+    if (state.events.active && !modal.visible) {
+      const ev = getActiveEvent(state);
+      if (ev) modal.show(ev);
     }
 
     // 更新每栋楼的虚拟日（平滑）
