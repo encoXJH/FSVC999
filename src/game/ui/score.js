@@ -1,9 +1,12 @@
+import { generateStoneCandidates } from '../ai/chronicle.js';
+import { saveStone } from '../save.js';
+
 const DIMENSIONS = Object.freeze([
   ['duration', '工期', 300], ['quality', '质量', 250], ['safety', '安全', 200],
   ['cost', '成本', 150], ['heart', '人心', 100],
 ]);
 
-export function showScore(content) {
+export function showScore(content, state) {
   const overlay = document.createElement('section');
   overlay.id = 'score-screen';
   overlay.className = 'score-screen';
@@ -62,11 +65,74 @@ export function showScore(content) {
   }
   page.append(achievementTitle, list);
 
+  const stoneTitle = document.createElement('h2');
+  stoneTitle.textContent = '在校石上留一句话';
+  const stoneCandidates = document.createElement('div');
+  stoneCandidates.className = 'stone-candidates';
+  const stoneInput = document.createElement('input');
+  stoneInput.id = 'stone-input';
+  stoneInput.maxLength = 12;
+  stoneInput.value = content.stoneCandidates?.[0] || '楼记得';
+  stoneInput.setAttribute('aria-label', '校石题字，最多十二字');
+  function setCandidates(values) {
+    stoneCandidates.replaceChildren();
+    for (const text of values) {
+      const candidate = document.createElement('button');
+      candidate.className = 'stone-candidate';
+      candidate.textContent = text;
+      candidate.addEventListener('click', () => { stoneInput.value = text; });
+      stoneCandidates.appendChild(candidate);
+    }
+  }
+  setCandidates(content.stoneCandidates || []);
+  const stoneActions = document.createElement('div');
+  stoneActions.className = 'stone-actions';
+  const refresh = document.createElement('button');
+  refresh.id = 'stone-refresh';
+  refresh.textContent = '换几句';
+  const save = document.createElement('button');
+  save.id = 'stone-save';
+  save.textContent = '刻在校石上';
+  const stoneStatus = document.createElement('div');
+  stoneStatus.id = 'stone-status';
+  stoneStatus.setAttribute('role', 'status');
+  refresh.addEventListener('click', async () => {
+    refresh.disabled = true;
+    stoneStatus.textContent = '正在想几句……';
+    try {
+      const values = await generateStoneCandidates(state, content, stoneInput.value);
+      setCandidates(values);
+      if (values[0]) stoneInput.value = values[0];
+      stoneStatus.textContent = '';
+    } finally { refresh.disabled = false; }
+  });
+  save.addEventListener('click', () => {
+    const result = saveStone(state, stoneInput.value, { content });
+    if (!result.ok) {
+      stoneStatus.textContent = result.code === 'banned' ? '换一句吧' : result.code === 'length' ? '最多十二个字' : '题字还没有写好';
+      return;
+    }
+    stoneInput.value = result.entry.text;
+    stoneStatus.textContent = '已刻在校石上，下一局标题画面见';
+    save.disabled = true;
+    if (!content.achievements.some((a) => a.key === 'stone')) {
+      content.achievements.push({ key: 'stone', name: '校石有字' });
+      const item = document.createElement('span');
+      item.className = 'achievement-item';
+      item.textContent = '校石有字';
+      list.appendChild(item);
+      achievementTitle.textContent = `本局成就 · ${content.achievements.length} / 16`;
+      list.querySelector('.achievement-empty')?.remove();
+    }
+  });
+  stoneActions.append(refresh, save);
+  page.append(stoneTitle, stoneCandidates, stoneInput, stoneActions, stoneStatus);
+
   const restart = document.createElement('button');
   restart.className = 'ending-button';
   restart.textContent = '再建一次';
   restart.addEventListener('click', () => { location.href = '?mode=game'; });
   page.appendChild(restart);
   document.body.appendChild(overlay);
-  return { overlay, page, restart };
+  return { overlay, page, restart, stoneInput, stoneStatus };
 }

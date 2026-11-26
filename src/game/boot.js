@@ -31,6 +31,8 @@ import { finalSettlement, earlyLateBonus } from './scoring.js';
 import { showEnding } from './ui/ending.js';
 import { showCredits } from './ui/credits.js';
 import { showScore } from './ui/score.js';
+import { generateChronicle, offlineStoneCandidates } from './ai/chronicle.js';
+import { waitForChronicle } from './ui/chronicle.js';
 
 // 注入游戏 CSS（原生 ESM 不支持 import css）
 const cssLink = document.createElement('link');
@@ -336,8 +338,11 @@ async function startGame() {
       state.flags._finalSettled = true;
     }
     const content = buildEnding(state);
+    const chronicleFallback = { chronicle: content.chronicle, stoneCandidates: offlineStoneCandidates(state, content), online: false };
+    // 与竣工演出并行；skip/超时只决定本局展示模板，迟到结果不再覆盖。
+    const chronicleRequest = generateChronicle(state, content);
     window.__game.endingContent = content;
-    window.__game.endingStage = failed ? 'ending' : 'completion';
+    window.__game.endingStage = failed ? 'chronicle-wait' : 'completion';
     state.phase = 'ending';
     speed = 0;
     hud.setSpeed(0);
@@ -345,11 +350,15 @@ async function startGame() {
     gameUi.style.display = 'none';
     document.getElementById('ui').style.display = 'none';
     if (!failed) await playCompletion(core, state, debug ? 6 : 1);
+    const chronicle = await waitForChronicle(chronicleRequest, chronicleFallback);
+    content.chronicle = chronicle.chronicle;
+    content.stoneCandidates = chronicle.stoneCandidates;
+    try { content.screenshot = core.renderer.domElement.toDataURL('image/png'); } catch { content.screenshot = null; }
     window.__game.endingStage = 'ending';
     await showEnding(content);
     window.__game.endingStage = 'credits';
     await showCredits(content.credits, { duration: debug ? 12000 : 90000 });
-    showScore(content);
+    showScore(content, state);
     window.__game.endingStage = 'score';
   }
 

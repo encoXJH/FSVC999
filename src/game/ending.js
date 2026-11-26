@@ -150,6 +150,7 @@ export function buildEnding(state, { stones = [], production = {} } = {}) {
   const epilogues = selectEpilogues(state);
   return {
     result,
+    days: state.milestones.M4.day || state.day,
     score,
     grade: grade(score.total),
     title: ENDINGS[key].title,
