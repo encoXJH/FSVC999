@@ -281,11 +281,12 @@ function updateHUD(t, env) {
 
 // ----------------------------------------------------------- frame
 const tmpV = new THREE.Vector3();
-function renderAt(t, updateCamera = true, updateEnvironment = true, usePostProcessing = updateEnvironment, draw = true) {
-  if (!ready) return false;
-  const env = Object.assign(TL.envAt(t), window.envOverride || {});
+
+// 拆分 renderAt 为三个可复用函数（02-TECH §5.4）
+// applyEnvironment：天空、太阳和月亮、雾、曝光、U 系列 uniform
+function applyEnvironment(env) {
   const { day, tod, cloud, rain: rainK, wet, fog } = env;
-  U.day.value = day; U.time.value = t + day * 2.2; U.cloud.value = cloud; U.rain.value = rainK; U.wet.value = wet;
+  U.day.value = day; U.time.value = (env.t ?? 0) + day * 2.2; U.cloud.value = cloud; U.rain.value = rainK; U.wet.value = wet;
 
   const sd = sunVector(tod);
   const el = THREE.MathUtils.radToDeg(Math.asin(sd.y));
@@ -312,17 +313,61 @@ function renderAt(t, updateCamera = true, updateEnvironment = true, usePostProce
   hemi.color.copy(S.hs).lerp(new THREE.Color(0xa7adb3), ov);
   hemi.groundColor.copy(S.hg);
   hemi.intensity = S.hi * lerp(1, 1.15, ov);
-  const constructing = day > 15 && day < 640;
+  const siteDay = env.siteDay ?? day;
+  const constructing = siteDay > 15 && siteDay < 640;
   siteLights.forEach((l) => { l.intensity = constructing ? night * 2.6e3 / 1000 * 30 : 0; });
 
   const fogCol = U.skyHorizon.value.clone().lerp(U.skyZenith.value, 0.25).lerp(new THREE.Color(0xaab3b8).multiplyScalar(lerp(1, 0.2, night)), ss(fog, 0.0009, 0.0019) * 0.7);
   scene.fog.color.copy(fogCol);
   scene.fog.density = fog + rainK * 0.001;
   renderer.toneMappingExposure = lerp(1.0, 1.55, night) * lerp(1, 1.12, ov);
+  return { sd, el, night, ov, rainK };
+}
+
+// updateScene：constr.update 和 trees.update
+function updateScene(dayOrFn, t, env) {
+  constr.update(dayOrFn, t, { night: env.night, siteDay: env.siteDay });
+  if (trees) trees.userData.update(env.siteDay ?? (typeof dayOrFn === 'number' ? dayOrFn : 666), t);
+}
+
+// renderFrame：后期参数，包括 bar、pano、fade、endDim、sunVis 等
+function renderFrame(env, opts = {}) {
+  const { sd, el, night, ov, rainK } = env._derived;
+  const t = env.t ?? 0;
+  const g = gradePass.uniforms;
+  tmpV.copy(camera.position).addScaledVector(sd, 5000).project(camera);
+  const facing = tmpV.z < 1 && Math.abs(tmpV.x) < 1.6 && Math.abs(tmpV.y) < 1.6;
+  g.uSunUV.value.set(tmpV.x * 0.5 + 0.5, tmpV.y * 0.5 + 0.5);
+  g.uSunVis.value = opts.usePostProcessing && facing ? (1 - ov) * ss(el, -2, 3) * (1 - ss(el, 30, 50)) : 0;
+  g.uTime.value = t;
+  g.uBar.value = opts.bar ?? (window.camOverride ? 0 : BAR / H);
+  g.uFade.value = opts.fade ?? (1 - ss(t, 0, 1.4));
+  g.uPano.value = opts.pano ?? ss(t, TL.PANO.t0, TL.PANO.t1);
+  g.uYaw.value = TL.PANO.yawDeg / 360;
+  g.uInvProj.value.copy(camera.projectionMatrixInverse);
+  g.uCamWorld.value.copy(camera.matrixWorld);
+  g.uSat.value = lerp(1.04, 0.82, ov) * lerp(1, 0.9, night);
+  g.uEndDim.value = opts.endDim ?? ss(t, 122.6, 124);
+  g.uFlash.value = opts.flash ?? 0;
+  bloom.strength = lerp(0.22, 0.5, night);
+  bloom.threshold = lerp(0.92, 0.75, night);
+
+  if (opts.updateShadow) renderer.shadowMap.needsUpdate = true;
+  if (opts.draw === false) return true;
+  if (opts.usePostProcessing) composer.render();
+  else renderer.render(scene, camera);
+  return true;
+}
+
+function renderAt(t, updateCamera = true, updateEnvironment = true, usePostProcessing = updateEnvironment, draw = true) {
+  if (!ready) return false;
+  const env = Object.assign(TL.envAt(t), window.envOverride || {});
+  env.t = t;
+  const derived = applyEnvironment(env);
+  env._derived = derived;
 
   if (updateEnvironment) {
-    constr.update(day, t, { night });
-    if (trees) trees.userData.update(day, t);
+    updateScene(env.day, t, { night: derived.night, siteDay: env.siteDay ?? env.day });
   }
 
   if (updateCamera) {
@@ -334,31 +379,9 @@ function renderAt(t, updateCamera = true, updateEnvironment = true, usePostProce
   }
   camera.updateMatrixWorld();
   rain.material.uniforms.uCam.value.copy(camera.position);
-  rain.visible = rainK > 0.01;
+  rain.visible = derived.rainK > 0.01;
 
-  // post uniforms
-  const g = gradePass.uniforms;
-  tmpV.copy(camera.position).addScaledVector(sd, 5000).project(camera);
-  const facing = tmpV.z < 1 && Math.abs(tmpV.x) < 1.6 && Math.abs(tmpV.y) < 1.6;
-  g.uSunUV.value.set(tmpV.x * 0.5 + 0.5, tmpV.y * 0.5 + 0.5);
-  g.uSunVis.value = usePostProcessing && facing ? (1 - ov) * ss(el, -2, 3) * (1 - ss(el, 30, 50)) : 0;
-  g.uTime.value = t;
-  g.uBar.value = window.camOverride ? 0 : BAR / H;
-  g.uFade.value = 1 - ss(t, 0, 1.4);
-  g.uPano.value = ss(t, TL.PANO.t0, TL.PANO.t1);
-  g.uYaw.value = TL.PANO.yawDeg / 360;
-  g.uInvProj.value.copy(camera.projectionMatrixInverse);
-  g.uCamWorld.value.copy(camera.matrixWorld);
-  g.uSat.value = lerp(1.04, 0.82, ov) * lerp(1, 0.9, night);
-  g.uEndDim.value = ss(t, 122.6, 124);
-  g.uFlash.value = 0;
-  bloom.strength = lerp(0.22, 0.5, night);
-  bloom.threshold = lerp(0.92, 0.75, night);
-
-  if (updateEnvironment) renderer.shadowMap.needsUpdate = true;
-  if (!draw) return true;
-  if (usePostProcessing) composer.render();
-  else renderer.render(scene, camera);
+  renderFrame(env, { usePostProcessing, updateShadow: updateEnvironment, draw });
   if (updateEnvironment) updateHUD(t, env);
   return true;
 }
@@ -376,6 +399,7 @@ const core = {
   renderer, scene, camera, composer, U, sun, hemi, siteLights, gradePass, bloom,
   get constr() { return constr; }, get trees() { return trees; }, get rain() { return rain; },
   renderAt, setupControls, init,
+  applyEnvironment, updateScene, renderFrame,
   setTrees: (t) => { trees = t; },
   ready: () => ready, viewerReady: () => viewerReady,
 };

@@ -2196,41 +2196,45 @@ export function createConstruction(U) {
 
   function update(day, t, env) {
     const night = env.night;
-    marks.update(day, t, night);
+    // 向后兼容：day 可以是数字（旧调用，所有楼用同一个全局日）或函数 dayOf(b)（游戏模式，每栋楼各自的虚拟日）
+    const dayOf = typeof day === 'function' ? day : () => day;
+    const siteDay = env.siteDay ?? (typeof day === 'number' ? day : 666);
+    marks.update(siteDay, t, night);
     let pi = 0;
     for (const b of BUILDINGS) {
+      const bd = dayOf(b);
       // 风雨长廊与连廊一样不做基础底板和基坑：长廊跨河，否则河面上会浮着一条混凝土板。
       const s = b.sched, H = b.height, isLink = !!b.link || b.id === 'corridor';
-      const kSt = lin(day, s.st0, s.st1);
+      const kSt = lin(bd, s.st0, s.st1);
       // structure height snaps floor by floor with a short pour transition
       const floorsF = kSt * b.floors;
       const fl = Math.floor(floorsF), fr = floorsF - fl;
       const hAt = (n) => (n <= 0 ? 0 : b.gf + (n - 1) * b.fh);
       const Hs = kSt >= 1 ? H : hAt(fl) + (hAt(fl + 1) - hAt(fl)) * ss(fr, 0.2, 0.9);
-      const kFa = lin(day, s.fa0, s.fa1);
-      const netTop = day < s.fa0 ? Hs + (kSt < 1 ? 1.8 : 1.2) : (1 - kFa) * (H + 1.2);
-      const facadeMin = day < s.fa0 ? 1e9 : netTop - 0.2;
+      const kFa = lin(bd, s.fa0, s.fa1);
+      const netTop = bd < s.fa0 ? Hs + (kSt < 1 ? 1.8 : 1.2) : (1 - kFa) * (H + 1.2);
+      const facadeMin = bd < s.fa0 ? 1e9 : netTop - 0.2;
       b.U.skClip.value.set(-1, kSt > 0 ? Hs : -2);
       b.U.netClip.value.set(kSt > 0.02 ? 0 : 99, kFa >= 1 ? -1 : netTop);
-      b.U.faClip.value.set(kFa >= 1 ? -50 : facadeMin, kFa >= 1 ? 999 : (day < s.fa0 ? -1 : H + 0.01));
-      b.U.roofClip.value.set(-50, day > s.fa0 + 4 ? 999 : -50);
+      b.U.faClip.value.set(kFa >= 1 ? -50 : facadeMin, kFa >= 1 ? 999 : (bd < s.fa0 ? -1 : H + 0.01));
+      b.U.roofClip.value.set(-50, bd > s.fa0 + 4 ? 999 : -50);
       b.U.lit.value = kFa >= 1 ? 1 : 0;
       for (const P of b._parts) {
         const pd = P.pitDepth;
-        const kEx = lin(day, s.ex0, s.fd0);
-        const kFd = lin(day, s.fd0, s.st0);
-        const pitOn = day >= s.ex0 && day < s.st0 + 6;
+        const kEx = lin(bd, s.ex0, s.fd0);
+        const kFd = lin(bd, s.fd0, s.st0);
+        const pitOn = bd >= s.ex0 && bd < s.st0 + 6;
         const depth = kEx * pd;
         P.pit.visible = pitOn && !isLink;
         P.pitWalls.scale.y = Math.max(0.01, depth);
-        P.found.visible = day > s.fd0 && !isLink;
-        P.found.scale.y = Math.max(0.01, (kFd * 0.85 + 0.15 * (day >= s.st0 ? 1 : 0)) * depth);
+        P.found.visible = bd > s.fd0 && !isLink;
+        P.found.scale.y = Math.max(0.01, (kFd * 0.85 + 0.15 * (bd >= s.st0 ? 1 : 0)) * depth);
         P.found.position.y = -depth + P.found.scale.y;
-        const moundK = day < s.fd0 ? kEx : 1 - lin(day, s.fd0, s.fd0 + 20);
+        const moundK = bd < s.fd0 ? kEx : 1 - lin(bd, s.fd0, s.fd0 + 20);
         P.mound.visible = !isLink && moundK > 0.01 && P.part.w * P.part.d > 1500;
         P.mound.scale.set(Math.max(0.01, moundK) * 10, Math.max(0.01, moundK) * 5, Math.max(0.01, moundK) * 10);
         P.mound.position.y = P.mound.scale.y / 2;
-        P.exc.visible = !isLink && day > s.ex0 && day < s.fd0 + 4;
+        P.exc.visible = !isLink && bd > s.ex0 && bd < s.fd0 + 4;
         P.exc.position.set(Math.sin(t * 0.2 + b.seed * 9) * P.pw * 0.25, -depth, Math.cos(t * 0.15) * P.pd * 0.2);
         P.exc.userData.body.rotation.y = Math.sin(t * 0.8 + b.seed * 6) * 1.2;
         P.exc.userData.arm.rotation.z = Math.sin(t * 1.3 + b.seed) * 0.3 - 0.2;
@@ -2240,7 +2244,7 @@ export function createConstruction(U) {
         });
         P.skBox.visible = kSt > 0 && kFa < 1;
         P.net.visible = kSt > 0.02 && kFa < 1;
-        P.grp.visible = day >= s.ex0;
+        P.grp.visible = bd >= s.ex0;
         if (pitOn && !isLink && pi < U.pits.value.length) {
           U.pits.value[pi].set(P.grp.position.x, P.grp.position.z, P.pw / 2, P.pd / 2);
           U.pitInfo.value[pi].set(-P.grp.rotation.y, 1, 0, 0);
@@ -2249,7 +2253,7 @@ export function createConstruction(U) {
       }
       for (const c of b._cranes) {
         const on0 = s.st0 - 10, off0 = s.fa0 + 18;
-        const up = lin(day, on0, on0 + 6), down = 1 - lin(day, off0, off0 + 6);
+        const up = lin(bd, on0, on0 + 6), down = 1 - lin(bd, off0, off0 + 6);
         const k = Math.min(up, down);
         c.visible = k > 0.001;
         const mastH = Math.max(14, c.userData.height * Math.min(1, (Hs + 16) / (b.height + 16)));
@@ -2258,7 +2262,7 @@ export function createConstruction(U) {
         c.userData.head.position.y = mastH * k;
         c.userData.head.visible = k > 0.95;
         const ph = c.userData.phase;
-        c.userData.head.rotation.y = ph + Math.sin(t * 0.35 + ph) * 1.4 + day * 0.03;
+        c.userData.head.rotation.y = ph + Math.sin(t * 0.35 + ph) * 1.4 + bd * 0.03;
         const tr = 16 + 22 * (0.5 + 0.5 * Math.sin(t * 0.5 + ph * 2));
         c.userData.trolley.position.x = tr;
         const hookY = Math.max(4, mastH * k - (Hs + 4) + 6 * (0.5 + 0.5 * Math.sin(t * 0.7 + ph)));
@@ -2269,9 +2273,10 @@ export function createConstruction(U) {
     for (let i = pi; i < U.pits.value.length; i++) U.pitInfo.value[i].set(0, 0, 0, 0);
 
     // gym truss
-    const tk = lin(day, gym.truss.d0, gym.truss.d1);
+    const gymDay = dayOf(gym);
+    const tk = lin(gymDay, gym.truss.d0, gym.truss.d1);
     const nDone = tk * NS;
-    trussSecs.forEach((sec, i) => { sec.visible = i < Math.floor(nDone) && day < gym.sched.fa1 + 5; });
+    trussSecs.forEach((sec, i) => { sec.visible = i < Math.floor(nDone) && gymDay < gym.sched.fa1 + 5; });
     const lifting = tk > 0 && tk < 1;
     if (lifting) {
       // the crawler waits on the apron outside the south wall and lifts the last section over the
@@ -2292,27 +2297,27 @@ export function createConstruction(U) {
     } else if (tk >= 1) {
       crawler.position.set(gp.cx, 0, gp.cz + gp.d / 2 + 14);
     }
-    crawler.visible = (lifting || tk >= 1) && day > gym.truss.d0 - 8 && day < gym.truss.d1 + 6;
+    crawler.visible = (lifting || tk >= 1) && gymDay > gym.truss.d0 - 8 && gymDay < gym.truss.d1 + 6;
     hook.visible = lifted.visible = lifting;
-    gymRoof.visible = day > gym.truss.d1 + 6;
-    gymRoof.scale.z = lin(day, gym.truss.d1 + 6, gym.truss.d1 + 30) || 0.001;
+    gymRoof.visible = gymDay > gym.truss.d1 + 6;
+    gymRoof.scale.z = lin(gymDay, gym.truss.d1 + 6, gym.truss.d1 + 30) || 0.001;
     gymRoof.position.z = gp.cz - (gp.d + 2) / 2 * (1 - gymRoof.scale.z);
 
     // fence: erected days 2-16, removed 632-648
-    const fk = Math.min(lin(day, 2, 16), 1 - lin(day, 632, 648));
+    const fk = Math.min(lin(siteDay, 2, 16), 1 - lin(siteDay, 632, 648));
     fence.g.visible = fk > 0;
     fence.segs.forEach((m, i) => { m.visible = (i / fence.segs.length) < fk; });
     // 永久围墙：施工围挡拆除前（第 610 天起）建成
-    wallFence.g.visible = day > 610;
-    camp.g.visible = day > 6 && day < 640;
-    camp.g.children.forEach((c, i) => { if (c !== camp.yard) c.visible = day > 6 + (i % 20); });
-    camp.yard.visible = day > 150 && day < 548;
-    lights.visible = day > 20 && day < 640;
+    wallFence.g.visible = siteDay > 610;
+    camp.g.visible = siteDay > 6 && siteDay < 640;
+    camp.g.children.forEach((c, i) => { if (c !== camp.yard) c.visible = siteDay > 6 + (i % 20); });
+    camp.yard.visible = siteDay > 150 && siteDay < 548;
+    lights.visible = siteDay > 20 && siteDay < 640;
     lights.children.forEach((l) => { if (l.material === S.lamp) l.visible = night > 0.3; });
 
     // trucks
     trucks.forEach((tr, i) => {
-      const on = day > 6 + i * 2 && day < 600 - i * 3;
+      const on = siteDay > 6 + i * 2 && siteDay < 600 - i * 3;
       tr.visible = on;
       if (!on) return;
       const path = tr.userData.path;
@@ -2327,7 +2332,7 @@ export function createConstruction(U) {
     const sp = sparks.geometry.attributes.position;
     let n = 0;
     if (night > 0.3) {
-      const active = BUILDINGS.filter((b) => day > b.sched.st0 && day < b.sched.fa1);
+      const active = BUILDINGS.filter((b) => dayOf(b) > b.sched.st0 && dayOf(b) < b.sched.fa1);
       for (let i = 0; i < sparkN && active.length; i++) {
         const b = active[(i * 7) % active.length];
         const P = b._parts[i % b._parts.length].part;

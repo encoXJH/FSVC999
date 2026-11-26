@@ -94,6 +94,7 @@ function produce(state, assignments, mods, rng) {
     const before = pkg.prog;
     pkg.prog = Math.min(wu, pkg.prog + prod);
     const actualProd = pkg.prog - before;
+    if (actualProd > 0 && !pkg.startDay) pkg.startDay = state.day;
     pkg.wuDone += actualProd;
     state.stats.wuDone += actualProd;
 
