@@ -9,6 +9,19 @@ import { SPEEDS } from './data/config.js';
 import { BUILDINGS } from '../layout.js';
 import { createPickBoxes, createPicker } from './picking.js';
 import { createCameraRig } from './camera.js';
+import { execute } from './commands.js';
+import { createHud } from './ui/hud.js';
+import { createPackagesPanel } from './ui/packages.js';
+import { createMetricsPanel } from './ui/metrics.js';
+import { createRadio } from './ui/radio.js';
+import { createModal } from './ui/modal.js';
+import { createToast } from './ui/toast.js';
+
+// 注入游戏 CSS（原生 ESM 不支持 import css）
+const cssLink = document.createElement('link');
+cssLink.rel = 'stylesheet';
+cssLink.href = '/src/game/ui/game.css';
+document.head.appendChild(cssLink);
 
 const q = new URLSearchParams(location.search);
 const mode = q.get('mode') || 'game';
@@ -100,8 +113,100 @@ async function startGame() {
     core.renderer.setPixelRatio(q === 'low' ? 0.75 : 1);
   }
 
-  // 速度档位：0 暂停，1/2/3 对应 SPEEDS
+  // 游戏 UI
+  const gameUi = document.createElement('div');
+  gameUi.id = 'game-ui';
+  document.body.appendChild(gameUi);
+  const hudMain = document.createElement('div');
+  hudMain.id = 'hud-main';
+  const hudScene = document.createElement('div');
+  hudScene.id = 'hud-scene';
+  hudMain.appendChild(hudScene);
+  gameUi.appendChild(hudMain);
+
+  const toast = createToast(gameUi);
   let speed = 1;
+  const hud = createHud(gameUi, state, (s) => { speed = s; hud.setSpeed(s); });
+  hud.setSpeed(speed);
+
+  const packagesPanel = createPackagesPanel(hudMain, state, (pkgId) => {
+    // 选中工程包，镜头飞过去
+    const def = PACKAGES[pkgId];
+    if (def.buildings.length > 0) {
+      const b = BUILDINGS.find((x) => x.id === def.buildings[0]);
+      if (b) camFly.flyTo(new THREE.Vector3(b.parts[0].cx, 10, b.parts[0].cz), 180);
+    }
+  }, (pkgId, level) => {
+    const r = execute(state, { op: 'set_priority', pkg: pkgId, level });
+    if (r.ok) toast.show(r.summary);
+  });
+
+  const metricsPanel = createMetricsPanel(hudMain, state, (trade, delta) => {
+    const op = delta > 0 ? (trade === 'crane' ? 'rent_crane' : 'hire') : (trade === 'crane' ? 'return_crane' : 'dismiss');
+    const r = execute(state, { op, trade, n: Math.abs(delta) });
+    if (r.ok) toast.show(r.summary);
+    else toast.show(r.human);
+  }, (key, value) => {
+    const r = execute(state, { op: 'set_policy', key, value });
+    if (r.ok) toast.show(r.summary);
+    else toast.show(r.human);
+  });
+
+  const modal = createModal(gameUi, (eventId, key) => {
+    // T09 事件系统接入
+    toast.show(`选择了 ${eventId} 的 ${key}`);
+  });
+
+  const radio = createRadio(gameUi, state, (text) => {
+    radio.addLine('player', text);
+    // T07/T08 对讲解析接入，先简单处理
+    handleRadio(text);
+  });
+
+  // 简单对讲处理（T07/T08 替换）
+  function handleRadio(text) {
+    state.stats.radioTotal++;
+    // 极简解析：招 N 个 X 队
+    const m = text.match(/招(\d+|[一二两三四五六七八九十]+)个?(土方|结构|装饰|装修)队/);
+    if (m) {
+      const nums = { '一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9, '十': 10 };
+      const n = nums[m[1]] || Number(m[1]) || 2;
+      const trade = { '土方': 'earth', '结构': 'structure', '装饰': 'finish', '装修': 'finish' }[m[2]];
+      const r = execute(state, { op: 'hire', trade, n });
+      if (r.ok) {
+        state.stats.radioValid++;
+        radio.addLine('li', r.summary, { typewriter: true });
+      } else {
+        radio.addLine('li', r.human);
+      }
+      return;
+    }
+    // 租塔吊
+    const m2 = text.match(/租(\d+|[一二两三四五六七八九十]+)台?塔吊/);
+    if (m2) {
+      const nums = { '一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9, '十': 10 };
+      const n = nums[m2[1]] || Number(m2[1]) || 2;
+      const r = execute(state, { op: 'rent_crane', n });
+      if (r.ok) {
+        state.stats.radioValid++;
+        radio.addLine('chen', r.summary, { typewriter: true });
+      } else {
+        radio.addLine('chen', r.human);
+      }
+      return;
+    }
+    radio.addLine('li', '经理，信号不好，没听清。你可以试试："招两个结构队"、"食堂优先"、"台风要来了，全部降臂"。');
+  }
+
+  // Tab 键收起面板
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      gameUi.classList.toggle('collapsed');
+    }
+  });
+
+  // 速度档位：0 暂停，1/2/3 对应 SPEEDS
   let acc = 0;  // 小数天累加器
   const vis = new Map();  // b.id → 当前平滑后的 vday
 
@@ -231,8 +336,18 @@ async function startGame() {
     core.updateScene((b) => vis.get(b.id), performance.now() / 1000, { night: derived.night, siteDay: sd });
     core.renderFrame(envRender, { usePostProcessing: true, updateShadow: false, draw: true });
 
+    // UI 更新（最多 10 次/秒）
+    uiAcc += dt;
+    if (uiAcc >= 0.1) {
+      uiAcc = 0;
+      hud.update();
+      packagesPanel.update();
+      metricsPanel.update();
+    }
+
     requestAnimationFrame(frame);
   }
+  let uiAcc = 0;
   frame();
 }
 

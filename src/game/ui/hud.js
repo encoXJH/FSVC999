@@ -1,0 +1,61 @@
+// src/game/ui/hud.js — 顶栏
+import { dateOf } from '../state.js';
+import { PACKAGES } from '../data/packages.js';
+
+const WEATHER_NAMES = { sunny: '晴', cloudy: '多云', overcast: '阴', fog: '雾', light_rain: '小雨', heavy_rain: '大雨', storm: '暴雨', typhoon: '台风', heat: '高温', cold: '寒潮', humid: '回南天' };
+
+export function createHud(root, state, onSpeed) {
+  const el = document.createElement('div');
+  el.id = 'hud-top';
+  el.innerHTML = `
+    <span class="day"></span>
+    <span class="date"></span>
+    <span class="weather"></span>
+    <span class="cash"></span>
+    <span class="progress"></span>
+    <span class="speed">
+      <button data-s="0">⏸</button>
+      <button data-s="1">1×</button>
+      <button data-s="2">2×</button>
+      <button data-s="3">4×</button>
+    </span>
+  `;
+  root.appendChild(el);
+  const dayEl = el.querySelector('.day');
+  const dateEl = el.querySelector('.date');
+  const weatherEl = el.querySelector('.weather');
+  const cashEl = el.querySelector('.cash');
+  const progressEl = el.querySelector('.progress');
+  const speedBtns = [...el.querySelectorAll('.speed button')];
+  for (const b of speedBtns) {
+    b.addEventListener('click', () => onSpeed(Number(b.dataset.s)));
+  }
+
+  let lastText = {};
+  function setText(el, key, text) {
+    if (lastText[key] === text) return;
+    lastText[key] = text;
+    el.textContent = text;
+  }
+
+  function setSpeed(s) {
+    for (const b of speedBtns) b.classList.toggle('on', Number(b.dataset.s) === s);
+  }
+
+  function update() {
+    setText(dayEl, 'day', `第 ${state.day} / 999 天`);
+    setText(dateEl, 'date', dateOf(state.day));
+    const w = state.weather.today;
+    setText(weatherEl, 'weather', `${WEATHER_NAMES[w.type] || w.type} ${w.temp}℃`);
+    setText(cashEl, 'cash', `资金 ¥ ${Math.round(state.cash).toLocaleString()} 万`);
+    // 总进度 = 已完成 WU / 总 WU
+    let done = 0, total = 0;
+    for (const def of Object.values(PACKAGES)) {
+      total += Object.values(def.wu).reduce((a, b) => a + b, 0);
+    }
+    done = state.stats.wuDone;
+    setText(progressEl, 'progress', `总进度 ${Math.round(done / total * 100)}%`);
+  }
+
+  return { update, setSpeed };
+}
