@@ -369,16 +369,25 @@ window.sceneReady = () => viewerReady;
 
 // 静态建成校园查看器：仅在加载完成或手动操作时重新渲染。
 const MODEL_TIME = 15;
-window.envOverride = { day: 666, tod: 10, cloud: 0.3, rain: 0, wet: 0, fog: 0.0006 };
-window.camOverride = { pos: [300, 215, 480], tgt: [0, 24, 80], fov: 50 };
-$('ui').style.display = 'none';
 
-// 调试和诊断用的入口（渲染器、场景、相机）
-window.__viewer = { renderer, scene, camera };
+// 把原来的"模块加载即启动查看器"包成函数，由 boot.js 按模式调用。
+// 渲染核心对象通过 core 导出，供游戏模式复用。
+const core = {
+  renderer, scene, camera, composer, U, sun, hemi, siteLights, gradePass, bloom,
+  get constr() { return constr; }, get trees() { return trees; }, get rain() { return rain; },
+  renderAt, setupControls, init,
+  setTrees: (t) => { trees = t; },
+  ready: () => ready, viewerReady: () => viewerReady,
+};
 
-init().then(async () => {
+async function startViewer() {
+  window.envOverride = { day: 666, tod: 10, cloud: 0.3, rain: 0, wet: 0, fog: 0.0006 };
+  window.camOverride = { pos: [300, 215, 480], tgt: [0, 24, 80], fov: 50 };
+  $('ui').style.display = 'none';
+  window.__viewer = { renderer, scene, camera };
+
+  await init();
   // 先把场景更新到建成状态但不画，再让显卡并行编译着色器。
-  // 以前是先渲染再编译：第一个画面会把所有着色器挨个同步编译，刷新后要黑屏三十多秒，看起来像打不开。
   await step(46, '更新到建成状态…');
   renderAt(MODEL_TIME, true, true, false, false);
   // 先出第一帧：只编译当前画面用得上的着色器，剩下的放到后台分批编译
@@ -411,10 +420,9 @@ init().then(async () => {
   await step(100, '完成');
   loading.classList.add('done');
   setTimeout(() => loading.remove(), 800);
-}).catch((e) => {
-  console.error(e); window.initError = String(e.stack || e);
-  loadText.textContent = '加载失败：' + (e && e.message ? e.message : e);
-});
+}
+
+export { core, startViewer, renderAt, init };
 
 
 
