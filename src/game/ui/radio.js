@@ -1,7 +1,7 @@
 // src/game/ui/radio.js — 底栏：对讲记录 + 输入框
 const NPC_NAMES = { li: '李工', chen: '老陈', fang: '阿芳', huang: '黄师傅', zhou: '小周', zheng: '郑处长', qian: '钱老板', player: '经理' };
 
-export function createRadio(root, state, onSend) {
+export function createRadio(root, state, onSend, onAvatar) {
   const el = document.createElement('div');
   el.id = 'hud-radio';
   el.innerHTML = `
@@ -67,6 +67,11 @@ export function createRadio(root, state, onSend) {
     const avatar = document.createElement('div');
     avatar.className = 'avatar';
     avatar.textContent = (NPC_NAMES[speaker] || speaker)[0];
+    if (onAvatar && state.npcs[speaker]) {
+      avatar.style.cursor = 'pointer';
+      avatar.title = `查看${NPC_NAMES[speaker]}的档案`;
+      avatar.addEventListener('click', () => onAvatar(speaker));
+    }
     const textEl = document.createElement('div');
     textEl.className = 'text';
     const speakerEl = document.createElement('span');

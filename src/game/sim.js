@@ -9,6 +9,7 @@ import { MORALE_BASE, MORALE_RANGE, SHIFT_MULT, EXCELLENT_MULT, MORALE_PULL, MOR
 import { allocate, craneCoeff } from './alloc.js';
 import { dailyCost, applyDailyCost, materialCost, progressPayment, checkCashFail } from './economy.js';
 import { checkM1, checkM2, checkM3, checkM4, applyLateTrust } from './milestones.js';
+import { npcLine } from './npc.js';
 
 // 事件系统（T09）和导演（T11 替换桩函数）
 import { check as eventsCheckImpl, fireAccidentEvent } from './events.js';
@@ -268,9 +269,15 @@ export function stepDay(state) {
   }
   applyLateTrust(state);
 
-  // 12. 导演（T11 实现）
+  // 12. 导演（T11 实现）与工友闲话
   const dirOutput = directorTick(state);
   if (dirOutput) outputs.push(dirOutput);
+  const chatter = npcLine(state);
+  if (chatter) {
+    if (!state.npcLines) state.npcLines = [];
+    state.npcLines.push(chatter);
+    outputs.push({ type: 'npcLine', ...chatter });
+  }
 
   // 13. 等待期递减、统计
   tickWaits(state);

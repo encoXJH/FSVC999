@@ -14,6 +14,7 @@ import { createHud } from './ui/hud.js';
 import { createPackagesPanel } from './ui/packages.js';
 import { createMetricsPanel } from './ui/metrics.js';
 import { createRadio } from './ui/radio.js';
+import { createRoster } from './ui/roster.js';
 import { createModal } from './ui/modal.js';
 import { createToast } from './ui/toast.js';
 import { radio as aiRadio } from './ai/radio.js';
@@ -170,6 +171,7 @@ async function startGame() {
     }
   });
 
+  const roster = createRoster(gameUi, state);
   const radio = createRadio(gameUi, state, async (text) => {
     radio.addLine('player', text);
     state.stats.radioTotal++;
@@ -202,7 +204,7 @@ async function startGame() {
       speed = prevSpeed;
       hud.setSpeed(prevSpeed);
     }
-  });
+  }, () => roster.toggle());
 
   // AI 状态显示
   const aiStatus = document.createElement('div');
@@ -217,11 +219,13 @@ async function startGame() {
   updateAiStatus();
   setInterval(updateAiStatus, 30000);
 
-  // Tab 键收起面板
+  // Tab 键收起面板，P 键工友档案
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Tab') {
       e.preventDefault();
       gameUi.classList.toggle('collapsed');
+    } else if (e.key.toLowerCase() === 'p' && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
+      roster.toggle();
     }
   });
 
@@ -386,6 +390,16 @@ async function startGame() {
       hud.update();
       packagesPanel.update();
       metricsPanel.update();
+      if (roster.visible) roster.update();
+      while (state.npcLines?.length) {
+        const line = state.npcLines.shift();
+        radio.addLine(line.speaker, line.text, { typewriter: true });
+      }
+      while (state.npcUnlocks?.length) {
+        const unlock = state.npcUnlocks.shift();
+        toast.show(unlock.text);
+        radio.addLine('system', unlock.text);
+      }
     }
 
     requestAnimationFrame(frame);

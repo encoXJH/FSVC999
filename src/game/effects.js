@@ -5,6 +5,8 @@ import { TRADES } from './data/trades.js';
 import { POLICIES, EMERGENCY } from './data/policies.js';
 import { execute } from './commands.js';
 import { restoreRng } from './state.js';
+import { addMemory } from './memory.js';
+import { changeAffinity } from './npc.js';
 
 // 解析单条效果记法，返回对象
 export function parseEffect(str) {
@@ -148,11 +150,9 @@ export function applyEffect(state, effect) {
       break;
     case 'aff':
       if (effect.npc === 'all') {
-        for (const npc of ['li', 'chen', 'fang', 'huang', 'zhou', 'zheng']) {
-          state.npcs[npc].aff = clamp((state.npcs[npc].aff || 0) + effect.value, -100, 100);
-        }
+        for (const npc of ['li', 'chen', 'fang', 'huang', 'zhou', 'zheng']) changeAffinity(state, npc, effect.value);
       } else {
-        state.npcs[effect.npc].aff = clamp((state.npcs[effect.npc].aff || 0) + effect.value, -100, 100);
+        changeAffinity(state, effect.npc, effect.value);
       }
       break;
     case 'flag':
@@ -162,14 +162,9 @@ export function applyEffect(state, effect) {
       const affEffect = state._currentOptionEffects?.find((e) => e.type === 'aff' && (e.npc === effect.npc || e.npc === 'all'));
       const s = affEffect ? Math.sign(affEffect.value) : 0;
       if (effect.npc === 'all') {
-        for (const npc of ['li', 'chen', 'fang', 'huang', 'zhou', 'zheng']) {
-          if (!state.npcs[npc].mem) state.npcs[npc].mem = [];
-          state.npcs[npc].mem.push({ day: state.day, text: effect.text, w: effect.w, s });
-        }
+        for (const npc of ['li', 'chen', 'fang', 'huang', 'zhou', 'zheng']) addMemory(state, npc, { ...effect, s });
       } else {
-        if (!state.npcs[effect.npc]) state.npcs[effect.npc] = { aff: 0, mem: [], talks: 0, unlocked: 0 };
-        if (!state.npcs[effect.npc].mem) state.npcs[effect.npc].mem = [];
-        state.npcs[effect.npc].mem.push({ day: state.day, text: effect.text, w: effect.w, s });
+        addMemory(state, effect.npc, { ...effect, s });
       }
       break;
     }
