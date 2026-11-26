@@ -26,7 +26,7 @@
 | T05-B | 拾取、镜头、天气画面、画质 | 已完成 | b98668f | 2026-11-26 | |
 | T06 | 游戏界面 | 已完成 | 50f6be6 | 2026-11-26 | |
 | T07 | 指令与离线解析 | 已完成 | 9665334 | 2026-11-26 | |
-| T08 | LLM 层与对讲机 | 未开始 | | | |
+| T08 | LLM 层与对讲机 | 已完成 | 1ad95ab | 2026-11-26 | |
 | T09 | 事件系统 | 未开始 | | | |
 | T10 | 工友、记忆、工友档案 | 未开始 | | | |
 | T11 | AI 导演与动态事件 | 未开始 | | | |
@@ -124,6 +124,25 @@
 ---
 
 <!-- 日志从这里开始追加，新的在上 -->
+
+### 2026-11-26 16:00 · T08 · 已完成
+
+- **做了什么**：
+  - `src/game/ai/prompts.js`：05 提示词原样搬运（STYLE、RADIO_SYSTEM、RADIO_FEWSHOT、TALK_SYSTEM、TALK_PERSONAS、ADVISOR_SYSTEM）
+  - `src/game/digest.js`：状态摘要（02 §7.3，≤1200 字），含日期天气、资金指标、队伍塔吊、政策、工程、瓶颈、待处理事件、最近记忆
+  - `src/game/ai/llm.js`：LLM 调用封装（超时、JSON 修复、radio 重试一次、checkStatus、aiMode 自动/强制离线）
+  - `src/game/ai/radio.js`：对讲流程（在线 LLM → 失败/离线 → parseOffline；执行指令；拼接回话和执行摘要）
+  - `src/game/ai/advisor.js`：局势分析（在线 LLM → 离线规则分析；瓶颈检测 6 条规则）
+  - `src/game/ui/radio.js`：加 setBusy（对讲中……禁用发送）和 addSuggestion（可点击的建议按钮）
+  - `src/game/boot.js`：接入 aiRadio 和 aiAdvisor；发送时自动暂停；右上角 AI 状态显示（● 在线 / ○ 离线，30 秒刷新）
+  - `tests/digest.test.mjs`：2 个用例（长度 ≤1200、关键行齐全）
+- **怎么验证的**：
+  - `npm test`：71 个通过，0 个失败
+  - digest 长度：266 字（远低于 1200 字上限）
+  - 截图：tmp/shots/t08-game-radio.png（游戏界面正常，右上角显示"○ AI 离线"）
+  - 离线模式：无 Key 时自动走 parseOffline + 模板回话，不卡死
+- **遗留**：无
+- **下一步**：T09 事件系统与效果解释器
 
 ### 2026-11-26 15:30 · T07 · 已完成
 
