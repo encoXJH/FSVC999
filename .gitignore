@@ -1,2 +1,4 @@
 node_modules/
-.trae-html-share-packages/
+.env
+tmp/
+*.log
