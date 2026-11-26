@@ -4,6 +4,7 @@ const cache = new Map();
 let seed = 12345;
 export const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 export const setSeed = (s) => { seed = s; };
+export const getSeed = () => seed;
 
 function canvas(w, h) {
   const c = document.createElement('canvas');

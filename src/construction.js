@@ -472,10 +472,12 @@ function buildAdmin(b, p, u, U) {
   const W = p.w, D = p.d, F1 = b.gf, F2 = b.gf + b.fh, H = b.height, F3 = H - F2;
   const shell = new THREE.Group();
   const fa = (params, extra) => clipMat(params, u.faClip, extra);
-  const map = graniteTexture([152, 118, 108], 7);
-  const stone = fa({ map, roughness: 0.78 });
-  const stoneShade = fa({ map, color: 0xc6b6b0, roughness: 0.9 });
-  const stoneLight = fa({ map, color: 0xe4d8d2, roughness: 0.8 });
+  const map = graniteTexture([172, 136, 125], 7);
+  // 石材按实拍照片取偏灰的玫瑰棕。朝广场的西立面背光，只靠环境光会又暗又闷，所以给石材加一点自发光把背光面提亮
+  const lift = { emissive: 0x8a6a5f, emissiveIntensity: 0.3 };
+  const stone = fa({ map, roughness: 0.78, ...lift });
+  const stoneShade = fa({ map, color: 0xc6b6b0, roughness: 0.9, ...lift });
+  const stoneLight = fa({ map, color: 0xe4d8d2, roughness: 0.8, ...lift });
   const white = fa({ color: 0xe9e6df, roughness: 0.9 });
   const frame = fa({ color: 0x45444a, roughness: 0.45, metalness: 0.35 });
   const louver = fa({ color: 0x8b8a8e, roughness: 0.55, metalness: 0.45 });
@@ -524,6 +526,8 @@ function buildAdmin(b, p, u, U) {
   box(stone, W, F2, D, 0, F2 / 2, 0);
   box(white, W - 2 * rec, F3, D - 2 * rec, 0, y3, 0);
   const bwOf = (L, n) => (L - 2 * em - (n - 1) * pw) / n;
+  // 屋顶两端米黄色阁楼层的尺寸：沿长向占一个开间加端部壁柱，比檐口高出 attH
+  const attH = 3.8, attL = em + bwOf(D, 5) + pw / 2;
   const centres = (L, n) => Array.from({ length: n }, (_, i) => -L / 2 + em + bwOf(L, n) * (i + 0.5) + i * pw);
   const piers = (L, n) => centres(L, n).slice(0, -1).map((c, i) => c + (bwOf(L, n) + pw) / 2);
   for (const t of piers(D, 5)) for (const sx of [-1, 1]) box(stone, rec, F3, pw, sx * (W / 2 - rec / 2), y3, t);
@@ -583,9 +587,10 @@ function buildAdmin(b, p, u, U) {
     strip(f, stoneLight, 0, L + 1.6, H - 0.35, 0.7, 1.1, 0.25);
     strip(f, stoneR, 0, L + 1.0, H + 0.5, 1.0, 0.6, -0.05);
     strip(f, stoneR, 0, L + 1.2, H + 1.03, 0.14, 0.9, 0.05);
-    // 屋顶玻璃采光棚：沿檐口一排单坡玻璃，外低内高
+    // 屋顶玻璃采光棚：只做东西立面中段三个开间（两端被米黄色阁楼层占住的部分不设），单坡玻璃外低内高
+    if (!ew(f)) continue;
     const run = 2.4, rise = 1.3, sl = Math.hypot(run, rise), ang = Math.atan2(rise, run);
-    const h = ew(f) ? L - 2 : W - 7.6, rot = ew(f) ? [0, f === 'E' ? -ang : ang, 0] : [f === 'S' ? ang : -ang, 0, 0];
+    const h = L - 2 * attL - 2.6, rot = [0, f === 'E' ? -ang : ang, 0];
     for (let x = -h / 2 + 1.1; x <= h / 2 - 1.1 + 0.01; x += 2.5) {
       const [px, py, pz] = FACE[f].at(x, H + 0.3 + rise / 2, -(0.9 + run / 2));
       put(new THREE.BoxGeometry(ew(f) ? sl : 2.2, 0.08, ew(f) ? 2.2 : sl), glassR, px, py, pz, 0, rot[1], rot[0]);
@@ -596,6 +601,25 @@ function buildAdmin(b, p, u, U) {
     const [lx, ly, lz] = FACE[f].at(0, H + 0.26, -0.92), [hx, hy, hz] = FACE[f].at(0, H + 0.25 + rise + 0.05, -(0.9 + run));
     box(steelR, ew(f) ? 0.16 : h, 0.16, ew(f) ? h : 0.16, lx, ly, lz);
     box(steelR, ew(f) ? 0.16 : h, 0.16, ew(f) ? h : 0.16, hx, hy, hz);
+  }
+  // ---- 两端的米黄色阁楼层：实拍照片里行政楼两端连着更高的米黄色楼体，
+  // 这里在屋顶两端各起一段比檐口高的米黄体量（带浅浮雕饰板和压顶），和棕粉色主体形成双色拼接
+  const beige = fa({ map: graniteTexture([222, 206, 176], 13), roughness: 0.88 });
+  const beigeDeep = fa({ map: graniteTexture([198, 182, 152], 13), roughness: 0.9 });
+  const attW = W - 2 * rec + 0.6;
+  // 浅浮雕饰板：外框加内板。onX 为真表示饰板贴在法线朝 x 的面上
+  const relief = (cx, cy, cz, w, h, onX, out) => {
+    const t = 0.14, d = 0.06, iw = w - 2 * t - 0.3, ih = h - 2 * t - 0.3;
+    for (const [ox, oy, ww, hh] of [[0, h / 2, w, t], [0, -h / 2, w, t], [-w / 2, 0, t, h - 2 * t], [w / 2, 0, t, h - 2 * t]])
+      box(beigeDeep, onX ? d : ww, hh, onX ? ww : d, cx + (onX ? out : ox), cy + oy, cz + (onX ? ox : out));
+    box(beigeDeep, onX ? 0.02 : iw, ih, onX ? iw : 0.02, cx + (onX ? out * 0.3 : 0), cy, cz + (onX ? 0 : out * 0.3));
+  };
+  for (const sz of [-1, 1]) {
+    const zc = sz * (D / 2 - attL / 2), py = H + 2.15;
+    box(beige, attW, attH, attL, 0, H + attH / 2, zc);
+    box(beigeDeep, attW + 0.5, 0.3, attL + 0.5, 0, H + attH - 0.15, zc);
+    for (const sx of [-1, 1]) relief(sx * attW / 2, py, zc, attL - 2.4, 2.1, true, sx * 0.03);
+    relief(0, py, sz * D / 2, attW - 4, 2.1, false, sz * 0.03);
   }
   return finishShell(shell, bins, W, D, H, u, clipMat({ color: 0xb5aea4, roughness: 0.95 }, u.roofClip));
 }
@@ -773,11 +797,48 @@ function buildPodium(b, p, u, U) {
   for (const z of [-1.9, 0, 1.9]) box(mull, 0.08, 3.4, 0.08, W / 2 + 1.56, 1.75, z);
   // 西立面：上层一排深色窗
   for (let z = -D / 2 + 2.4; z < D / 2 - 2; z += 3.2) strip('W', win, z, 2.0, F1 + 1.9, 1.5, 0.06, 0.03);
-  // ---- 屋顶露台金属栏杆（南翼只在临宿舍的南面设栏杆，其余三面压在主体屋面下）
+  // ---- 屋顶露台金属栏杆（南翼只在临宿舍的南面设栏杆，其余三面压在主体屋面下；
+  // 主体的南边紧贴南翼屋面，原来那条栏杆立在露台中间，按用户要求去掉）
   const railLen = { E: D, W: D, N: W, S: W };
-  for (const f of b.id === 'podium_s' ? ['S'] : ['E', 'W', 'N', 'S']) {
+  for (const f of b.id === 'podium_s' ? ['S'] : ['E', 'W', 'N']) {
     for (const y of [H + 0.55, H + 1.1]) strip(f, railR, 0, railLen[f], y, 0.06, 0.06, -0.12);
     for (let t = -railLen[f] / 2; t <= railLen[f] / 2 + 0.01; t += 1.6) strip(f, railR, t, 0.07, H + 0.55, 1.1, 0.07, -0.12);
+  }
+  // ---- 主楼南边的楔形盖板：南翼是旋转约 10° 的斜楼，露在主体屋面南侧的是一块楔形屋面，
+  // 铺装方向和标高（低 0.12m）都和主体对不上，接缝很明显。这里在主体屋面标高处补一块同纹理的盖板把它盖住，
+  // 铺装网格按主体屋面的规则取 UV，整片露台就连成一体了。
+  if (b.id === 'podium') {
+    const wing = BUILDINGS.find((o) => o.id === 'podium_s').parts[0];
+    const th = (wing.rot * Math.PI) / 180, ax = Math.cos(th), az = Math.sin(th), nx = -Math.sin(th), nz = Math.cos(th);
+    const hl = wing.w / 2, hd = wing.d / 2, south = p.cz + p.d / 2, east = p.cx + p.w / 2;
+    // n 指向南翼的南侧：sw、se 是南翼的西南角和东南角
+    const sw = [wing.cx - hl * ax + hd * nx, wing.cz - hl * az + hd * nz], se = [wing.cx + hl * ax + hd * nx, wing.cz + hl * az + hd * nz];
+    const wx = sw[0] - ((sw[1] - south) / nz) * nx;                  // 南翼西端面与主体南边的交点
+    // shell 挂在以主体中心为原点的组里，所以上面算出的绝对坐标要换算成相对主体中心的局部坐标，
+    // 否则盖板会被主体的位置再偏移一次，跑到围墙外面（之前就是这样在西南角穿出了围墙）。
+    const poly = [sw, se, [east, south - 0.5], [wx, south - 0.5]].map(([x, z]) => [x - p.cx, z - p.cz]);   // 北边多压进主体屋面 0.5m，避免留缝
+    // finishShell 的屋面板顶面在 H+0.1、铺装 UV 以 (W-0.4)x(D-0.4) 的屋面板为基准，盖板与它对齐（高出 5mm 防止重叠闪烁）。
+    const top = H + 0.105, hgt = 0.42;
+    const uvOf = (x, z) => [(x + (p.w - 0.4) / 2) / 20, ((p.d - 0.4) / 2 - z) / 20];
+    const pos = [], nor = [], uvs = [];
+    const tri = (a, c, d, n, ua, uc, ud) => { pos.push(...a, ...c, ...d); nor.push(...n, ...n, ...n); uvs.push(...ua, ...uc, ...ud); };
+    const up = [0, 1, 0];
+    for (let i = 1; i + 1 < poly.length; i++)
+      tri([poly[0][0], top, poly[0][1]], [poly[i][0], top, poly[i][1]], [poly[i + 1][0], top, poly[i + 1][1]], up, uvOf(...poly[0]), uvOf(...poly[i]), uvOf(...poly[i + 1]));
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i], c = poly[(i + 1) % poly.length];
+      const n = [-(c[1] - a[1]), 0, c[0] - a[0]], m = Math.hypot(n[0], n[2]);
+      n[0] /= m; n[2] /= m;                                            // 朝外的侧面法线
+      const A = [a[0], top, a[1]], B = [c[0], top, c[1]], C = [c[0], top - hgt, c[1]], Dp = [a[0], top - hgt, a[1]];
+      const ua = uvOf(...a), uc = uvOf(...c);
+      tri(A, C, B, n, ua, uc, uc); tri(A, Dp, C, n, ua, ua, uc);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    const cap = new THREE.Mesh(geo, clipMat({ map: roofTexture('deck'), roughness: 0.9 }, u.roofClip));
+    cap.castShadow = true; cap.receiveShadow = true; shell.add(cap);
   }
   return finishShell(shell, bins, W, D, H, u, clipMat({ map: roofTexture('deck'), roughness: 0.9 }, u.roofClip));
 }
@@ -1075,7 +1136,9 @@ function buildPart(b, p, U, root) {
     for (let i = 0; i < uvA.count; i++) uvA.setY(i, g0 + uvA.getY(i) * (1 - g0));
     shell = new THREE.Mesh(g, [fMat, rMat]);
     shell.position.y = b.gf;
-    const pierMat = clipMat({ color: 0x3f4648, roughness: 0.5, metalness: 0.3 }, u.faClip);
+    // 支撑柱：玻璃连廊用深色金属柱，城堡式连廊用浅色石柱。
+    const glazed = !!b.glass;
+    const pierMat = clipMat({ color: glazed ? 0x3f4648 : 0xcfc3a6, roughness: glazed ? 0.5 : 0.9, metalness: glazed ? 0.3 : 0 }, u.faClip);
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
       const pier = new THREE.Mesh(new THREE.BoxGeometry(0.7, b.gf, 0.7), pierMat);
       pier.position.set(sx * (p.w / 2 - 0.5), b.gf / 2, sz * (p.d / 2 - 2.0));
@@ -1363,15 +1426,19 @@ function buildPart(b, p, U, root) {
     grp.add(im);
   }
 
-  // dark metal frame around each glazed dorm link（架空连廊的框自净空高度起算）
+  // 连廊上下各一道边框（架空连廊的框自净空高度起算）：玻璃连廊为深色金属框并带四角立柱，
+  // 城堡式连廊只用一道浅色石质底梁托住廊身，不再加深色框和角柱。
   if (b.link) {
-    const fm = clipMat({ color: 0x3f4648, roughness: 0.5, metalness: 0.3 }, u.faClip);
+    const glazed = !!b.glass;
+    const fm = clipMat({ color: glazed ? 0x3f4648 : 0xd9cba8, roughness: glazed ? 0.5 : 0.9, metalness: glazed ? 0.3 : 0 }, u.faClip);
     const y0 = b.sky ? b.gf : 0;
-    const top = new THREE.Mesh(new THREE.BoxGeometry(p.w + 0.5, 0.35, p.d + 0.5), fm);
-    top.position.y = H - 0.18; top.castShadow = true; grp.add(top);
-    const bot = new THREE.Mesh(new THREE.BoxGeometry(p.w + 0.4, 0.4, p.d + 0.4), fm);
+    if (glazed) {
+      const top = new THREE.Mesh(new THREE.BoxGeometry(p.w + 0.5, 0.35, p.d + 0.5), fm);
+      top.position.y = H - 0.18; top.castShadow = true; grp.add(top);
+    }
+    const bot = new THREE.Mesh(new THREE.BoxGeometry(p.w + (glazed ? 0.4 : 0.12), 0.4, p.d + (glazed ? 0.4 : 0.12)), fm);
     bot.position.y = y0 + 0.2; grp.add(bot);
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    if (glazed) for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
       const col = new THREE.Mesh(new THREE.BoxGeometry(0.32, H - y0, 0.32), fm);
       col.position.set(sx * (p.w / 2), (H + y0) / 2, sz * (p.d / 2)); grp.add(col);
     }
@@ -1380,7 +1447,7 @@ function buildPart(b, p, U, root) {
   // parapet / crenellations（行政楼、宿舍入口厅自带女儿墙）
   if (!['ship', 'stand', 'gym'].includes(b.style) && !['admin', 'dorm_link', 'podium', 'podium_s'].includes(b.id)) {
     const cr = new THREE.Group(); cr.position.y = H; grp.add(cr);
-    const pm = clipMat({ color: (b.style === 'dormC' || b.link) ? 0x4a5052 : 0xe6d3ad, roughness: 0.9 }, u.roofClip);
+    const pm = clipMat({ color: (b.style === 'dormC' || (b.link && b.glass)) ? 0x4a5052 : 0xe6d3ad, roughness: 0.9 }, u.roofClip);
     const ph = b.crenel ? 1.2 : 1.1;
     const band = new THREE.Mesh(new THREE.BoxGeometry(p.w + 0.6, ph, p.d + 0.6), pm);
     band.position.y = ph / 2;
@@ -1585,6 +1652,7 @@ function makeFence(U) {
 // 永久围墙（实景）：米色石砌方柱之间嵌黑色竖杆铁艺栏杆，柱顶上方三道刺铁丝，校门处留口。
 function makeWallFence() {
   const g = new THREE.Group();
+  g.name = 'fence';   // 便于在场景里直接找到围墙
   const steel = new THREE.MeshStandardMaterial({ color: 0x1b1c1e, roughness: 0.5, metalness: 0.6 });
   const pierMat = new THREE.MeshStandardMaterial({ color: 0xccc2ac, roughness: 0.86 });
   const capMat = new THREE.MeshStandardMaterial({ color: 0xb9ae95, roughness: 0.86 });
@@ -1610,8 +1678,14 @@ function makeWallFence() {
     let spans = [[0, L]];
     for (const { p: gate, half } of gates) {
       const sGate = (gate.x - a.x) * d.x + (gate.y - a.y) * d.y;
-      if (sGate <= 0 || sGate >= L || Math.abs((gate.x - a.x) * -d.y + (gate.y - a.y) * d.x) > 3) continue;
-      spans = spans.flatMap(([s0, s1]) => [[s0, sGate - half], [sGate + half, s1]]);
+      if (sGate <= -half || sGate >= L + half || Math.abs((gate.x - a.x) * -d.y + (gate.y - a.y) * d.x) > 3) continue;
+      spans = spans.flatMap(([s0, s1]) => {
+        // 挖掉门口区间与本段的重叠部分；门口落在段端附近时只挖重叠的那一截。
+        // 主校门离南墙这一段的起点只有 34.8m，而门宽半径是 35m：若要求整口都在段内才挖，这一段就一点没挖，围栏会横在校门和影壁墙里。
+        const c0 = Math.max(s0, sGate - half), c1 = Math.min(s1, sGate + half);
+        if (c0 >= c1) return [[s0, s1]];
+        return [...(c0 > s0 + 0.3 ? [[s0, c0]] : []), ...(c1 < s1 - 0.3 ? [[c1, s1]] : [])];
+      });
     }
     for (const [s0, s1] of spans) {
       const len = s1 - s0;
@@ -1747,21 +1821,51 @@ function makeLandmarks(U) {
   }
 
   // low hedges and shrubs replace the two roads that used to flank the gate stone
+  // 绿篱是一条整的：断面两侧垂直、顶上圆弧，下面暗上面亮。灌木球是不规则的球，每四棵里有一棵开粉花。
   const hedges = new THREE.Group(); g.add(hedges);
-  const hedgeMat = new THREE.MeshStandardMaterial({ color: 0x386b30, roughness: 0.9 });
-  const bushMat = new THREE.MeshStandardMaterial({ color: 0x2f5a27, roughness: 0.9, flatShading: true });
+  const hedgeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
+  const bushMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true });
+  const hedgeGeo = (L) => {
+    const hw = 1.075, s = new THREE.Shape();
+    s.moveTo(-hw, 0); s.lineTo(hw, 0); s.lineTo(hw, 0.42);
+    s.bezierCurveTo(hw, 0.66, hw * 0.6, 0.8, 0, 0.8);
+    s.bezierCurveTo(-hw * 0.6, 0.8, -hw, 0.66, -hw, 0.42);
+    s.lineTo(-hw, 0);
+    const geo = new THREE.ExtrudeGeometry(s, { depth: L, bevelEnabled: false, curveSegments: 5 });
+    geo.rotateY(-Math.PI / 2); geo.translate(L / 2, 0, 0);
+    const pos = geo.attributes.position, col = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) { const k = 0.7 + 0.36 * Math.min(1, pos.getY(i) / 0.8); col[i * 3] = k * 0.05; col[i * 3 + 1] = k * 0.155; col[i * 3 + 2] = k * 0.038; }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    return geo;
+  };
+  const hsh = (x, y, z) => { const v = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return v - Math.floor(v); };
+  const bushGeo = (flower) => {
+    const geo = new THREE.IcosahedronGeometry(0.8, 1), pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), k = 1 + (hsh(Math.round(x * 1e4), Math.round(y * 1e4), Math.round(z * 1e4)) - 0.5) * 0.26;
+      pos.setXYZ(i, x * k, y * k * 0.82, z * k);
+    }
+    geo.computeVertexNormals();
+    const col = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i += 3) {
+      const h = hsh(pos.getX(i) * 9.7, pos.getY(i) * 5.3, pos.getZ(i) * 7.9), bloom = flower && h < 0.3, k = 0.72 + 0.34 * Math.min(1, (pos.getY(i) + 0.8) / 1.6), b = 0.94 + 0.12 * h;
+      for (let j = 0; j < 3; j++) { col[(i + j) * 3] = (bloom ? 0.9 : 0.035) * k * b; col[(i + j) * 3 + 1] = (bloom ? 0.26 : 0.12) * k * b; col[(i + j) * 3 + 2] = (bloom ? 0.42 : 0.025) * k * b; }
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    return geo;
+  };
+  const bushGreen = bushGeo(false), bushPink = bushGeo(true);
   for (const [pa, pb] of SITE.beds) {
     const ax = ux(pa[0]), az = uz(pa[1]), bx = ux(pb[0]), bz = uz(pb[1]);
     const L = Math.hypot(bx - ax, bz - az), ang = Math.atan2(bz - az, bx - ax);
-    for (let d = 1.2; d < L - 1; d += 2.2) {
-      const h = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.75, 1.05), hedgeMat);
-      h.position.set(ax + Math.cos(ang) * d, 0.375, az + Math.sin(ang) * d);
-      h.rotation.y = -ang; h.castShadow = true; hedges.add(h);
-    }
+    const h = new THREE.Mesh(hedgeGeo(L - 2.4), hedgeMat);
+    h.position.set(ax + Math.cos(ang) * L / 2, 0, az + Math.sin(ang) * L / 2);
+    h.rotation.y = -ang; h.castShadow = true; hedges.add(h);
+    let n = 0;
     for (let d = 2.5; d < L - 1; d += 6.5) for (const off of [-2.0, 2.0]) {
-      const bush = new THREE.Mesh(new THREE.IcosahedronGeometry(0.75, 0), bushMat);
-      bush.position.set(ax + Math.cos(ang) * d - Math.sin(ang) * off, 0.55, az + Math.sin(ang) * d + Math.cos(ang) * off);
-      bush.scale.set(1, 0.8, 1); bush.rotation.y = rand() * 6.28; bush.castShadow = true; hedges.add(bush);
+      const bush = new THREE.Mesh(++n % 4 === 2 ? bushPink : bushGreen, bushMat);
+      bush.position.set(ax + Math.cos(ang) * d - Math.sin(ang) * off, 0.5, az + Math.sin(ang) * d + Math.cos(ang) * off);
+      bush.rotation.y = rand() * 6.28; bush.castShadow = true; hedges.add(bush);
     }
   }
 
@@ -1810,7 +1914,9 @@ function makeLandmarks(U) {
       const cap = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.7, 3.2), stone); cap.position.set(sx * off, 7.85, 0); gt.add(cap);
       const lampG = new THREE.Mesh(new THREE.SphereGeometry(0.5, 10, 8), S.lamp); lampG.position.set(sx * off, 8.6, 0); lampG.userData.lamp = true; gt.add(lampG);
     }
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(14, 3.2, 1.2), pink); wall.position.set(sx * 25, 1.6, 0); wall.castShadow = true; gt.add(wall);
+    // 影壁墙刚好卡在内外两个门墩之间（x 18.3..31.7），不再插进墩体；比门墩薄并加一道石色压顶，从正面看和门墩有明确的分界。
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(13.4, 3.2, 1.0), pink); wall.position.set(sx * 25, 1.6, 0); wall.castShadow = true; gt.add(wall);
+    const coping = new THREE.Mesh(new THREE.BoxGeometry(13.4, 0.3, 1.2), stone); coping.position.set(sx * 25, 3.35, 0); coping.castShadow = true; gt.add(coping);
   }
   const plate = new THREE.Mesh(new THREE.PlaneGeometry(12.5, 1.25), new THREE.MeshStandardMaterial({ map: bannerTexture('福州软件职业技术学院', '#a98a80', '#f5e4b8'), roughness: 0.4, metalness: 0.3 }));
   plate.position.set(-25, 2.0, 0.62); gt.add(plate);
@@ -1939,8 +2045,9 @@ function makeLandmarks(U) {
     bar.rotation.x = Math.PI / 2; bar.position.set(0, 2, 0); bar.castShadow = true; grp.add(bar);
   };
   goalPost(1006, 749.5); goalPost(1071, 749.5);
-  const hoop = (x, dir) => {
-    const grp = new THREE.Group(); grp.position.set(ux(x), 0, uz(749)); grp.rotation.y = dir > 0 ? 0 : Math.PI; sports.add(grp);
+  // yaw 不传时朝向由 dir 决定（篮架在西端、篮板臂朝东，或相反）；南北向的场地直接传朝向角。
+  const hoop = (x, dir, z = 749, yaw) => {
+    const grp = new THREE.Group(); grp.position.set(ux(x), 0, uz(z)); grp.rotation.y = yaw !== undefined ? yaw : dir > 0 ? 0 : Math.PI; sports.add(grp);
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 3.4, 8), whiteMetal);
     pole.position.y = 1.7; pole.castShadow = true; grp.add(pole);
     const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.15, 8), whiteMetal);
@@ -1951,6 +2058,9 @@ function makeLandmarks(U) {
     ring.rotation.x = -Math.PI / 2; ring.position.set(1.38, 3.05, 0); grp.add(ring);
   };
   hoop(1086, 1); hoop(1130, -1); hoop(1136, 1); hoop(1180, -1);
+  // 西北宿舍西侧四片篮球场的篮架：场地一列四片、长边南北向（见 world.js：每片 x 192..218，场心 y = -14 + i*83，长 44px）。
+  // 篮板臂朝场地内：北端的朝南（-90°），南端的朝北（+90°）。
+  for (let i = 0; i < 4; i++) { const cy = -14 + i * 83; hoop(205, 1, cy - 22, -Math.PI / 2); hoop(205, -1, cy + 22, Math.PI / 2); }
 
   const update = (day, t, night) => {
     const on = day > 560;

@@ -27,13 +27,13 @@ if not exist "node_modules" (
 )
 
 echo Starting the campus model server...
-start "Campus Model Server" /min python -m http.server 8000
+start "Campus Model Server" /min python -m http.server 8080
 ping 127.0.0.1 -n 3 >nul
-start "" "http://127.0.0.1:8000/"
+start "" "http://127.0.0.1:8080/"
 
 echo.
 echo The campus model is open in your browser.
-echo URL: http://127.0.0.1:8000/
+echo URL: http://127.0.0.1:8080/
 echo Close the Campus Model Server window to stop the server.
 echo.
 pause

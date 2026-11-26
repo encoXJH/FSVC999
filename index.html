@@ -3,6 +3,10 @@
 <head>
 <meta charset="utf-8">
 <title>一座校园的诞生 · 福州软件职业技术学院</title>
+<!-- 网页图标：取校徽中间的小象吉祥物做成“棕色圆底 + 米色圆环”的徽标 -->
+<link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/assets/favicon-16.png">
+<link rel="apple-touch-icon" href="/assets/favicon-180.png">
 <style>
   html,body{margin:0;padding:0;background:#000;overflow:hidden;width:100%;height:100%}
   canvas{display:block}
@@ -37,6 +41,16 @@
   #big666 .n{font-size:230px;font-weight:200;letter-spacing:10px;font-family:"Bahnschrift",sans-serif;text-shadow:0 6px 50px rgba(0,0,0,.5)}
   #big666 .l{font-size:34px;letter-spacing:22px;margin-top:-10px}
   #slogan{position:absolute;right:150px;top:300px;writing-mode:vertical-rl;font-size:40px;letter-spacing:16px;text-shadow:0 2px 20px rgba(0,0,0,.6)}
+  /* 加载进度：背景是模型默认视角的实景截图（assets/loading-poster.jpg），刷新后立刻有画面；
+     下面悬浮一条进度提示，加载完成后整层淡出，露出真实的 3D 画面 */
+  #loading{position:fixed;inset:0;z-index:10;background:#0b0f14 url(/assets/loading-poster.jpg) center/cover no-repeat;color:#fff;font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;transition:opacity .7s}
+  #loading.done{opacity:0;pointer-events:none}
+  #loading .box{position:absolute;left:50%;bottom:6%;transform:translateX(-50%);display:flex;align-items:center;flex-wrap:wrap;justify-content:center;gap:10px 14px;max-width:92vw;padding:12px 22px;border-radius:999px;background:rgba(8,12,18,.66)}
+  #loading .t{font-size:15px;letter-spacing:3px}
+  #loading .bar{width:220px;height:3px;border-radius:2px;background:rgba(255,255,255,.22);overflow:hidden}
+  #loading .bar i{display:block;height:100%;width:0;background:#f3c873;transition:width .3s}
+  #loading .p{font-size:14px;color:#f3c873;min-width:38px;text-align:right;font-variant-numeric:tabular-nums}
+  #loading .s{font-size:13px;letter-spacing:1px;opacity:.8}
 </style>
 <script type="importmap">
 { "imports": { "three": "/node_modules/three/build/three.module.js", "three/addons/": "/node_modules/three/examples/jsm/" } }
@@ -54,6 +68,14 @@
   <div id="hudR" class="fade"><div class="d"><b>001</b><span> / 999 天</span></div><div class="m"></div></div>
   <div id="prog" class="fade"><div></div></div>
   <div id="big666" class="fade serif"><div class="n">999</div><div class="l">天</div></div>
+</div>
+<div id="loading">
+  <div class="box">
+    <div class="t">校园模型加载中</div>
+    <div class="bar"><i id="loadBar"></i></div>
+    <div class="p" id="loadPct">0%</div>
+    <div class="s" id="loadText">正在准备…</div>
+  </div>
 </div>
 <script type="module" src="/src/main.js"></script>
 </body>

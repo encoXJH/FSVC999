@@ -53,16 +53,30 @@ const siteLights = [[-60, 40, 120], [80, 40, -100], [-250, 40, 0], [300, 40, -50
 let ready = false, viewerReady = false;
 let constr, trees, rain, sky, panoTex;
 
+// 加载进度：每完成一步更新一次提示，并让出一帧把进度画出来
+const loading = document.getElementById('loading'), loadBar = document.getElementById('loadBar'), loadText = document.getElementById('loadText'), loadPct = document.getElementById('loadPct');
+const step = async (pct, label) => {
+  loadBar.style.width = pct + '%';
+  loadPct.textContent = pct + '%';
+  if (label) loadText.textContent = label;
+  await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 20)));
+};
+
 async function init() {
+  await step(4, '加载卫星底图…');
   const sat = await loadTexture('/assets/sat_ground.jpg');
   sat.flipY = false; sat.needsUpdate = true;
+  await step(14, '绘制校园地面…');
   const site = buildSiteCanvases();
   scene.add(createGround(sat, site, U));
   sky = createSky(U); scene.add(sky);
   scene.add(createSea(U));
   scene.add(createHills());
+  await step(24, '生成周边城镇…');
   scene.add(createTown(facadeTextures('modern', 8, 0.15), U));
-  trees = await createTrees('/assets/sat.jpg'); scene.add(trees);
+  await step(36, '种植树木…');
+  trees = await createTrees('/assets/sat.jpg', U); scene.add(trees);
+  await step(54, '搭建校园建筑…');
   constr = createConstruction(U); scene.add(constr.root);
   rain = createRain(U); scene.add(rain);
   panoTex = await loadTexture('/assets/pano_aerial_front.jpg');
@@ -247,7 +261,7 @@ function updateHUD(t, env) {
 
 // ----------------------------------------------------------- frame
 const tmpV = new THREE.Vector3();
-function renderAt(t, updateCamera = true, updateEnvironment = true, usePostProcessing = updateEnvironment) {
+function renderAt(t, updateCamera = true, updateEnvironment = true, usePostProcessing = updateEnvironment, draw = true) {
   if (!ready) return false;
   const env = Object.assign(TL.envAt(t), window.envOverride || {});
   const { day, tod, cloud, rain: rainK, wet, fog } = env;
@@ -322,6 +336,7 @@ function renderAt(t, updateCamera = true, updateEnvironment = true, usePostProce
   bloom.threshold = lerp(0.92, 0.75, night);
 
   if (updateEnvironment) renderer.shadowMap.needsUpdate = true;
+  if (!draw) return true;
   if (usePostProcessing) composer.render();
   else renderer.render(scene, camera);
   if (updateEnvironment) updateHUD(t, env);
@@ -338,9 +353,17 @@ window.envOverride = { day: 666, tod: 10, cloud: 0.3, rain: 0, wet: 0, fog: 0.00
 window.camOverride = { pos: [300, 215, 480], tgt: [0, 24, 80], fov: 50 };
 $('ui').style.display = 'none';
 
+// 调试和诊断用的入口（渲染器、场景、相机）
+window.__viewer = { renderer, scene, camera };
+
 init().then(async () => {
-  renderAt(MODEL_TIME);
+  // 先把场景更新到建成状态但不画，再让显卡并行编译着色器。
+  // 以前是先渲染再编译：第一个画面会把所有着色器挨个同步编译，刷新后要黑屏三十多秒，看起来像打不开。
+  await step(62, '更新到建成状态…');
+  renderAt(MODEL_TIME, true, true, false, false);
+  await step(70, '编译着色器…（最耗时的一步，请稍候）');
   await renderer.compileAsync(scene, camera);
+  await step(92, '渲染校园…');
   renderAt(MODEL_TIME, false, false, false);
   renderAt(MODEL_TIME, false, false, true);
   renderer.shadowMap.autoUpdate = false;
@@ -363,7 +386,13 @@ init().then(async () => {
   }
   viewerReady = true;
   animate();
-}).catch((e) => { console.error(e); window.initError = String(e.stack || e); });
+  await step(100, '完成');
+  loading.classList.add('done');
+  setTimeout(() => loading.remove(), 800);
+}).catch((e) => {
+  console.error(e); window.initError = String(e.stack || e);
+  loadText.textContent = '加载失败：' + (e && e.message ? e.message : e);
+});
 
 
 
