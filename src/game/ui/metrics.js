@@ -30,7 +30,7 @@ export function createMetricsPanel(root, state, onCrew, onPolicy) {
     if (id === 'crane') continue;
     const row = document.createElement('div');
     row.className = 'crew-row';
-    row.innerHTML = `<span class="label">${def.name}</span><span class="n"></span><span><button data-a="-1">−</button><button data-a="1">＋</button></span>`;
+    row.innerHTML = `<span class="label">${def.name}</span><span class="n"></span><span><button data-a="-1" title="减少${def.name}">−</button><button data-a="1" title="增加${def.name}">＋</button></span>`;
     row.querySelectorAll('button').forEach((b) => {
       b.addEventListener('click', () => onCrew(id, Number(b.dataset.a)));
     });
@@ -40,7 +40,7 @@ export function createMetricsPanel(root, state, onCrew, onPolicy) {
   // 塔吊
   const craneRow = document.createElement('div');
   craneRow.className = 'crew-row';
-  craneRow.innerHTML = `<span class="label">塔吊</span><span class="n"></span><span><button data-a="-1">−</button><button data-a="1">＋</button></span>`;
+  craneRow.innerHTML = `<span class="label">塔吊</span><span class="n"></span><span><button data-a="-1" title="退租塔吊">−</button><button data-a="1" title="租用塔吊">＋</button></span>`;
   craneRow.querySelectorAll('button').forEach((b) => {
     b.addEventListener('click', () => onCrew('crane', Number(b.dataset.a)));
   });
@@ -74,6 +74,14 @@ export function createMetricsPanel(root, state, onCrew, onPolicy) {
   }
 
   let lastText = new Map();
+  const lastMetrics = new Map();
+  function flashMetric(el, direction) {
+    el._flash?.cancel();
+    el._flash = el.animate([
+      { color: direction > 0 ? '#91d89d' : '#ef9185' },
+      { color: '#f3c873' },
+    ], { duration: 450, easing: 'ease-out' });
+  }
   function setText(el, key, text) {
     if (lastText.get(key) === text) return;
     lastText.set(key, text);
@@ -84,7 +92,10 @@ export function createMetricsPanel(root, state, onCrew, onPolicy) {
     for (const m of ['quality', 'safety', 'morale', 'trust']) {
       const v = Math.round(state.metrics[m]);
       setText(metricEls[m].v, m, v);
-      metricEls[m].b.style.width = v + '%';
+      if (lastMetrics.has(m) && lastMetrics.get(m) !== v) flashMetric(metricEls[m].v, v - lastMetrics.get(m));
+      lastMetrics.set(m, v);
+      const width = v + '%';
+      if (metricEls[m].b.style.width !== width) metricEls[m].b.style.width = width;
     }
     for (const [id, nEl] of crewRows) {
       const n = id === 'crane' ? state.cranes.n : state.crews[id].n;

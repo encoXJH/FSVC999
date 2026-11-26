@@ -6,7 +6,7 @@ export const TUTORIAL = Object.freeze([
   { id: 'G4', trigger: 'E02_end', text: '盖楼得有结构队，还得有塔吊。试试："招四个结构队，租四台塔吊。"', highlight: 'radio' },
   { id: 'G5', trigger: 'first_ST', text: '主体结构没塔吊，效率只有三成。塔吊不够的楼，名字旁边会亮红灯。', highlight: 'crane' },
   { id: 'G6', trigger: 'first_rain', text: '下雨了。雨天停工还是冒雨干，你在右边政策里定，也可以直接说"雨天照常干"。', highlight: 'policies' },
-  { id: 'G7', trigger: 'day_30', text: '第一笔进度款到了。甲方每 30 天按完成量付 75%，材料钱是当场就花出去的，账要算细。', highlight: 'cash' },
+  { id: 'G7', trigger: 'day_30', text: '第一笔进度款到了。甲方每 30 天按完成量付 90%，材料钱是当场就花出去的，账要算细。', highlight: 'cash' },
   { id: 'G8', trigger: 'first_memory_event', text: '你的每个选择，大家都记着。想聊天，就直接喊名字，比如"阿芳，最近伙食怎么样"。', highlight: 'radio' },
   { id: 'G9', trigger: 'day_60', text: '不知道哪儿卡了，就问我："李工，现在最卡的是哪里？"', highlight: null },
   { id: 'G10', trigger: 'first_FA_wait', text: '主体验收要等 15 天，然后才轮到外装。装饰队要提前招，别让楼空等着。', highlight: 'crews' },
@@ -144,6 +144,12 @@ export const STONE_CANDIDATES = Object.freeze({
   S: ['开学快乐', '孩子们欢迎回家'],
   fail: ['未完待续'],
   general: ['楼记得', '一层一层托起来', '致所有建设者', '九百九十九个清晨', '慢就是快', '吃饱了才有力气', '给五十年后的你们', '我们来过', '一砖一瓦皆有人', '请替我们好好读书'],
+});
+
+export const ERROR_TEXT = Object.freeze({
+  title: '出了点小问题',
+  description: '本局进度已尝试自动保存。点击继续游戏，可以从当前画面接着玩。',
+  button: '继续游戏',
 });
 
 export const BANNED = Object.freeze(['傻逼', '草泥马', '妈的', '他妈的']);

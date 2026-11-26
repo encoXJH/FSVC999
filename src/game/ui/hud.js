@@ -14,10 +14,10 @@ export function createHud(root, state, onSpeed) {
     <span class="cash"></span>
     <span class="progress"></span>
     <span class="speed">
-      <button data-s="0">⏸</button>
-      <button data-s="1">1×</button>
-      <button data-s="2">2×</button>
-      <button data-s="3">4×</button>
+      <button data-s="0" title="暂停（空格）">⏸</button>
+      <button data-s="1" title="正常速度（1）">1×</button>
+      <button data-s="2" title="二倍速度（2）">2×</button>
+      <button data-s="3" title="四倍速度（3）">4×</button>
     </span>
   `;
   root.appendChild(el);
@@ -32,6 +32,14 @@ export function createHud(root, state, onSpeed) {
   }
 
   let lastText = {};
+  let lastCash = null;
+  function flashCash(direction) {
+    cashEl._flash?.cancel();
+    cashEl._flash = cashEl.animate([
+      { color: direction > 0 ? '#91d89d' : '#ef9185' },
+      { color: '#f3c873' },
+    ], { duration: 450, easing: 'ease-out' });
+  }
   function setText(el, key, text) {
     if (lastText[key] === text) return;
     lastText[key] = text;
@@ -47,7 +55,10 @@ export function createHud(root, state, onSpeed) {
     setText(dateEl, 'date', dateOf(state.day));
     const w = state.weather.today;
     setText(weatherEl, 'weather', `${WEATHER_NAMES[w.type] || w.type} ${w.temp}℃`);
-    setText(cashEl, 'cash', `资金 ¥ ${Math.round(state.cash).toLocaleString()} 万`);
+    const cash = Math.round(state.cash);
+    setText(cashEl, 'cash', `资金 ¥ ${cash.toLocaleString()} 万`);
+    if (lastCash !== null && cash !== lastCash) flashCash(cash - lastCash);
+    lastCash = cash;
     // 总进度 = 已完成 WU / 总 WU
     let done = 0, total = 0;
     for (const def of Object.values(PACKAGES)) {

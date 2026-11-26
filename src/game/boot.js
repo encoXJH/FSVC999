@@ -36,6 +36,7 @@ import { waitForChronicle } from './ui/chronicle.js';
 import { createSettings } from './ui/settings.js';
 import { readStones, readSave, writeSave, clearSave, loadSettings, saveSettings } from './save.js';
 import { createAudio } from './audio.js';
+import { ERROR_TEXT } from './data/text.js';
 
 // 注入游戏 CSS（原生 ESM 不支持 import css）
 const cssLink = document.createElement('link');
@@ -48,12 +49,61 @@ const mode = q.get('mode') || 'game';
 const seed = Number(q.get('seed') || 20230301);
 const debug = q.get('debug') === '1';
 
+let activeState = null;
+let errorVisible = false;
+window.__gameErrors = [];
+function showGameError(error) {
+  const message = error instanceof Error ? error.message : String(error || '未知错误');
+  window.__gameErrors.push({ day: activeState?.day || 0, message });
+  if (window.__gameErrors.length > 20) window.__gameErrors.shift();
+  try { if (activeState?.phase === 'play') writeSave(activeState); } catch { /* 存档失败时仍保留恢复入口 */ }
+  if (document.getElementById('error-mask')) { errorVisible = true; return; }
+  errorVisible = true;
+  const mask = document.createElement('div');
+  mask.id = 'error-mask';
+  const panel = document.createElement('div');
+  panel.className = 'error-panel';
+  const title = document.createElement('h2');
+  title.textContent = ERROR_TEXT.title;
+  const description = document.createElement('p');
+  description.textContent = ERROR_TEXT.description;
+  const button = document.createElement('button');
+  button.textContent = ERROR_TEXT.button;
+  button.addEventListener('click', () => { mask.remove(); errorVisible = false; });
+  panel.append(title, description, button);
+  mask.appendChild(panel);
+  document.body.appendChild(mask);
+}
+window.addEventListener('error', (event) => showGameError(event.error || event.message));
+window.addEventListener('unhandledrejection', (event) => showGameError(event.reason));
+
+// 后创建的按钮也自动获得悬停提示；图标按钮可在自身代码里提供更准确的 title。
+function addButtonTitles(root) {
+  if (root.nodeType !== 1) return;
+  const buttons = root.matches('button') ? [root] : [...root.querySelectorAll('button')];
+  for (const button of buttons) {
+    if (!button.title) button.title = button.getAttribute('aria-label') || button.textContent.trim() || '操作';
+  }
+}
+addButtonTitles(document.body);
+new MutationObserver((records) => {
+  for (const record of records) for (const node of record.addedNodes) addButtonTitles(node);
+}).observe(document.body, { childList: true, subtree: true });
+
+function finishLoading() {
+  const loading = document.getElementById('loading');
+  if (!loading) return;
+  document.getElementById('loadBar').style.width = '100%';
+  document.getElementById('loadPct').textContent = '100%';
+  document.getElementById('loadText').textContent = '主校园加载完成';
+  loading.classList.add('done');
+  setTimeout(() => loading.remove(), 500);
+}
+
 // 影片实时播放循环
 async function startFilm() {
   await core.init();
-  const loading = document.getElementById('loading');
-  loading.classList.add('done');
-  setTimeout(() => loading.remove(), 500);
+  finishLoading();
 
   const TL = window.TL;
   const startT = Number(q.get('t') || 0);
@@ -119,9 +169,7 @@ function playCompletion(core, state, rate = 1) {
 // 游戏模式
 async function startGame() {
   await core.init();
-  const loading = document.getElementById('loading');
-  loading.classList.add('done');
-  setTimeout(() => loading.remove(), 500);
+  finishLoading();
 
   let state = null;
   let resume = false;
@@ -162,6 +210,7 @@ async function startGame() {
     document.getElementById('ui').style.display = 'none';
     state = createState(seed);
   }
+  activeState = state;
   state.tutorial ||= { enabled: tutorialEnabled, seen: [] };
   state.tutorial.enabled = tutorialEnabled;
   audio.setScene('build');
@@ -209,7 +258,10 @@ async function startGame() {
     core.sun.shadow.mapSize.set(size, size);
     if (core.sun.shadow.map) { core.sun.shadow.map.dispose(); core.sun.shadow.map = null; }
     core.bloom.enabled = q !== 'low';
-    core.renderer.setPixelRatio(q === 'low' ? 0.75 : 1);
+    const ratio = q === 'low' ? 0.75 : 1;
+    core.renderer.setPixelRatio(ratio);
+    core.composer.setPixelRatio(ratio);
+    core.renderer.shadowMap.needsUpdate = true;
   }
 
   // 游戏 UI
@@ -347,18 +399,17 @@ async function startGame() {
     }
   }
 
-  // 简单自动招人（快进时用）
+  // 调试快进也走指令校验，并把在途资源计入目标，避免每天重复招募。
   function autoHire(s) {
-    if (s.day === 1) {
-      s.crews.earth.incoming.push({ arrive: 6, n: 4 });
+    if (s.day === 1) execute(s, { op: 'hire', trade: 'earth', n: 4 });
+    if (s.packages.P01.doneDay) {
+      const structure = s.crews.structure.n + s.crews.structure.incoming.reduce((sum, item) => sum + item.n, 0);
+      const cranes = s.cranes.n + s.cranes.incoming.reduce((sum, item) => sum + item.n, 0);
+      if (structure < 8) execute(s, { op: 'hire', trade: 'structure', n: 8 - structure });
+      if (cranes < 10) execute(s, { op: 'rent_crane', n: 10 - cranes });
     }
-    if (s.packages.P01.doneDay && s.crews.structure.n < 8) {
-      s.crews.structure.incoming.push({ arrive: s.day + 5, n: 8 });
-      s.cranes.incoming.push({ arrive: s.day + 5, n: 10 });
-    }
-    if (s.day === 330 && s.crews.finish.n < 6) {
-      s.crews.finish.incoming.push({ arrive: s.day + 5, n: 6 });
-    }
+    const finish = s.crews.finish.n + s.crews.finish.incoming.reduce((sum, item) => sum + item.n, 0);
+    if (s.day === 330 && finish < 6) execute(s, { op: 'hire', trade: 'finish', n: 6 - finish });
   }
 
   function saveNow() {
@@ -469,14 +520,11 @@ async function startGame() {
   // 天气画面参数插值（1.5 秒过渡）
   let envCur = { cloud: 0.3, rain: 0, wet: 0, fog: 0.0006 };
 
-  function frame() {
+  function frameBody() {
     const dt = Math.min(clock.getDelta(), 0.1);
     cameraRig.update(dt);
     camFly.update(dt);
-    if (endingStarted) {
-      requestAnimationFrame(frame);
-      return;
-    }
+    if (endingStarted) return;
 
     // 按速度档推进 stepDay（累加器处理小数天，一帧最多 3 天）
     if (speed > 0 && state.phase === 'play' && !modal.visible) {
@@ -498,7 +546,6 @@ async function startGame() {
 
     if ((state.phase === 'failed' || state.milestones.M4.done) && !endingStarted) {
       void startEnding();
-      requestAnimationFrame(frame);
       return;
     }
 
@@ -592,6 +639,11 @@ async function startGame() {
       }
     }
 
+  }
+  function frame() {
+    if (!errorVisible) {
+      try { frameBody(); } catch (error) { showGameError(error); }
+    }
     requestAnimationFrame(frame);
   }
   let uiAcc = 0;
