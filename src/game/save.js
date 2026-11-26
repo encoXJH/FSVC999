@@ -1,7 +1,14 @@
 import { BANNED } from './data/text.js';
 import { computeScore, ending, grade } from './scoring.js';
 
+export const SAVE_KEY = 'campus999.save.v1';
+export const SETTINGS_KEY = 'campus999.settings';
 export const STONES_KEY = 'campus999.stones';
+export const SAVE_VERSION = 1;
+export const DEFAULT_SETTINGS = Object.freeze({
+  quality: 'mid', master: 1, music: 0.7, sfx: 0.8,
+  aiMode: 'auto', speech: false, skipTutorial: false,
+});
 
 export function validateStone(value) {
   const text = String(value || '')
@@ -43,4 +50,59 @@ export function saveStone(state, value, { storage = globalThis.localStorage, dat
   } catch {
     return { ok: false, code: 'storage' };
   }
+}
+
+export function serializeState(state) {
+  return JSON.stringify(state);
+}
+
+export function deserializeState(text) {
+  const state = JSON.parse(text);
+  if (!state || typeof state !== 'object') throw new Error('corrupt');
+  if (state.version !== SAVE_VERSION) throw new Error('version');
+  if (!Number.isFinite(state.day) || !state.packages || !state.metrics || !state.rng) throw new Error('corrupt');
+  return state;
+}
+
+export function writeSave(state, storage = globalThis.localStorage) {
+  if (!storage) return { ok: false, code: 'storage' };
+  try {
+    storage.setItem(SAVE_KEY, serializeState(state));
+    return { ok: true };
+  } catch {
+    return { ok: false, code: 'storage' };
+  }
+}
+
+export function readSave(storage = globalThis.localStorage) {
+  if (!storage) return { ok: false, reason: 'none' };
+  const text = storage.getItem(SAVE_KEY);
+  if (!text) return { ok: false, reason: 'none' };
+  try {
+    return { ok: true, state: deserializeState(text) };
+  } catch (error) {
+    return { ok: false, reason: error.message === 'version' ? 'version' : 'corrupt' };
+  }
+}
+
+export function clearSave(storage = globalThis.localStorage) {
+  try { storage?.removeItem(SAVE_KEY); return { ok: true }; } catch { return { ok: false }; }
+}
+
+export function loadSettings(storage = globalThis.localStorage) {
+  let saved = {};
+  try { saved = JSON.parse(storage?.getItem(SETTINGS_KEY) || '{}'); } catch { /* 损坏设置回默认值 */ }
+  const settings = { ...DEFAULT_SETTINGS, ...(saved && typeof saved === 'object' ? saved : {}) };
+  if (!['high', 'mid', 'low'].includes(settings.quality)) settings.quality = DEFAULT_SETTINGS.quality;
+  if (!['auto', 'offline'].includes(settings.aiMode)) settings.aiMode = DEFAULT_SETTINGS.aiMode;
+  for (const key of ['master', 'music', 'sfx']) {
+    settings[key] = Number.isFinite(settings[key]) ? Math.max(0, Math.min(1, settings[key])) : DEFAULT_SETTINGS[key];
+  }
+  settings.speech = settings.speech === true;
+  settings.skipTutorial = settings.skipTutorial === true;
+  return settings;
+}
+
+export function saveSettings(settings, storage = globalThis.localStorage) {
+  try { storage?.setItem(SETTINGS_KEY, JSON.stringify(settings)); return { ok: !!storage }; } catch { return { ok: false }; }
 }

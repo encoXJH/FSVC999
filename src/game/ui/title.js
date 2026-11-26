@@ -1,5 +1,5 @@
 // src/game/ui/title.js — 标题画面（背景循环影片 0–27 秒）
-export function showTitle(core, { hasSave = false, stones = [] } = {}) {
+export function showTitle(core, { hasSave = false, stones = [], saveError = '', onSettings } = {}) {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.id = 'title-screen';
@@ -19,6 +19,12 @@ export function showTitle(core, { hasSave = false, stones = [] } = {}) {
     stone.textContent = `校石题字 · ${stoneTexts[0]}`;
     const stoneTimer = setInterval(() => { stoneIndex = (stoneIndex + 1) % stoneTexts.length; stone.textContent = `校石题字 · ${stoneTexts[stoneIndex]}`; }, 3500);
     overlay.appendChild(stone);
+    if (saveError) {
+      const error = document.createElement('div');
+      error.className = 'title-save-error';
+      error.textContent = saveError;
+      overlay.appendChild(error);
+    }
 
     const buttons = document.createElement('div');
     buttons.style.cssText = 'display:flex;flex-direction:column;gap:12px;width:240px;';
@@ -35,6 +41,7 @@ export function showTitle(core, { hasSave = false, stones = [] } = {}) {
     addButton('开始建设', () => finish({ action: 'start', skipTutorial }), true);
     if (hasSave) addButton('继续', () => finish({ action: 'continue', skipTutorial }));
     addButton('跳过教程并开始', () => { skipTutorial = true; finish({ action: 'start', skipTutorial }); });
+    addButton('设置', () => onSettings?.());
     addButton('观看原片', () => { location.href = '?mode=film'; });
 
     document.body.appendChild(overlay);

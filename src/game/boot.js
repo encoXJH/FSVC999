@@ -19,7 +19,7 @@ import { createModal } from './ui/modal.js';
 import { createToast } from './ui/toast.js';
 import { radio as aiRadio } from './ai/radio.js';
 import { advisor as aiAdvisor } from './ai/advisor.js';
-import { checkStatus, isOnline } from './ai/llm.js';
+import { checkStatus, isOnline, setAiMode } from './ai/llm.js';
 import { dressEvent } from './ai/dress.js';
 import { generateAiEvent } from './ai/director-gen.js';
 import { getActiveEvent, applyChoice, check as checkEvents } from './events.js';
@@ -33,6 +33,8 @@ import { showCredits } from './ui/credits.js';
 import { showScore } from './ui/score.js';
 import { generateChronicle, offlineStoneCandidates } from './ai/chronicle.js';
 import { waitForChronicle } from './ui/chronicle.js';
+import { createSettings } from './ui/settings.js';
+import { readStones, readSave, writeSave, clearSave, loadSettings, saveSettings } from './save.js';
 
 // 注入游戏 CSS（原生 ESM 不支持 import css）
 const cssLink = document.createElement('link');
@@ -120,21 +122,44 @@ async function startGame() {
   loading.classList.add('done');
   setTimeout(() => loading.remove(), 500);
 
-  // 正常模式先标题和开场；debug/jump 直通，便于自动化验收
+  let state = null;
+  let resume = false;
   let tutorialEnabled = !debug;
+  const settings = loadSettings();
+  setAiMode(settings.aiMode);
+  const settingsPanel = createSettings(settings, {
+    onChange(current) {
+      saveSettings(current);
+      setQuality(current.quality);
+      setAiMode(current.aiMode);
+      if (state) void updateAiStatus();
+      if (state?.tutorial) state.tutorial.enabled = !current.skipTutorial;
+    },
+    onClear() { clearSave(); },
+  });
+  setQuality(settings.quality);
+
+  // 正常模式先标题和开场；debug/jump 直通，便于自动化验收
   if (!debug && !q.has('jump')) {
-    let stones = [];
-    try { stones = JSON.parse(localStorage.getItem('campus999.stones') || '[]'); } catch { /* 损坏时使用默认题字 */ }
-    const choice = await showTitle(core, { hasSave: !!localStorage.getItem('campus999.save.v1'), stones });
-    tutorialEnabled = !choice.skipTutorial;
-    await playIntro(core);
+    const saved = readSave();
+    const saveError = saved.reason === 'version' ? '存档来自旧版本，请重新开始' : saved.reason === 'corrupt' ? '存档损坏，请重新开始' : '';
+    const choice = await showTitle(core, {
+      hasSave: saved.ok,
+      stones: readStones(),
+      saveError,
+      onSettings: settingsPanel.open,
+    });
+    resume = choice.action === 'continue' && saved.ok;
+    tutorialEnabled = !choice.skipTutorial && !settings.skipTutorial;
+    if (!resume) await playIntro(core);
     document.getElementById('ui').style.display = 'none';
+    state = resume ? saved.state : createState(seed);
   } else {
     document.getElementById('ui').style.display = 'none';
+    state = createState(seed);
   }
-
-  const state = createState(seed);
-  state.tutorial = { enabled: tutorialEnabled, seen: [] };
+  state.tutorial ||= { enabled: tutorialEnabled, seen: [] };
+  state.tutorial.enabled = tutorialEnabled;
   const cameraRig = core.setupControls(core.camera, core.renderer.domElement);
   core.renderer.shadowMap.autoUpdate = false;
   // 初始相机位置：和 viewer 一样，俯瞰整个校园
@@ -229,6 +254,7 @@ async function startGame() {
       if (r.reply) radio.addLine(r.reply.npc, r.reply.text, { typewriter: true });
       // 显示事件结算效果（toast 摘要）
       toast.show('已记录你的选择');
+      if (state.phase === 'play') writeSave(state);
     } else {
       toast.show(r.error || '选择失败');
     }
@@ -309,6 +335,12 @@ async function startGame() {
   }
   const bidToPkg = new Map();
   for (const b of BUILDINGS) bidToPkg.set(b.id, pkgOf(b.id));
+  if (resume) {
+    for (const b of BUILDINGS) {
+      const pkg = bidToPkg.get(b.id);
+      vis.set(b.id, pkg ? targetVday(b, state.packages[pkg], PACKAGES[pkg]) : (state.packages.P01?.doneDay ? 666 : b.sched.ex0 - 1));
+    }
+  }
 
   // 简单自动招人（快进时用）
   function autoHire(s) {
@@ -323,6 +355,13 @@ async function startGame() {
       s.crews.finish.incoming.push({ arrive: s.day + 5, n: 6 });
     }
   }
+
+  function saveNow() {
+    if (state.phase === 'play') return writeSave(state);
+    return { ok: false };
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); });
+  window.addEventListener('beforeunload', saveNow);
 
   let endingStarted = false;
   async function startEnding() {
@@ -366,6 +405,8 @@ async function startGame() {
   window.__game = {
     state,
     setQuality,
+    openSettings: settingsPanel.open,
+    saveNow,
     triggerEvent(id) {
       state.events.active = id;
     },
@@ -437,6 +478,7 @@ async function startGame() {
       while (acc >= 1 && steps < 3 && state.phase === 'play') {
         stepDay(state);
         tutorialCheck(state);
+        if (state.day % 30 === 0) saveNow();
         acc -= 1;
         steps++;
       }
