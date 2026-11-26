@@ -1,7 +1,7 @@
 // src/game/ui/radio.js — 底栏：对讲记录 + 输入框
 const NPC_NAMES = { li: '李工', chen: '老陈', fang: '阿芳', huang: '黄师傅', zhou: '小周', zheng: '郑处长', qian: '钱老板', player: '经理' };
 
-export function createRadio(root, state, onSend, onAvatar) {
+export function createRadio(root, state, onSend, onAvatar, audio = null) {
   const el = document.createElement('div');
   el.id = 'hud-radio';
   el.innerHTML = `
@@ -23,6 +23,8 @@ export function createRadio(root, state, onSend, onAvatar) {
     const text = inputEl.value.trim();
     if (!text) return;
     inputEl.value = '';
+    audio?.play('sfx_radio_click.mp3');
+    audio?.play('sfx_radio_static.mp3');
     onSend(text);
   }
   sendBtn.addEventListener('click', send);
@@ -85,8 +87,10 @@ export function createRadio(root, state, onSend, onAvatar) {
       textEl.appendChild(contentEl);
       const timer = setInterval(() => {
         contentEl.textContent = text.slice(0, ++i);
+        audio?.play('sfx_type.mp3', 'sfx', 0.25);
         if (i >= text.length) clearInterval(timer);
       }, 30);
+      audio?.speak(speaker, text);
     } else {
       const contentEl = document.createElement('span');
       contentEl.textContent = text;

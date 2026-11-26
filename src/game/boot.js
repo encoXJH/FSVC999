@@ -35,6 +35,7 @@ import { generateChronicle, offlineStoneCandidates } from './ai/chronicle.js';
 import { waitForChronicle } from './ui/chronicle.js';
 import { createSettings } from './ui/settings.js';
 import { readStones, readSave, writeSave, clearSave, loadSettings, saveSettings } from './save.js';
+import { createAudio } from './audio.js';
 
 // 注入游戏 CSS（原生 ESM 不支持 import css）
 const cssLink = document.createElement('link');
@@ -127,9 +128,12 @@ async function startGame() {
   let tutorialEnabled = !debug;
   const settings = loadSettings();
   setAiMode(settings.aiMode);
+  const audio = createAudio(settings);
+  audio.setScene('title');
   const settingsPanel = createSettings(settings, {
     onChange(current) {
       saveSettings(current);
+      audio.applySettings(current);
       setQuality(current.quality);
       setAiMode(current.aiMode);
       if (state) void updateAiStatus();
@@ -160,6 +164,7 @@ async function startGame() {
   }
   state.tutorial ||= { enabled: tutorialEnabled, seen: [] };
   state.tutorial.enabled = tutorialEnabled;
+  audio.setScene('build');
   const cameraRig = core.setupControls(core.camera, core.renderer.domElement);
   core.renderer.shadowMap.autoUpdate = false;
   // 初始相机位置：和 viewer 一样，俯瞰整个校园
@@ -293,7 +298,7 @@ async function startGame() {
       speed = prevSpeed;
       hud.setSpeed(prevSpeed);
     }
-  }, () => roster.toggle());
+  }, () => roster.toggle(), audio);
 
   // AI 状态显示
   const aiStatus = document.createElement('div');
@@ -383,6 +388,7 @@ async function startGame() {
     window.__game.endingContent = content;
     window.__game.endingStage = failed ? 'chronicle-wait' : 'completion';
     state.phase = 'ending';
+    audio.setScene('ending');
     speed = 0;
     hud.setSpeed(0);
     modal.hide();
@@ -404,6 +410,7 @@ async function startGame() {
   // 调试接口
   window.__game = {
     state,
+    audio,
     setQuality,
     openSettings: settingsPanel.open,
     saveNow,
@@ -476,7 +483,12 @@ async function startGame() {
       acc += dt * SPEEDS[speed];
       let steps = 0;
       while (acc >= 1 && steps < 3 && state.phase === 'play') {
-        stepDay(state);
+        const outputs = stepDay(state);
+        for (const output of outputs) {
+          if (output.type === 'pkgDone') audio.play('sfx_pkg_done.mp3');
+          else if (output.type === 'milestone') audio.play('sfx_milestone.mp3');
+          else if (output.type === 'accident' || output.type === 'weatherWarn') audio.play('sfx_alarm.mp3', 'sfx', 0.65);
+        }
         tutorialCheck(state);
         if (state.day % 30 === 0) saveNow();
         acc -= 1;
@@ -500,6 +512,7 @@ async function startGame() {
       const ev = getActiveEvent(state);
       if (ev) {
         modal.show(ev);
+        audio.play('sfx_event.mp3');
         if (!dressRequests.has(ev.id)) {
           const request = dressEvent(state, ev.speaker, ev.text)
             .then((r) => { if (state.events.active === ev.id) modal.updateText(r.text, r.dressed); })
@@ -553,6 +566,7 @@ async function startGame() {
     uiAcc += dt;
     if (uiAcc >= 0.1) {
       uiAcc = 0;
+      audio.update(state);
       hud.update();
       packagesPanel.update();
       metricsPanel.update();
