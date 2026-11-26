@@ -6,6 +6,10 @@ import { applyEffects } from './effects.js';
 import { NPCS } from './data/npcs.js';
 import { restoreRng } from './state.js';
 
+// 剧本事件只读；AI 自定义事件放进可写注册表
+const REGISTRY = { ...EVENTS };
+export function eventById(id) { return REGISTRY[id]; }
+
 // 每天检查事件触发
 export function check(state) {
   // 处理 pendingEvents（chain 链式事件）
@@ -23,7 +27,7 @@ export function check(state) {
   }
 
   // 检查剧本事件
-  for (const [id, event] of Object.entries(EVENTS)) {
+  for (const [id, event] of Object.entries(REGISTRY)) {
     if (event.hidden) continue;
     if (event.once && state.events.fired[id]) continue;
     if (state.events.active) break; // 同一天最多弹 1 个
@@ -63,7 +67,7 @@ export function enqueue(state, eventId) {
 
 // 激活事件
 function activate(state, eventId) {
-  const event = EVENTS[eventId];
+  const event = REGISTRY[eventId];
   if (!event) return;
 
   // 选择变体文本
@@ -95,7 +99,7 @@ function activate(state, eventId) {
 
 // 玩家选择选项
 export function applyChoice(state, eventId, key) {
-  const event = EVENTS[eventId];
+  const event = REGISTRY[eventId];
   if (!event) return { ok: false, error: '事件不存在' };
   const option = event.options.find((o) => o.key === key);
   if (!option) return { ok: false, error: '选项不存在' };
@@ -131,7 +135,7 @@ export function applyChoice(state, eventId, key) {
 
 // 事故触发事件（E14 重伤、E14M 重大、R_COLLAPSE 坍塌）
 export function fireAccidentEvent(state, level) {
-  for (const [id, event] of Object.entries(EVENTS)) {
+  for (const [id, event] of Object.entries(REGISTRY)) {
     if (event.trigger?.onAccident !== level) continue;
     if (event.once && state.events.fired[id]) continue;
     enqueue(state, id);
@@ -142,7 +146,7 @@ export function fireAccidentEvent(state, level) {
 // 给 T11 的 AI 事件用
 export function enqueueCustom(state, card) {
   const id = `AI-${state.day}`;
-  EVENTS[id] = {
+  REGISTRY[id] = {
     id,
     title: card.title,
     speaker: card.speaker,
@@ -164,7 +168,7 @@ export function enqueueCustom(state, card) {
 // 获取当前活跃事件（供 UI 显示）
 export function getActiveEvent(state) {
   if (!state.events.active) return null;
-  const event = EVENTS[state.events.active];
+  const event = REGISTRY[state.events.active];
   if (!event) return null;
   return {
     id: event.id,
@@ -172,6 +176,7 @@ export function getActiveEvent(state) {
     speaker: event.speaker,
     text: state.events.activeText || event.text,
     art: event.art,
+    custom: event.custom === true,
     options: event.options.map((o) => ({
       key: o.key,
       label: o.label,

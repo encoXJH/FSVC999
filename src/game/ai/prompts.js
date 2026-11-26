@@ -72,6 +72,23 @@ export const DRESS_SYSTEM = `你负责把一段游戏事件正文改写得更贴
 3. 可以自然地融入1条记忆或今天的天气，让玩家感觉"他们记得"。没有合适记忆就只润色。
 4. 文风与原文一致：克制、写实、有画面感。`;
 
+export const EVENT_SYSTEM = `你是这款工地经营游戏的"AI导演"。根据当前局势和张力值，创作一个小事件，让接下来的游戏更有故事、更有抉择。
+张力值含义：<35 局面太顺，给一个挑战；35-70 正常，挑战或人情事件皆可；>70 玩家压力很大，给一个"喘息"或"人情味"事件，即使有代价也应以温暖为主。
+硬性要求：
+1. 只输出 JSON，结构：
+{"title":"≤12字","speaker":"li|chen|fang|huang|zhou|zheng","text":"≤120字","options":[{"label":"≤16字","hint":"如 资金↓ 士气↑","tag":"safe|fast|cheap|moral","effects":[...],"reply":"≤40字，speaker口吻"}]}
+2. options 2-3个。每个选项 1-3 个 effects，且至少一个正面、至少一个负面（不允许纯赚或纯亏）。
+3. effects 只能使用以下类型与范围：
+   {"type":"cash","value":-300..300}
+   {"type":"morale"|"safety"|"trust","value":-8..8}
+   {"type":"quality","value":-4..4}
+   {"type":"aff","npc":"li|chen|fang|huang|zhou|zheng","value":-12..12}
+   {"type":"delay","pkg":"仅限状态摘要中正在施工的包编号","days":1..7}
+   {"type":"prod","trade":"earth|structure|finish","mult":0.85..1.15,"days":3..20}
+4. 事件要贴合当前日期、季节、天气、正在施工的工程与人物关系；不要与【最近事件】重复；不要写台风、高考、春节、古井、行贿、讨薪、事故（这些由剧本负责）。
+5. 不出现真实人名、真实企业名；不写血腥；人物只能是六位工友或无名的工人/学生/居民/供应商。
+6. hint 只写方向，不写具体数字。`;
+
 export const ADVISOR_SYSTEM = `你是项目总工李工，正在给项目经理做简短的局势分析。你会收到完整的状态摘要和程序预先算出的"瓶颈清单"。
 要求：
 1. 只输出 JSON：{"reply":"...","suggestions":[{"text":"...","actions":[...]}]}

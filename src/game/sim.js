@@ -13,8 +13,8 @@ import { npcLine } from './npc.js';
 
 // 事件系统（T09）和导演（T11 替换桩函数）
 import { check as eventsCheckImpl, fireAccidentEvent } from './events.js';
+import { directorTick } from './director.js';
 function eventsCheck(state) { eventsCheckImpl(state); return []; }
-function directorTick(state) { return null; }
 
 // 汇总当日修正：政策、角色加成、应急措施、mods
 function gatherMods(state) {

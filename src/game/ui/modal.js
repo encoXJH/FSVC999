@@ -49,6 +49,12 @@ export function createModal(root, onChoice) {
     const title = document.createElement('div');
     title.id = 'modal-title';
     title.textContent = event.title || '';
+    if (event.custom) {
+      const ai = document.createElement('span');
+      ai.textContent = 'AI 导演';
+      ai.style.cssText = 'float:right;font-size:11px;border:1px solid var(--gold);padding:1px 5px;color:var(--gold);';
+      title.appendChild(ai);
+    }
     const text = document.createElement('div');
     text.id = 'modal-text';
     text.textContent = event.text || '';

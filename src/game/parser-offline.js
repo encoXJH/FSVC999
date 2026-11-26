@@ -1,7 +1,7 @@
 // src/game/parser-offline.js — 离线自然语言解析器
 // 05-AI-PROMPTS §6.1 算法：规范化 → 分句 → 识别动词 → 匹配别名 → 识别否定词
 import { PKG_ALIASES, GROUP_ALIASES, TRADE_ALIASES, NUM_WORDS, ACTION_WORDS, POLICY_WORDS, EMERGENCY_WORDS, NEGATION_WORDS } from './data/aliases.js';
-import { EVENTS } from './data/events.js';
+import { eventById } from './events.js';
 
 // 规范化：转半角、去空格和语气词、中文数字转阿拉伯数字
 function normalize(text) {
@@ -178,7 +178,7 @@ function matchEventOption(text, event) {
 // 主入口：解析玩家输入，返回 { actions, speaker, reply, clarify }
 export function parseOffline(text, state) {
   const normalized = normalize(text);
-  const activeEvent = state.events.active ? EVENTS[state.events.active] : null;
+  const activeEvent = state.events.active ? eventById(state.events.active) : null;
 
   // 有 activeEvent 时，先尝试匹配整个输入（不分句）
   if (activeEvent) {

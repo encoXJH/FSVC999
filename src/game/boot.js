@@ -21,6 +21,7 @@ import { radio as aiRadio } from './ai/radio.js';
 import { advisor as aiAdvisor } from './ai/advisor.js';
 import { checkStatus, isOnline } from './ai/llm.js';
 import { dressEvent } from './ai/dress.js';
+import { generateAiEvent } from './ai/director-gen.js';
 import { getActiveEvent, applyChoice, check as checkEvents } from './events.js';
 
 // 注入游戏 CSS（原生 ESM 不支持 import css）
@@ -213,6 +214,7 @@ async function startGame() {
   document.body.appendChild(aiStatus);
   async function updateAiStatus() {
     const online = await checkStatus();
+    state.aiOnline = online;
     aiStatus.textContent = online ? '● AI 在线' : '○ AI 离线';
     aiStatus.style.color = online ? '#7f7' : '#777';
   }
@@ -267,6 +269,9 @@ async function startGame() {
     triggerEvent(id) {
       state.events.active = id;
     },
+    generateAiEvent() {
+      state.pendingAiEvent = { day: state.day, tension: state.director?.T || 50, recent: (state.events.recent || []).slice(-5).map((e) => e.title) };
+    },
     answerEvent(key) {
       if (state.events.active) return applyChoice(state, state.events.active, key);
     },
@@ -309,6 +314,7 @@ async function startGame() {
   if (jumpTo > 1) window.__game.jump(jumpTo);
 
   const clock = new THREE.Clock();
+  let aiEventRequest = null;
   let lastShadowUpdate = 0;
   // 天气画面参数插值（1.5 秒过渡）
   let envCur = { cloud: 0.3, rain: 0, wet: 0, fog: 0.0006 };
@@ -327,6 +333,11 @@ async function startGame() {
         acc -= 1;
         steps++;
       }
+    }
+
+    // AI 动态事件：模拟层先下单，UI 层异步到货；失败自动回退随机池
+    if (state.pendingAiEvent && !aiEventRequest) {
+      aiEventRequest = generateAiEvent(state).finally(() => { aiEventRequest = null; });
     }
 
     // 事件弹窗：有活跃事件且未显示时弹出

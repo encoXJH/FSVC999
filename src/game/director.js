@@ -1,0 +1,104 @@
+// src/game/director.js — AI 导演：张力、随机池调度（纯函数）
+import { EVENTS } from './data/events.js';
+import { PACKAGES } from './data/packages.js';
+import { evalCond } from './cond.js';
+import { enqueue } from './events.js';
+import { restoreRng } from './state.js';
+
+export function computeTension(state) {
+  const progress = totalProgress(state);
+  const referenceDay = inverseProgressCurve(progress);
+  const behind = Math.max(0, state.day - referenceDay);
+  const S = Math.min(1, behind / 40) * 25;
+  const F = state.cash < 0 ? 25 : Math.min(1, Math.max(0, (3000 - state.cash) / 3000)) * 25;
+  const H = Math.min(1, Math.max(0, (60 - state.metrics.morale) / 40)) * 25;
+  const R = Math.min(1, Math.max(0, (70 - state.metrics.safety) / 40)) * 25;
+  const recent = (state.events.recent || []).filter((e) => state.day - e.day <= 30).length;
+  const E = Math.min(25, recent * 8);
+  return { T: Math.round(Math.min(100, S + F + H + R + E)), S, F, H, R, E, behind };
+}
+
+function totalProgress(state) {
+  let done = 0, total = 0;
+  for (const [id, def] of Object.entries(PACKAGES)) {
+    total += Object.values(def.wu).reduce((a, b) => a + b, 0);
+    done += state.packages[id].wuDone || 0;
+  }
+  return total ? Math.min(1, done / total) : 0;
+}
+
+// S 曲线 smoothstep 的反函数（二分，纯计算）
+function inverseProgressCurve(p) {
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 20; i++) {
+    const mid = (lo + hi) / 2;
+    if (mid * mid * (3 - 2 * mid) < p) lo = mid; else hi = mid;
+  }
+  return 40 + (930 - 40) * ((lo + hi) / 2);
+}
+
+export function directorTick(state) {
+  const tension = computeTension(state);
+  state.director = { ...state.director, ...tension };
+  if (state.events.active || state.pendingAiEvent) return null;
+  const lastEventDay = Math.max(0, ...(state.events.recent || []).map((e) => e.day));
+  if (state.day - lastEventDay < 20) return null;
+  if (state.day - (state.events.lastRandomDay || 0) < 15) return null;
+
+  const rng = restoreRng(state);
+  const canAi = state.aiOnline && state.day - (state.events.lastAiDay || 0) >= 60;
+  if (canAi && rng.chance(0.4)) {
+    state.events.lastAiDay = state.day;
+    state.pendingAiEvent = { day: state.day, tension: tension.T, recent: (state.events.recent || []).slice(-5).map((e) => e.title) };
+    state.rng = rng.state;
+    return { type: 'aiPending', tension: tension.T };
+  }
+
+  const id = pickRandomEvent(state, rng);
+  state.rng = rng.state;
+  if (!id) return null;
+  state.events.lastRandomDay = state.day;
+  enqueue(state, id);
+  return { type: 'event', id };
+}
+
+export function fallbackRandom(state) {
+  const rng = restoreRng(state);
+  const id = pickRandomEvent(state, rng);
+  state.rng = rng.state;
+  state.pendingAiEvent = null;
+  if (id) {
+    state.events.lastRandomDay = state.day;
+    enqueue(state, id);
+  }
+  return id;
+}
+
+function pickRandomEvent(state, rng) {
+  const T = state.director?.T ?? computeTension(state).T;
+  const candidates = [];
+  for (const [id, event] of Object.entries(EVENTS)) {
+    if (!event.trigger?.random) continue;
+    if (state.day - (state.events.fired[id] || -999) < (event.cooldown || 120)) continue;
+    if (event.trigger.months && !event.trigger.months.includes(monthOfDay(state.day))) continue;
+    if (event.trigger.notMonths && event.trigger.notMonths.includes(monthOfDay(state.day))) continue;
+    if (event.trigger.cond && !evalCond(state, event.trigger.cond)) continue;
+    if (event.trigger.notRain && ['light_rain', 'rain', 'storm', 'typhoon'].includes(state.weather.today.type)) continue;
+    let weight = 1;
+    if (T < 35 && event.category === 'C') weight = 2;
+    if (T > 70) weight = event.category === 'R' ? 3 : event.category === 'C' ? 0.3 : 1;
+    candidates.push({ id, weight });
+  }
+  if (candidates.length === 0) return null;
+  let roll = rng.next() * candidates.reduce((a, c) => a + c.weight, 0);
+  for (const c of candidates) {
+    roll -= c.weight;
+    if (roll <= 0) return c.id;
+  }
+  return candidates[candidates.length - 1].id;
+}
+
+function monthOfDay(day) {
+  const d = new Date(Date.UTC(2023, 2, 1 + day - 1));
+  return d.getUTCMonth() + 1;
+}
