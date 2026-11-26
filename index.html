@@ -45,6 +45,12 @@
      下面悬浮一条进度提示，加载完成后整层淡出，露出真实的 3D 画面 */
   #loading{position:fixed;inset:0;z-index:10;background:#0b0f14 url(/assets/loading-poster.jpg) center/cover no-repeat;color:#fff;font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;transition:opacity .7s}
   #loading.done{opacity:0;pointer-events:none}
+  /* 主校园先显示之后，加载层退成右下角的小提示，不再遮挡画面，也不拦截鼠标 */
+  #loading.lite{background:none;pointer-events:none}
+  #loading.lite .box{left:auto;right:18px;bottom:16px;transform:none;padding:8px 14px;gap:8px 10px;background:rgba(8,12,18,.55)}
+  #loading.lite .t{display:none}
+  #loading.lite .bar{width:120px}
+  #loading.lite .s{font-size:12px}
   #loading .box{position:absolute;left:50%;bottom:6%;transform:translateX(-50%);display:flex;align-items:center;flex-wrap:wrap;justify-content:center;gap:10px 14px;max-width:92vw;padding:12px 22px;border-radius:999px;background:rgba(8,12,18,.66)}
   #loading .t{font-size:15px;letter-spacing:3px}
   #loading .bar{width:220px;height:3px;border-radius:2px;background:rgba(255,255,255,.22);overflow:hidden}

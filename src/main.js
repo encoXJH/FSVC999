@@ -63,6 +63,7 @@ const step = async (pct, label) => {
 };
 
 async function init() {
+  // 只准备主校园：地面、天空、海面、山体、建筑和雨。周边城镇和树木放到第一帧之后再补。
   await step(4, '加载卫星底图…');
   const sat = await loadTexture('/assets/sat_ground.jpg');
   sat.flipY = false; sat.needsUpdate = true;
@@ -72,17 +73,36 @@ async function init() {
   sky = createSky(U); scene.add(sky);
   scene.add(createSea(U));
   scene.add(createHills());
-  await step(24, '生成周边城镇…');
-  scene.add(createTown(facadeTextures('modern', 8, 0.15), U));
-  await step(36, '种植树木…');
-  trees = await createTrees('/assets/sat.jpg', U); scene.add(trees);
-  await step(54, '搭建校园建筑…');
+  await step(34, '搭建校园建筑…');
   constr = createConstruction(U); scene.add(constr.root);
   rain = createRain(U); scene.add(rain);
   panoTex = await loadTexture('/assets/pano_aerial_front.jpg');
   panoTex.wrapS = THREE.RepeatWrapping;
   gradePass.uniforms.tPano.value = panoTex;
   ready = true;
+}
+
+// 分批编译着色器：第一帧只编译画面里用得上的，剩下的按场景顶层分组陆续编译，进度条也能一直动
+async function compileRest() {
+  const children = scene.children.filter((c) => c.visible);   // 当前不可见的（比如雨）不用提前编译
+  for (let i = 0; i < children.length; i++) {
+    await step(60 + Math.round((i / children.length) * 18), '后台编译着色器…');
+    await renderer.compileAsync(children[i], camera, scene);   // 第三个参数带上真正的场景，雾效、灯光才和正式渲染一致
+  }
+}
+
+// 第一帧出来之后再补周边：先在后台把新物件的着色器编译好，再挂进场景，避免画面卡住
+async function initSurroundings() {
+  await step(82, '补齐周边城镇…');
+  const town = createTown(facadeTextures('modern', 8, 0.15), U);
+  await renderer.compileAsync(town, camera, scene);
+  scene.add(town);
+  await step(92, '补齐树木绿化…');
+  trees = await createTrees('/assets/sat.jpg', U);
+  await renderer.compileAsync(trees, camera, scene);
+  scene.add(trees);
+  trees.userData.update(Object.assign(TL.envAt(MODEL_TIME), window.envOverride).day, MODEL_TIME);
+  renderer.shadowMap.needsUpdate = true;   // 阴影是静态缓存的，新物件进场后要重算一次
 }
 
 // ----------------------------------------------------------- post
@@ -302,7 +322,7 @@ function renderAt(t, updateCamera = true, updateEnvironment = true, usePostProce
 
   if (updateEnvironment) {
     constr.update(day, t, { night });
-    trees.userData.update(day, t);
+    if (trees) trees.userData.update(day, t);
   }
 
   if (updateCamera) {
@@ -359,12 +379,10 @@ window.__viewer = { renderer, scene, camera };
 init().then(async () => {
   // 先把场景更新到建成状态但不画，再让显卡并行编译着色器。
   // 以前是先渲染再编译：第一个画面会把所有着色器挨个同步编译，刷新后要黑屏三十多秒，看起来像打不开。
-  await step(62, '更新到建成状态…');
+  await step(46, '更新到建成状态…');
   renderAt(MODEL_TIME, true, true, false, false);
-  await step(70, '编译着色器…（最耗时的一步，请稍候）');
-  await renderer.compileAsync(scene, camera);
-  await step(92, '渲染校园…');
-  renderAt(MODEL_TIME, false, false, false);
+  // 先出第一帧：只编译当前画面用得上的着色器，剩下的放到后台分批编译
+  await step(56, '渲染主校园…');
   renderAt(MODEL_TIME, false, false, true);
   renderer.shadowMap.autoUpdate = false;
   const cameraRig = setupControls(camera, renderer.domElement);
@@ -384,8 +402,12 @@ init().then(async () => {
     renderAt(MODEL_TIME, false, false, true);
     requestAnimationFrame(animate);
   }
-  viewerReady = true;
   animate();
+  // 主校园已经可以看了，加载层退成角落里的小提示，周边在后台继续补齐
+  loading.classList.add('lite');
+  await compileRest();
+  await initSurroundings();
+  viewerReady = true;
   await step(100, '完成');
   loading.classList.add('done');
   setTimeout(() => loading.remove(), 800);
