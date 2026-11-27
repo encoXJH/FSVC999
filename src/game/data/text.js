@@ -164,13 +164,23 @@ export const VIEWER_TEXT = Object.freeze({
   top: '切换俯视',
   reset: '重置视角',
   weather: '天气',
-  weatherHint: '手动切换，只改变游览画面。',
+  weatherHint: '只影响游览，不改变施工天气。',
+  soundOn: '环境音：开',
+  soundOff: '环境音：关',
 });
 
 export const DISPATCH_TEXT = Object.freeze({
   title: '现场调度',
   help: '使用说明',
   locate: '定位到调度',
+  reminderTitle: '调度提醒',
+  dismissReminder: '暂不提醒',
+  reminderMessage: '{phase}：{trade}建议补到 {target} {unit}，还差 {missing} {unit}。',
+  reminderPhases: {
+    'earth-start': '开工', 'structure-start': '场平完成', 'crane-start': '进入主体',
+    'structure-200': '第 200 天扩编', 'structure-330': '第 330 天扩编', 'finish-330': '外装准备',
+  },
+  craneUnit: '台', crewUnit: '个',
   indicators: '现场指标',
   metricLabels: { quality: '质量', safety: '安全', morale: '士气', trust: '信任' },
   resources: '队伍与塔吊',

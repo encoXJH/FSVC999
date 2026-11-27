@@ -1,4 +1,5 @@
 import { PACKAGES } from './data/packages.js';
+import { WEATHER } from './data/climate.js';
 import { speechProfile, pickVoice } from './data/voice.js';
 
 const MUSIC = Object.freeze({ title: 'bgm_title.mp3', build: 'bgm_build.mp3', tension: 'bgm_tension.mp3', ending: 'song_ending.mp3' });
@@ -34,6 +35,8 @@ export function createAudio(settings) {
   let manifestPromise = null;
   let scene = 'title';
   let desiredMusic = scene;
+  let viewerWeather = 'sunny';
+  let viewerSound = true;
   let siteAudioRevision = 0;
   let currentMusic = null;
   let musicRequest = 0;
@@ -181,7 +184,9 @@ export function createAudio(settings) {
   async function updateMusic() {
     const request = ++musicRequest;
     let key = MUSIC[desiredMusic];
+    if (!key) return;
     await loadManifest();
+    if (request !== musicRequest) return;
     if (desiredMusic === 'ending' && !manifest.audio.includes(key)) key = MUSIC.title;
     if (currentMusic === key) return;
     const buffer = await load(key);
@@ -221,24 +226,41 @@ export function createAudio(settings) {
   }
   function setScene(next) {
     if (scene !== next) {
+      const wasViewer = scene === 'viewer';
       scene = next;
-      if (scene !== 'build') stopSiteAudio();
-      if (scene === 'title') {
+      if (scene !== 'build' || wasViewer) stopSiteAudio();
+      if (scene === 'title' || !Object.hasOwn(MUSIC, scene)) {
         for (const node of musicNodes) stopMusic(node);
         currentMusic = null;
       }
     }
-    desiredMusic = scene;
-    if (ctx) void updateMusic();
+    desiredMusic = Object.hasOwn(MUSIC, scene) ? scene : null;
+    if (!ctx) return;
+    void updateMusic();
+    if (scene === 'viewer') mixViewerWeather();
   }
   async function setAmbient(key, target) {
     if (target <= 0) {
       const node = ambientNodes.get(key);
-      if (node?.gain) node.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.5);
+      if (scene === 'viewer' && node) {
+        ambientNodes.delete(key);
+        stopNode(node);
+      } else if (node?.gain) node.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.5);
       return;
     }
     const node = await startLoop(key, 'ambience', ambientNodes, 0);
-    if (node?.gain) node.gain.gain.setTargetAtTime(target, ctx.currentTime, 0.5);
+    if (node?.gain && ambientNodes.get(key) === node) node.gain.gain.setTargetAtTime(target, ctx.currentTime, 0.5);
+  }
+  function mixViewerWeather() {
+    const rain = viewerSound ? WEATHER[viewerWeather].env.rain : 0;
+    void setAmbient('amb_rain.mp3', rain * 0.55);
+    void setAmbient('amb_wind.mp3', viewerSound && viewerWeather === 'typhoon' ? 0.65 : 0);
+  }
+  function setViewerWeather(weather, enabled = viewerSound) {
+    if (scene !== 'viewer' || !Object.hasOwn(WEATHER, weather)) return;
+    viewerWeather = weather;
+    viewerSound = enabled;
+    if (ctx || (viewerSound && WEATHER[weather].env.rain > 0 && ensure())) mixViewerWeather();
   }
   function update(state) {
     if (!ctx || !siteAudioEnabled()) return;
@@ -356,12 +378,14 @@ export function createAudio(settings) {
 
   refreshVoices();
   document.addEventListener('pointerdown', () => {
+    if (!desiredMusic && scene !== 'viewer') return;
     if (!ensure()) return;
-    void updateMusic();
+    if (scene === 'viewer') mixViewerWeather();
+    else void updateMusic();
   }, { once: true });
 
   return {
-    play, update, setScene, speak, stopSpeech, setFilmActive, applySettings,
+    play, update, setScene, setViewerWeather, speak, stopSpeech, setFilmActive, applySettings,
     getDebug() {
       return {
         unlocked: !!ctx, state: ctx?.state || 'uninitialized', desiredMusic, currentMusic,

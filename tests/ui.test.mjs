@@ -9,6 +9,7 @@ import { createRadio } from '../src/game/ui/radio.js';
 import { showCredits } from '../src/game/ui/credits.js';
 import { createMetricsPanel } from '../src/game/ui/metrics.js';
 import { createViewerTools } from '../src/game/ui/viewer.js';
+import { createDispatchReminder } from '../src/game/ui/dispatch-reminder.js';
 import { createAudio } from '../src/game/audio.js';
 import { createModal } from '../src/game/ui/modal.js';
 import { attachTitleFilm } from '../src/game/ui/title-film.js';
@@ -330,7 +331,8 @@ test('片尾结束后清理所有键盘和指针监听器', async (t) => {
 test('探探学校标注移动、俯视，天气选择走独立的查看器回调', (t) => {
   const { document } = installDom(t);
   const changed = [];
-  const remove = createViewerTools((key) => changed.push(key));
+  const soundChanges = [];
+  const remove = createViewerTools((key, audible) => changed.push([key, audible]), (key, audible) => soundChanges.push([key, audible]));
   const panel = document.getElementById('viewer-tools');
   assert.deepEqual(panel.querySelectorAll('kbd').map((node) => node.textContent), ['W', 'A', 'S', 'D', 'T', 'R']);
   assert.match(panel.textContent, /切换俯视/);
@@ -339,9 +341,30 @@ test('探探学校标注移动、俯视，天气选择走独立的查看器回�
   assert.ok(weather.querySelectorAll('option').some((option) => option.value === 'storm'));
   weather.value = 'storm';
   weather.dispatchEvent({ type: 'change' });
-  assert.deepEqual(changed, ['storm']);
+  assert.deepEqual(changed, [['storm', true]]);
+  const sound = panel.querySelector('#viewer-sound');
+  sound.click();
+  assert.equal(sound.getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(soundChanges, [['storm', false]]);
   remove();
   assert.equal(document.getElementById('viewer-tools'), null);
+});
+
+test('调度提醒显示当期缺口并将定位和暂不提醒交给调用方', (t) => {
+  installDom(t);
+  const actions = [];
+  const reminder = createDispatchReminder((item) => actions.push(['locate', item.trade]), (item) => actions.push(['dismiss', item.id]));
+  assert.equal(reminder.el.hidden, true);
+  reminder.update({ id: 'crane-start', trade: 'crane', target: 10, missing: 3 });
+  assert.equal(reminder.el.hidden, false);
+  assert.match(reminder.el.textContent, /塔吊建议补到 10 台，还差 3 台/u);
+  const [locate, dismiss] = reminder.el.querySelectorAll('button');
+  locate.click();
+  dismiss.click();
+  reminder.update(null);
+  locate.click();
+  assert.equal(reminder.el.hidden, true);
+  assert.deepEqual(actions, [['locate', 'crane'], ['dismiss', 'crane-start']]);
 });
 
 test('现场调度分别展示在场、在途合计和最早进场日', (t) => {
@@ -376,7 +399,13 @@ test('现场调度操作走命令回调，能定位工种和具名的政策控�
     calls.push([id, value]);
     state.policies[id] = value;
   });
-  const [minus, plus] = panel.target('structure').row.querySelectorAll('button');
+  const { row: structureRow, add } = panel.target('structure');
+  const [minus, plus] = structureRow.querySelectorAll('button');
+  assert.equal(add, plus);
+  panel.setGuide('structure');
+  assert.equal(structureRow.classList.contains('dispatch-guided'), true);
+  panel.setGuide(null);
+  assert.equal(structureRow.classList.contains('dispatch-guided'), false);
   assert.equal(minus.disabled, true);
   plus.click();
   const { row, focus } = panel.target('rain');

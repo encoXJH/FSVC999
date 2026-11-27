@@ -1,6 +1,6 @@
 // src/game/boot.js — 模式路由：game / film / viewer
 import * as THREE from 'three';
-import { core, startViewer } from '../main.js';
+import { resolveEntry } from './entry-route.js';
 import { createState, dateOf } from './state.js';
 import { stepDay } from './sim.js';
 import { targetVday, siteDay, envFromState, smoothVday } from './visual-bridge.js';
@@ -18,6 +18,8 @@ import { createRoster } from './ui/roster.js';
 import { createModal } from './ui/modal.js';
 import { createToast } from './ui/toast.js';
 import { createViewerTools } from './ui/viewer.js';
+import { createDispatchReminder } from './ui/dispatch-reminder.js';
+import { nextDispatchReminder } from './dispatch-reminders.js';
 import { radio as aiRadio } from './ai/radio.js';
 import { checkStatus, isOnline, setAiMode } from './ai/llm.js';
 import { dressEvent } from './ai/dress.js';
@@ -43,7 +45,22 @@ import { phaseWu, packageWu } from './effects.js';
 import { missingWorkTrade } from './alloc.js';
 import { COMPACT_PANEL_TEXT, DISPATCH_TEXT, SITE_GUIDANCE, START_TEXT } from './data/text.js';
 
-const q = new URLSearchParams(location.search);
+const entry = resolveEntry(location.search, performance.getEntriesByType('navigation')[0]?.type);
+const q = entry.params;
+if (entry.nextSearch !== null) {
+  const url = new URL(location.href);
+  url.search = entry.nextSearch;
+  history.replaceState(null, '', url);
+}
+
+let core;
+let rendering;
+function loadRendering() {
+  return rendering ||= import('../main.js').then((module) => {
+    core = module.core;
+    return module;
+  });
+}
 const mode = q.get('mode') || 'game';
 const demoMode = q.get('demo') === '1';
 const requestedSeed = Number(q.get('seed') || 20230301);
@@ -111,12 +128,6 @@ function takeNewConfirmation() {
     sessionStorage.removeItem(CONFIRMED_NEW);
     return confirmed;
   } catch { return false; }
-}
-
-function clearTitleActionUrl() {
-  const url = new URL(location.href);
-  for (const key of ['new', 'continue', 'skipTutorial']) url.searchParams.delete(key);
-  history.replaceState(null, '', url);
 }
 
 let standaloneSettings = null;
@@ -333,6 +344,7 @@ function addCompactPanelControls(gameUi, hudMain) {
 // 先绘制可操作的标题菜单，再让原有 3D 场景在后台初始化。
 async function prepareGameScene() {
   await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+  await loadRendering();
   await core.init();
   await core.initSurroundings();
   core.resize(); // 加载资源期间可能已经有过一次窗口缩放。
@@ -402,7 +414,6 @@ async function startGame() {
       location.href = titleChoiceUrl(choice);
       return;
     }
-    if (q.has('new') || q.has('continue')) clearTitleActionUrl();
     if (!scenePrepared) document.getElementById('loadText').textContent = START_TEXT.loading;
     await scene;
     const continued = choice.action === 'continue' ? readSave() : saved;
@@ -468,7 +479,7 @@ async function startGame() {
   focusMarker.visible = false; core.scene.add(focusMarker);
   let markerStart = 0, markerScale = 1;
   const commandBadge = document.createElement('div');
-  commandBadge.id = 'command-badge'; document.body.appendChild(commandBadge);
+  commandBadge.id = 'command-badge';
   let badgeTimer = null;
   function focusPackage(pkgId, radius = 160) {
     const def = PACKAGES[pkgId];
@@ -543,7 +554,7 @@ async function startGame() {
   hudMain.id = 'hud-main';
   const hudScene = document.createElement('div');
   hudScene.id = 'hud-scene';
-  hudMain.appendChild(hudScene);
+  hudMain.append(hudScene, commandBadge);
   gameUi.appendChild(hudMain);
 
   const toast = createToast(gameUi);
@@ -602,6 +613,22 @@ async function startGame() {
     target.row.scrollIntoView({ block: 'nearest' });
     target.focus.focus({ preventScroll: true });
     highlightTutorial(target.row);
+  }
+  const dispatchReminder = createDispatchReminder(({ trade }) => {
+    const target = metricsPanel.target(trade);
+    if (target) locateDispatch({ ...target, focus: target.add || target.focus });
+  }, ({ id }) => {
+    (state.tutorial.dispatchDismissed ||= []).push(id);
+    updateDispatchReminder();
+    saveNow();
+  });
+  hudMain.before(dispatchReminder.el);
+
+  function updateDispatchReminder() {
+    const reminder = !chapterTrial && !modal.visible && !siteGuidance.classList.contains('show')
+      ? nextDispatchReminder(state) : null;
+    dispatchReminder.update(reminder);
+    metricsPanel.setGuide(reminder?.trade ?? null);
   }
 
   const dressRequests = new Map();
@@ -1145,6 +1172,7 @@ async function startGame() {
       packagesPanel.update();
       metricsPanel.update();
       updateSiteGuidance();
+      updateDispatchReminder();
       debugPanel?.update(fps);
       if (roster.visible) roster.update();
       while (!modal.visible && state.tutorialLines?.length) {
@@ -1193,10 +1221,22 @@ async function startGame() {
 }
 
 if (mode === 'viewer') {
+  const { startViewer } = await loadRendering();
   const viewer = await startViewer();
-  const removeTools = createViewerTools(viewer.setWeather);
-  addHomeButton(() => showStandaloneHome(() => { removeTools(); viewer.stop(); }));
+  const audio = createAudio(loadSettings());
+  audio.setScene('viewer');
+  window.__viewer.audio = audio;
+  const removeTools = createViewerTools((weather, enabled) => {
+    viewer.setWeather(weather);
+    audio.setViewerWeather(weather, enabled);
+  }, audio.setViewerWeather);
+  addHomeButton(() => showStandaloneHome(() => {
+    audio.setScene('silent');
+    removeTools();
+    viewer.stop();
+  }));
 } else if (mode === 'film') {
+  await loadRendering();
   const stop = await startFilm();
   addHomeButton(() => showStandaloneHome(stop));
 } else await startGame();

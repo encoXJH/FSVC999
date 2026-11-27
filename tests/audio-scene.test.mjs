@@ -5,6 +5,7 @@ import { createAudio } from '../src/game/audio.js';
 import { createState } from '../src/game/state.js';
 
 const RAIN = 'amb_rain.mp3';
+const WIND = 'amb_wind.mp3';
 const EFFECT = 'sfx_event.mp3';
 const TITLE = 'bgm_title.mp3';
 const BUILD = 'bgm_build.mp3';
@@ -60,7 +61,7 @@ function audioFixture(t, stalledKeys = []) {
   setGlobal('document', { addEventListener: (event, run) => documentListeners.set(event, run) });
   setGlobal('SpeechSynthesisUtterance', class { constructor(text) { this.text = text; } });
   t.mock.method(globalThis, 'fetch', async (url) => {
-    if (url.endsWith('/manifest.json')) return { ok: true, json: async () => ({ audio: [RAIN, EFFECT, TITLE, BUILD, TENSION] }) };
+    if (url.endsWith('/manifest.json')) return { ok: true, json: async () => ({ audio: [RAIN, WIND, EFFECT, TITLE, BUILD, TENSION] }) };
     const key = url.split('/').at(-1);
     requests.push(key);
     if (stalls.has(key)) await stalls.get(key).promise;
@@ -134,4 +135,40 @@ test('旧工地音效载入晚于返回再继续时被丢弃，新的雨声仅�
   assert.equal(audio.getDebug().ambientNodes, 1);
   assert.equal(opened.filter((node) => node.buffer === EFFECT).length, 0);
   assert.equal(await audio.play(EFFECT), true);
+});
+
+
+test('游览只播放所选天气声，关闭或返回主页会立即停止', async (t) => {
+  const { audio, opened } = audioFixture(t);
+  audio.setScene('viewer');
+  audio.setViewerWeather('heavy_rain');
+  await waitFor(() => opened.some((node) => node.buffer === RAIN));
+  assert.deepEqual(audio.getDebug().ambient, [RAIN]);
+  assert.equal(await audio.play(EFFECT), false);
+  audio.setViewerWeather('typhoon');
+  await waitFor(() => opened.some((node) => node.buffer === WIND));
+  assert.deepEqual(audio.getDebug().ambient, [RAIN, WIND]);
+  assert.deepEqual(audio.getDebug().music, []);
+  audio.setViewerWeather('typhoon', false);
+  assert.ok(opened.every((node) => node.stopped && node.disconnected));
+  audio.setViewerWeather('typhoon', true);
+  await waitFor(() => opened.filter((node) => !node.stopped).length === 2);
+  audio.setViewerWeather('sunny');
+  assert.deepEqual(audio.getDebug().ambient, []);
+  audio.setViewerWeather('typhoon');
+  await waitFor(() => opened.filter((node) => !node.stopped).length === 2);
+  audio.setScene('silent');
+  assert.ok(opened.every((node) => node.stopped));
+});
+
+test('下雨素材未载入时切回晴天，迟到的音轨不开始播放', async (t) => {
+  const { audio, opened, stalls, requests } = audioFixture(t, [RAIN]);
+  audio.setScene('viewer');
+  audio.setViewerWeather('heavy_rain');
+  await waitFor(() => requests.includes(RAIN));
+  audio.setViewerWeather('sunny');
+  stalls.get(RAIN).resolve();
+  await setImmediate();
+  assert.deepEqual(opened, []);
+  assert.deepEqual(audio.getDebug().ambient, []);
 });

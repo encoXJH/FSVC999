@@ -55,6 +55,7 @@ function createResource(body, id, def, onClick) {
   stationed.title = TEXT.stationed.replace('{name}', def.name);
   const minus = stepperButton('−', id === 'crane' ? TEXT.returnCrane : TEXT.less.replace('{name}', def.name), () => onClick(-1));
   const plus = stepperButton('＋', id === 'crane' ? TEXT.rentCrane : TEXT.more.replace('{name}', def.name), () => onClick(1));
+  plus.className = 'dispatch-add';
   stepper.append(minus, stationed, plus);
   const pending = node('span', 'dispatch-incoming');
   pending.hidden = true;
@@ -149,11 +150,18 @@ export function createMetricsPanel(root, state, onCrew, onPolicy) {
   }
 
   update();
+  let guidedTrade = null;
   return {
     update,
+    setGuide(trade) {
+      if (trade === guidedTrade) return;
+      crews.get(guidedTrade)?.row.classList.remove('dispatch-guided');
+      crews.get(trade)?.row.classList.add('dispatch-guided');
+      guidedTrade = trade;
+    },
     target(id) {
       const group = crews.get(id) || policies.get(id);
-      return group && { row: group.row, focus: group.select || group.row };
+      return group && { row: group.row, focus: group.select || group.row, add: group.plus };
     },
   };
 }

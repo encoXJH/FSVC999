@@ -79,6 +79,9 @@
 .viewer-weather select { flex: 1; min-width: 0; min-height: 30px; padding: 2px 5px; border: 1px solid var(--border); border-radius: 4px; background: #19202a; color: var(--text); font: inherit; }
 .viewer-weather select:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
 #viewer-weather-hint { margin: 4px 0 0; color: rgba(232, 228, 216, .76); font-size: 11px; }
+#viewer-sound { width: 100%; margin-top: 7px; min-height: 30px; border: 1px solid var(--border); border-radius: 4px; background: #19202a; color: var(--text); font: inherit; cursor: pointer; }
+#viewer-sound[aria-pressed="true"] { color: var(--gold); }
+#viewer-sound:hover, #viewer-sound:focus-visible { border-color: var(--gold); }
 @media (max-width: 480px) {
   #viewer-tools { top: 68px; right: 8px; width: min(195px, calc(100vw - 16px)); }
 }
@@ -86,11 +89,28 @@
 /* 主区域 */
 .compact-panels { display: none; }
 #hud-main {
+  position: relative;
   flex: 1;
   display: flex;
   min-height: 0;
   pointer-events: none;
 }
+
+#dispatch-reminder {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px;
+  padding: 5px 12px; border-bottom: 1px solid var(--border); background: rgba(15, 21, 29, .94);
+  font: 13px/1.45 var(--serif);
+}
+#dispatch-reminder[hidden], #game-ui.collapsed #dispatch-reminder { display: none; }
+#dispatch-reminder strong { color: var(--gold); }
+.dispatch-reminder-message { flex: 1 1 auto; min-width: 0; }
+.dispatch-reminder-actions { display: flex; gap: 5px; }
+.dispatch-reminder-actions button {
+  min-height: 28px; padding: 3px 8px; border: 1px solid var(--border); border-radius: 4px;
+  background: var(--bg-panel); color: var(--text); font: inherit; cursor: pointer;
+}
+.dispatch-reminder-actions button:first-child { background: var(--gold); color: #19120a; font-weight: 700; }
+.dispatch-reminder-actions button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 
 /* 左栏：工程包列表 */
 #hud-packages {
@@ -225,7 +245,7 @@
   gap: 2px 6px;
   padding: 3px 5px 3px 8px;
 }
-.dispatch-stepper { display: grid; grid-template-columns: 28px 30px 28px; align-items: center; text-align: center; }
+.dispatch-stepper { display: grid; grid-template-columns: 32px 30px 32px; align-items: center; text-align: center; }
 .dispatch-stepper button, .policy-row select {
   background: rgba(243, 200, 115, .065);
   color: var(--text);
@@ -234,7 +254,10 @@
   min-height: 27px;
   cursor: pointer;
 }
-.dispatch-stepper button { padding: 0; font: 16px/1 var(--mono); }
+.dispatch-stepper button { min-height: 30px; padding: 0; font: 17px/1 var(--mono); }
+.dispatch-guided { outline: 1px solid var(--gold-dim); }
+.dispatch-guided .dispatch-add:not(:disabled) { background: var(--gold); color: #19120a; font-weight: 700; }
+.dispatch-guided .dispatch-add:not(:disabled):hover { background: #ffdc97; }
 .dispatch-stepper button:not(:disabled):hover, .policy-row select:hover, .dispatch-help summary:hover {
   border-color: var(--gold-dim);
   background-color: rgba(243, 200, 115, .15);
@@ -409,8 +432,8 @@
 
 /* 对讲对应的工地即时反馈 */
 #command-badge {
-  position: fixed;
-  top: 58px;
+  position: absolute;
+  top: 8px;
   left: 50%;
   transform: translate(-50%, -8px);
   z-index: 16;
@@ -439,6 +462,9 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+@media (min-width: 601px) {
+  #game-ui:not(.collapsed):has(#dispatch-reminder:not([hidden])) #toast-container { top: 132px; }
 }
 .toast {
   background: var(--bg-panel);
@@ -625,7 +651,8 @@
   .dispatch-meter { gap: 3px; padding: 4px 5px 5px; }
   .dispatch-meter .label { font-size: 11px; }
   .dispatch-meter .value { font-size: 13px; }
-  .dispatch-stepper button, .policy-row select { min-height: 24px; }
+  .dispatch-stepper button { min-height: 28px; }
+  .policy-row select { min-height: 24px; }
   .policy-row { gap: 3px; padding: 3px 4px; }
 }
 
@@ -646,8 +673,9 @@
   .pkg-item { padding: 5px 6px; font-size: 11px; }
   .pkg-item .name { gap: 4px; }
   .pkg-item .phase, .pkg-item .priority { font-size: 10px; }
-  .dispatch-stepper button, .policy-row select { min-height: 32px; }
-  .dispatch-stepper { grid-template-columns: 32px 30px 32px; }
+  #dispatch-reminder { padding: 4px 8px; font-size: 12px; }
+  .dispatch-stepper button, .policy-row select { min-height: 34px; }
+  .dispatch-stepper { grid-template-columns: 34px 30px 34px; }
   #hud-radio { padding: 6px 8px; }
   #radio-log { max-height: 76px; margin-bottom: 6px; font-size: 12px; }
   #radio-input-row { gap: 4px; }
@@ -670,7 +698,8 @@
 
 @media (max-width: 900px) {
   #hud-top { flex-wrap: wrap; gap: 5px 10px; }
-  #hud-main { position: relative; }
+  #command-badge { top: 42px; }
+  #hud-main:is([data-panel="packages"], [data-panel="metrics"]) #command-badge { visibility: hidden; }
   .compact-panels {
     display: flex;
     position: absolute;

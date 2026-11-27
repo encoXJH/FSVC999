@@ -240,6 +240,8 @@ slow 72 bpm, heartfelt, documentary ending song, building to an emotional final 
 
 **处理**：统一转成 MP3（44.1 kHz，128 kbps）。环境声循环的首尾做交叉淡化。所有文件放在一起，总大小控制在 15 MB 以内。
 
+「探探学校」复用雨声和风声，不播放工地机械、角色或施工音乐；音量沿用总音量和音效设置，游览中也可独立开关。
+
 **来源优先级**：
 
 1. Freesound（freesound.org）：只选许可证为 **CC0** 的，免署名，最省事。

@@ -1,7 +1,7 @@
 import { WEATHER } from '../data/climate.js';
 import { VIEWER_TEXT as TEXT } from '../data/text.js';
 
-export function createViewerTools(onWeather) {
+export function createViewerTools(onWeather, onSound = () => {}) {
   const panel = document.createElement('aside');
   panel.id = 'viewer-tools';
   panel.setAttribute('aria-labelledby', 'viewer-tools-title');
@@ -39,12 +39,26 @@ export function createViewerTools(onWeather) {
     select.appendChild(option);
   }
   select.value = 'sunny';
-  select.addEventListener('change', () => onWeather(select.value));
+  let soundEnabled = true;
+  select.addEventListener('change', () => onWeather(select.value, soundEnabled));
   weather.append(caption, select);
   const hint = document.createElement('p');
   hint.id = 'viewer-weather-hint';
   hint.textContent = TEXT.weatherHint;
-  panel.append(title, keys, weather, hint);
+  const sound = document.createElement('button');
+  sound.type = 'button';
+  sound.id = 'viewer-sound';
+  function updateSoundLabel() {
+    sound.textContent = soundEnabled ? TEXT.soundOn : TEXT.soundOff;
+    sound.setAttribute('aria-pressed', String(soundEnabled));
+  }
+  updateSoundLabel();
+  sound.addEventListener('click', () => {
+    soundEnabled = !soundEnabled;
+    updateSoundLabel();
+    onSound(select.value, soundEnabled);
+  });
+  panel.append(title, keys, weather, hint, sound);
   document.body.appendChild(panel);
   return () => panel.remove();
 }
