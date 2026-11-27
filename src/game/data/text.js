@@ -155,8 +155,6 @@ export const ADVISOR_CREW = Object.freeze({
 export const START_TEXT = Object.freeze({
   standard: '开始建设',
   standardNote: '播放开场，教学可在设置关闭',
-  fast: '直接开工',
-  fastNote: '跳过开场与操作教学',
   confirmReplace: '开始新局？新局保存时会覆盖目前的存档。',
   loading: '正在准备工地…',
 });

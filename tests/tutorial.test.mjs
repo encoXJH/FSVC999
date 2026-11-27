@@ -47,10 +47,10 @@ test('首次主体和首次验收等待分别定位塔吊和装饰队', () => {
 });
 
 
-test('直接开工偏好跨读档保留，全局设置不能无意打开本局教学', () => {
+test('旧版直接开工存档跨读档保留本局教学偏好', () => {
   const state = createState(1);
   state.events.fired.E01 = 1;
-  configureTutorial(state, { fastStart: true });
+  state.tutorial = { enabled: false, seen: [], fastStart: true };
   assert.equal(tutorialCheck(state), null);
   const loaded = deserializeState(serializeState(state));
   configureTutorial(loaded, { skipInSettings: false });
@@ -63,6 +63,7 @@ test('正常开局遵循实时教学设置，已有教学记录不会重复或�
   const state = createState(1);
   state.events.fired.E01 = 1;
   configureTutorial(state);
+  assert.equal(state.tutorial.fastStart, undefined);
   assert.equal(tutorialCheck(state).id, 'G1');
   configureTutorial(state, { skipInSettings: true });
   assert.equal(tutorialCheck(state), null);

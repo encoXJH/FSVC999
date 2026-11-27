@@ -101,7 +101,6 @@ function titleChoiceUrl(choice) {
   }
   else if (choice.action === 'continue') params.set('continue', '1');
   else if (choice.action === 'chapter') params.set('chapter', choice.chapter);
-  if (choice.action === 'start' && choice.fastStart) params.set('skipTutorial', '1');
   return `?${params}`;
 }
 
@@ -365,7 +364,6 @@ async function startGame() {
   let saveEnabled = !debug && !demoMode && !q.has('jump');
   saveGuard = () => saveEnabled;
   let tutorialAllowed = !debug && !demoMode;
-  let fastStart = false;
   const settings = loadSettings();
   let scenePrepared = false, appliedQuality;
   let aiSetting = settings.aiMode;
@@ -394,7 +392,7 @@ async function startGame() {
     const saved = readSave();
     let choice;
     const confirmedNew = takeNewConfirmation();
-    if (q.has('new') && (!saved.ok || confirmedNew)) choice = { action: 'start', fastStart: q.has('skipTutorial') };
+    if (q.has('new') && (!saved.ok || confirmedNew)) choice = { action: 'start' };
     else if (q.has('continue') && saved.ok) choice = { action: 'continue' };
     else if (q.has('chapter')) choice = { action: 'chapter', chapter: q.get('chapter') };
     else {
@@ -418,7 +416,6 @@ async function startGame() {
     await scene;
     const continued = choice.action === 'continue' ? readSave() : saved;
     resume = choice.action === 'continue' && continued.ok;
-    fastStart = choice.action === 'start' && choice.fastStart === true;
     let chapterState = null;
     if (choice.action === 'chapter') {
       const response = await fetch(`/assets/game/demo-saves/${choice.chapter}.json`);
@@ -429,7 +426,7 @@ async function startGame() {
       tutorialAllowed = false;
     }
     if (!resume && choice.action !== 'chapter') saveEnabled = true;
-    if (!resume && !fastStart) await playIntro(core);
+    if (!resume) await playIntro(core);
     document.getElementById('ui').style.display = 'none';
     state = resume ? (chapterState || continued.state) : createState(seed);
   } else {
@@ -438,7 +435,7 @@ async function startGame() {
     state = createState(seed);
   }
   activeState = state;
-  configureTutorial(state, { allowed: tutorialAllowed, skipInSettings: settings.skipTutorial, fastStart });
+  configureTutorial(state, { allowed: tutorialAllowed, skipInSettings: settings.skipTutorial });
   audio.setScene('build');
   const cameraRig = core.setupControls(core.camera, core.renderer.domElement);
   core.renderer.shadowMap.autoUpdate = false;

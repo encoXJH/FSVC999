@@ -60,13 +60,12 @@ export function showTitle({ hasSave = false, shouldConfirmNew = () => hasSave, s
       buttons.appendChild(b);
       return b;
     };
-    function newGame(fastStart) {
+    function newGame() {
       if (shouldConfirmNew() && !window.confirm(START_TEXT.confirmReplace)) return;
-      finish({ action: 'start', fastStart });
+      finish({ action: 'start' });
     }
     if (hasSave) addButton('继续', () => finish({ action: 'continue' }), true);
-    addButton(START_TEXT.standard, () => newGame(false), !hasSave, START_TEXT.standardNote);
-    addButton(START_TEXT.fast, () => newGame(true), false, START_TEXT.fastNote);
+    addButton(START_TEXT.standard, newGame, !hasSave, START_TEXT.standardNote);
     addButton('设置', () => onSettings?.());
     const chapterList = document.createElement('div');
     chapterList.style.cssText = 'display:none;flex-direction:column;gap:6px;margin-top:2px;padding-top:10px;border-top:1px solid rgba(243,200,115,.35);';

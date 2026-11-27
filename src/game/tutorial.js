@@ -2,9 +2,8 @@
 import { TUTORIAL } from './data/text.js';
 import { PACKAGES } from './data/packages.js';
 
-export function configureTutorial(state, { allowed = true, skipInSettings = false, fastStart = false } = {}) {
+export function configureTutorial(state, { allowed = true, skipInSettings = false } = {}) {
   const tutorial = state.tutorial ||= { seen: [] };
-  if (fastStart) tutorial.fastStart = true;
   tutorial.enabled = allowed && !skipInSettings && tutorial.fastStart !== true;
   if (!tutorial.enabled && state.tutorialLines?.length) state.tutorialLines = [];
 }
