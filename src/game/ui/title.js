@@ -44,19 +44,10 @@ export function showTitle({ hasSave = false, shouldConfirmNew = () => hasSave, s
     const buttons = document.createElement('div');
     buttons.style.cssText = 'display:flex;flex-direction:column;flex-shrink:0;gap:10px;width:min(240px,80vw);';
     content.appendChild(buttons);
-    const addButton = (text, fn, primary = false, note = '') => {
+    const addButton = (text, fn, primary = false) => {
       const b = document.createElement('button');
       b.textContent = text;
       b.className = primary ? 'title-button primary' : 'title-button';
-      if (note) {
-        const description = document.createElement('small');
-        description.id = `title-start-note-${buttons.children.length}`;
-        description.className = 'title-start-note';
-        description.textContent = note;
-        b.setAttribute('aria-label', text);
-        b.setAttribute('aria-describedby', description.id);
-        b.appendChild(description);
-      }
       b.addEventListener('click', fn);
       buttons.appendChild(b);
       return b;
@@ -66,7 +57,7 @@ export function showTitle({ hasSave = false, shouldConfirmNew = () => hasSave, s
       finish({ action: 'start' });
     }
     if (hasSave) addButton('继续', () => finish({ action: 'continue' }), true);
-    addButton(START_TEXT.standard, newGame, !hasSave, START_TEXT.standardNote);
+    addButton(START_TEXT.standard, newGame, !hasSave);
     addButton('设置', () => onSettings?.());
     const film = attachTitleFilm({ overlay, content, video, src: ORIGINAL_FILM, onChange: onFilmChange,
       onFallback: () => finish({ action: 'film' }),
