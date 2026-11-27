@@ -564,7 +564,6 @@ async function startGame() {
   const hud = createHud(gameUi, state, (s) => { commandResumeAt = 0; changeSpeed(s); }, {
     onSettings: settingsPanel.open,
     onHome() {
-      if (!confirm('返回主页？当前进度会自动保存。')) return;
       void openGameHome();
     },
   });
