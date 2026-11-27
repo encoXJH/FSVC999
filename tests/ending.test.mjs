@@ -75,6 +75,21 @@ test('成功和失败片尾各有八项制作署名，四人各占两项，工�
   }
 });
 
+test('两类结局的片尾都只保留虚构、模型和天气三条声明', () => {
+  const failed = createState(8);
+  failed.phase = 'failed';
+  for (const state of [strongState(928), failed]) {
+    const { credits } = buildEnding(state);
+    const declaration = credits.split('—— 关于这部作品 ——\n')[1].split('\n\n—— 制作 ——')[0];
+    assert.deepEqual(declaration.split('\n'), [
+      '人物、口述与名录均为虚构，谨以此致敬所有建设者。',
+      '校园三维模型依据公开影像等资料还原，并非官方测绘成果。',
+      '两场台风的名称与日期参考真实年份，其余天气依据福州气候规律生成。',
+    ]);
+    assert.doesNotMatch(credits, /本作品为参赛作品|无官方关联/u);
+  }
+});
+
 test('无旗标时使用默认后记，不混用互斥古井变体', () => {
   const content = buildEnding(strongState(900));
   assert.equal(content.epilogues.length, 6);
