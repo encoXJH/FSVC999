@@ -32,13 +32,16 @@ export function createAudio(settings) {
   let buses = null;
   let manifest = null;
   let manifestPromise = null;
-  let desiredMusic = 'title';
+  let scene = 'title';
+  let desiredMusic = scene;
+  let siteAudioRevision = 0;
   let currentMusic = null;
   let musicRequest = 0;
   let warnCount = 0;
   const buffers = new Map();
-  const musicNodes = new Map();
+  const musicNodes = new Set();
   const ambientNodes = new Map();
+  const effectNodes = new Set();
   const lastPlay = new Map();
   let activeUtterance = null;
   let speechSource = null;
@@ -88,7 +91,8 @@ export function createAudio(settings) {
     return true;
   }
   const voiceLevel = () => settings.voice ?? 1;
-  const speechEnabled = () => !filmActive && settings.speech && settings.master > 0 && voiceLevel() > 0;
+  const siteAudioEnabled = () => scene === 'build' && !filmActive;
+  const speechEnabled = () => siteAudioEnabled() && settings.speech && settings.master > 0 && voiceLevel() > 0;
   function applySettings(next) {
     settings = next;
     if (!speechEnabled()) stopSpeech();
@@ -126,9 +130,18 @@ export function createAudio(settings) {
     buffers.set(key, promise);
     return promise;
   }
+  function stopNode({ source, gain }) {
+    if (!source) return;
+    source.onended = null;
+    try { source.stop(); } catch { /* 已停止 */ }
+    source.disconnect();
+    gain.disconnect();
+  }
   async function play(key, bus = 'sfx', volume = 1) {
+    if (!siteAudioEnabled()) return false;
+    const revision = siteAudioRevision;
     const buffer = await load(key);
-    if (!buffer || !ctx) return false;
+    if (!buffer || !siteAudioEnabled() || revision !== siteAudioRevision) return false;
     const now = ctx.currentTime;
     if (key === 'sfx_type.mp3' && now - (lastPlay.get(key) || -1) < 0.09) return false;
     lastPlay.set(key, now);
@@ -137,8 +150,14 @@ export function createAudio(settings) {
     source.buffer = buffer;
     gain.gain.value = volume;
     source.connect(gain).connect(buses[bus]);
+    const node = { source, gain };
+    effectNodes.add(node);
+    source.onended = () => {
+      effectNodes.delete(node);
+      source.disconnect();
+      gain.disconnect();
+    };
     source.start();
-    source.onended = () => { source.disconnect(); gain.disconnect(); };
     return true;
   }
   async function startLoop(key, bus, collection, volume = 1) {
@@ -146,7 +165,8 @@ export function createAudio(settings) {
     const token = { source: null, gain: null, key };
     collection.set(key, token);
     const buffer = await load(key);
-    if (!buffer || collection.get(key) !== token) { collection.delete(key); return null; }
+    if (collection.get(key) !== token) return null;
+    if (!buffer) { collection.delete(key); return null; }
     const source = ctx.createBufferSource();
     const gain = ctx.createGain();
     source.buffer = buffer;
@@ -166,7 +186,7 @@ export function createAudio(settings) {
     if (currentMusic === key) return;
     const buffer = await load(key);
     if (!buffer || request !== musicRequest || currentMusic === key) return;
-    const previous = currentMusic;
+    const old = [...musicNodes].findLast((node) => node.key === currentMusic);
     const source = ctx.createBufferSource();
     const gain = ctx.createGain();
     source.buffer = buffer;
@@ -175,21 +195,39 @@ export function createAudio(settings) {
     gain.gain.linearRampToValueAtTime(1, ctx.currentTime + 2);
     source.connect(gain).connect(buses.music);
     source.start();
-    musicNodes.set(key, { source, gain, key });
+    musicNodes.add({ source, gain, key });
     currentMusic = key;
-    if (previous && musicNodes.has(previous)) {
-      const old = musicNodes.get(previous);
+    if (old) {
       old.gain.gain.cancelScheduledValues(ctx.currentTime);
       old.gain.gain.setValueAtTime(old.gain.gain.value, ctx.currentTime);
       old.gain.gain.linearRampToValueAtTime(0, ctx.currentTime + 2);
-      setTimeout(() => {
-        try { old.source?.stop(); } catch { /* 已停止 */ }
-        old.source?.disconnect(); old.gain?.disconnect();
-        if (musicNodes.get(previous) === old) musicNodes.delete(previous);
-      }, 2100);
+      old.fadeTimer = setTimeout(() => stopMusic(old), 2100);
     }
   }
-  function setScene(scene) {
+  function stopMusic(node) {
+    clearTimeout(node.fadeTimer);
+    stopNode(node);
+    musicNodes.delete(node);
+  }
+  function stopSiteAudio() {
+    // 加载完成后的旧回调即使遇到「继续」也不能复活。
+    siteAudioRevision++;
+    for (const node of ambientNodes.values()) stopNode(node);
+    for (const node of effectNodes) stopNode(node);
+    ambientNodes.clear();
+    effectNodes.clear();
+    lastPlay.clear();
+    if (activeSpeech || speechQueue.length) stopSpeech();
+  }
+  function setScene(next) {
+    if (scene !== next) {
+      scene = next;
+      if (scene !== 'build') stopSiteAudio();
+      if (scene === 'title') {
+        for (const node of musicNodes) stopMusic(node);
+        currentMusic = null;
+      }
+    }
     desiredMusic = scene;
     if (ctx) void updateMusic();
   }
@@ -203,7 +241,7 @@ export function createAudio(settings) {
     if (node?.gain) node.gain.gain.setTargetAtTime(target, ctx.currentTime, 0.5);
   }
   function update(state) {
-    if (!ctx) return;
+    if (!ctx || !siteAudioEnabled()) return;
     const crews = Object.values(state.crews).reduce((a, c) => a + c.n, 0);
     const phases = Object.entries(state.packages).map(([id, p]) => PACKAGES[id]?.phases[p.phaseIdx]);
     const weather = state.weather.today.type;
@@ -214,8 +252,8 @@ export function createAudio(settings) {
     void setAmbient('amb_night_insects.mp3', state.policies.shift === 'night' && state.day % 4 === 0 ? 0.3 : 0);
     if (phases.includes('ST') && state.cranes.n > 0 && ctx.currentTime - (lastPlay.get('amb_crane_beep.mp3') || -20) > 12) play('amb_crane_beep.mp3', 'ambience', 0.35);
     const tense = weather === 'typhoon' || (state.director?.T || 0) > 70;
-    const scene = tense ? 'tension' : 'build';
-    if (desiredMusic !== scene) { desiredMusic = scene; void updateMusic(); }
+    const nextMusic = tense ? 'tension' : 'build';
+    if (desiredMusic !== nextMusic) { desiredMusic = nextMusic; void updateMusic(); }
   }
   function finishSpeech(job) {
     if (activeSpeech !== job) return;
@@ -327,8 +365,8 @@ export function createAudio(settings) {
     getDebug() {
       return {
         unlocked: !!ctx, state: ctx?.state || 'uninitialized', desiredMusic, currentMusic,
-        musicNodes: musicNodes.size, ambientNodes: ambientNodes.size,
-        music: [...musicNodes.keys()], ambient: [...ambientNodes.keys()],
+        musicNodes: musicNodes.size, ambientNodes: ambientNodes.size, effectNodes: effectNodes.size,
+        music: [...musicNodes].map((node) => node.key), ambient: [...ambientNodes.keys()],
         loaded: [...buffers.keys()], warnCount, speech: lastSpeech, speechActive: activeSpeech?.channel ?? null, speechPending: speechQueue.length,
         gains: ctx ? { master: master.gain.value, music: buses.music.gain.value, sfx: buses.sfx.gain.value, voice: buses.voice.gain.value } : null,
       };

@@ -68,6 +68,7 @@ test('朗读实际选用 Kangkang 并应用降调减速参数', (t) => {
   });
 
   const audio = createAudio({ speech: true, master: 1, music: 0, sfx: 0, quality: 'mid', aiMode: 'offline', skipTutorial: false });
+  audio.setScene('build');
   audio.speak('li', '先干活。');
   assert.equal(utterances.length, 1);
   assert.equal(utterances[0].voice.name, VOICES[1].name);

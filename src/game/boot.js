@@ -791,7 +791,6 @@ async function startGame() {
     tooltip.style.display = 'none';
     commandBadge.classList.remove('show');
     focusMarker.visible = false;
-    audio.stopSpeech();
     audio.setScene('title');
 
     const choice = await showTitle({

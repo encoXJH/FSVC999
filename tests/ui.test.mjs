@@ -399,6 +399,7 @@ test('总音量同步当前朗读，静音和关闭朗读立即取消', (t) => {
   setGlobal(t, 'SpeechSynthesisUtterance', FakeUtterance);
   const settings = { master: 0.8, music: 0.5, sfx: 0.5, speech: true };
   const audio = createAudio(settings);
+  audio.setScene('build');
   audio.speak('chen', '第一句');
   audio.speak('chen', '第二句');
   const first = spoken[0];
@@ -433,6 +434,7 @@ test('角色语音有独立音量、串行播放，关闭事件时不会丢掉�
   setGlobal(t, 'SpeechSynthesisUtterance', class { constructor(text) { this.text = text; } });
   const settings = { master: 0.8, voice: 0.5, music: 0, sfx: 0, speech: true };
   const audio = createAudio(settings);
+  audio.setScene('build');
   audio.speak('zheng', '开工事件', { queue: true, channel: 'event' });
   audio.speak('li', '第一条回话', { queue: true });
   audio.speak('fang', '第二条回话', { queue: true });
