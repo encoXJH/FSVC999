@@ -19,7 +19,9 @@ const lerp = THREE.MathUtils.lerp;
 setSeed(20231);
 const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(1);
-renderer.setSize(W, H);
+renderer.domElement.id = 'scene-canvas';
+// CSS 始终填满页面；WebGL 缓冲独立按视口与画质同步。
+renderer.setSize(W, H, false);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true;
@@ -332,6 +334,7 @@ function updateScene(dayOrFn, t, env) {
 
 // renderFrame：后期参数，包括 bar、pano、fade、endDim、sunVis 等
 function renderFrame(env, opts = {}) {
+  if (opts.draw !== false) resize();
   const { sd, el, night, ov, rainK } = env._derived;
   const t = env.t ?? 0;
   const g = gradePass.uniforms;
@@ -392,13 +395,15 @@ window.sceneReady = () => viewerReady || (ready && !!trees);
 
 let viewWidth = W, viewHeight = H;
 function resize(w = window.innerWidth, h = window.innerHeight) {
-  if (w <= 0 || h <= 0 || (w === viewWidth && h === viewHeight)) return;
+  if (w <= 0 || h <= 0 || (w === viewWidth && h === viewHeight)) return false;
   viewWidth = w;
   viewHeight = h;
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  renderer.setSize(w, h);
+  renderer.setSize(w, h, false);
   composer.setSize(w, h);
+  renderer.shadowMap.needsUpdate = true;
+  return true;
 }
 
 // 静态建成校园查看器：仅在加载完成或手动操作时重新渲染。
@@ -437,17 +442,11 @@ async function startViewer() {
   let raf = 0;
   const previousPosition = camera.position.clone();
   const previousQuaternion = camera.quaternion.clone();
-  const onResize = () => {
-    resize();
-    needsRender = true;
-  };
-  window.addEventListener('resize', onResize);
-  onResize();
   function animate() {
     if (!running) return;
     const dt = Math.min(clock.getDelta(), 0.1);
     cameraRig.update(dt);
-    if (needsRender || previousPosition.distanceToSquared(camera.position) > 1e-8 || previousQuaternion.angleTo(camera.quaternion) > 1e-6) {
+    if (resize() || needsRender || previousPosition.distanceToSquared(camera.position) > 1e-8 || previousQuaternion.angleTo(camera.quaternion) > 1e-6) {
       renderAt(MODEL_TIME, false, false, true);
       previousPosition.copy(camera.position);
       previousQuaternion.copy(camera.quaternion);
@@ -468,7 +467,6 @@ async function startViewer() {
   return () => {
     running = false;
     cancelAnimationFrame(raf);
-    window.removeEventListener('resize', onResize);
     cameraRig.dispose();
     window.envOverride = null;
     window.camOverride = null;

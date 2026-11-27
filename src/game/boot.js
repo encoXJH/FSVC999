@@ -183,7 +183,6 @@ async function startFilm() {
   let raf = 0;
   let last = performance.now();
   let renderedT = -1;
-  let needsRender = true;
   let playPending = false;
 
   const soundtrack = document.createElement('audio');
@@ -231,14 +230,11 @@ async function startFilm() {
   soundButton.addEventListener('click', onSound);
 
   document.getElementById('ui').style.display = '';
-  const onResize = () => { core.resize(); needsRender = true; };
   const onKeydown = (e) => {
     if (e.code !== 'Space' || e.target.closest?.('input,textarea,select,button,[contenteditable="true"]')) return;
     playing = !playing;
     e.preventDefault();
   };
-  window.addEventListener('resize', onResize);
-  onResize();
   window.addEventListener('keydown', onKeydown);
 
   function frame(now) {
@@ -248,10 +244,9 @@ async function startFilm() {
     if (playing && t < TL.DURATION) t += dt;
     if (t >= TL.DURATION) { t = TL.DURATION; playing = false; }
     syncSoundtrack();
-    if (needsRender || t !== renderedT) {
+    if (core.resize() || t !== renderedT) {
       window.renderAt(t, true, true, true);
       renderedT = t;
-      needsRender = false;
     }
     raf = requestAnimationFrame(frame);
   }
@@ -259,7 +254,6 @@ async function startFilm() {
   return () => {
     running = false;
     cancelAnimationFrame(raf);
-    window.removeEventListener('resize', onResize);
     window.removeEventListener('keydown', onKeydown);
     soundButton.removeEventListener('click', onSound);
     soundtrack.pause();
@@ -340,12 +334,7 @@ async function prepareGameScene() {
   await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
   await core.init();
   await core.initSurroundings();
-  const onResize = () => {
-    core.resize();
-    core.renderer.shadowMap.needsUpdate = true;
-  };
-  window.addEventListener('resize', onResize);
-  onResize(); // 加载资源期间可能已经有过一次窗口缩放。
+  core.resize(); // 加载资源期间可能已经有过一次窗口缩放。
   // 先在加载页预热倒带会经过的施工阶段，避免播放中首次编译造成数秒停顿。
   document.getElementById('loadText').textContent = '预热施工画面…';
   document.getElementById('loadBar').style.width = '94%';
