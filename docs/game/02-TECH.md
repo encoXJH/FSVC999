@@ -375,6 +375,8 @@ export async function callLLM(kind, messages, { json = true, timeoutMs = 12000, 
 | `campus999.stones` | `[{ text, days, grade, ending, date }]`，最多 12 条，标题画面的校石上轮播显示 |
 | `campus999.settings` | 画质、音量、AI 模式、朗读开关、是否跳过教程 |
 
+直接开工的选择保存在本局 `state.tutorial.fastStart`。继续游戏时保持本局的快速开局模式，普通开局的教学仍遵循全局设置；旧存档没有该字段时按普通开局处理。
+
 版本不一致时，提示"存档来自旧版本"，并提供"重新开始"选项。
 
 ---

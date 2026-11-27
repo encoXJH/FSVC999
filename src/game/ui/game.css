@@ -563,6 +563,7 @@
   cursor: pointer;
 }
 .title-button.primary { background: var(--gold); color: #17120a; font-weight: 600; }
+.title-start-note { display: block; margin-top: 3px; font: 12px/1.4 var(--serif); opacity: .85; }
 .title-button:hover { box-shadow: 0 0 0 2px rgba(12, 9, 4, .85), 0 0 0 3px var(--gold); }
 
 /* F2 调试面板 */

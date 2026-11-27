@@ -43,21 +43,30 @@ export function showTitle({ hasSave = false, shouldConfirmNew = () => hasSave, s
     const buttons = document.createElement('div');
     buttons.style.cssText = 'display:flex;flex-direction:column;flex-shrink:0;gap:10px;width:min(240px,80vw);';
     content.appendChild(buttons);
-    const addButton = (text, fn, primary = false) => {
+    const addButton = (text, fn, primary = false, note = '') => {
       const b = document.createElement('button');
       b.textContent = text;
       b.className = primary ? 'title-button primary' : 'title-button';
+      if (note) {
+        const description = document.createElement('small');
+        description.id = `title-start-note-${buttons.children.length}`;
+        description.className = 'title-start-note';
+        description.textContent = note;
+        b.setAttribute('aria-label', text);
+        b.setAttribute('aria-describedby', description.id);
+        b.appendChild(description);
+      }
       b.addEventListener('click', fn);
       buttons.appendChild(b);
       return b;
     };
-    function newGame(skipTutorial) {
+    function newGame(fastStart) {
       if (shouldConfirmNew() && !window.confirm(START_TEXT.confirmReplace)) return;
-      finish({ action: 'start', skipTutorial });
+      finish({ action: 'start', fastStart });
     }
     if (hasSave) addButton('继续', () => finish({ action: 'continue' }), true);
-    addButton('开始建设', () => newGame(false), !hasSave);
-    addButton('跳过教程并开始', () => newGame(true));
+    addButton(START_TEXT.standard, () => newGame(false), !hasSave, START_TEXT.standardNote);
+    addButton(START_TEXT.fast, () => newGame(true), false, START_TEXT.fastNote);
     addButton('设置', () => onSettings?.());
     const chapterList = document.createElement('div');
     chapterList.style.cssText = 'display:none;flex-direction:column;gap:6px;margin-top:2px;padding-top:10px;border-top:1px solid rgba(243,200,115,.35);';

@@ -24,7 +24,7 @@ import { generateAiEvent } from './ai/director-gen.js';
 import { getActiveEvent, applyChoice, check as checkEvents, eventById, enqueue } from './events.js';
 import { showTitle } from './ui/title.js';
 import { playIntro } from './intro.js';
-import { tutorialCheck } from './tutorial.js';
+import { configureTutorial, tutorialCheck } from './tutorial.js';
 import { buildEnding } from './ending.js';
 import { finalSettlement, earlyLateBonus } from './scoring.js';
 import { showEnding } from './ui/ending.js';
@@ -101,7 +101,7 @@ function titleChoiceUrl(choice) {
   }
   else if (choice.action === 'continue') params.set('continue', '1');
   else if (choice.action === 'chapter') params.set('chapter', choice.chapter);
-  if (choice.skipTutorial) params.set('skipTutorial', '1');
+  if (choice.action === 'start' && choice.fastStart) params.set('skipTutorial', '1');
   return `?${params}`;
 }
 
@@ -361,7 +361,8 @@ async function startGame() {
   let resume = false;
   let saveEnabled = !debug && !demoMode && !q.has('jump');
   saveGuard = () => saveEnabled;
-  let tutorialEnabled = !debug && !demoMode;
+  let tutorialAllowed = !debug && !demoMode;
+  let fastStart = false;
   const settings = loadSettings();
   let scenePrepared = false, appliedQuality;
   let aiSetting = settings.aiMode;
@@ -380,7 +381,7 @@ async function startGame() {
         setAiMode(current.aiMode);
         if (state) void updateAiStatus();
       }
-      if (state?.tutorial) state.tutorial.enabled = !current.skipTutorial;
+      if (state) configureTutorial(state, { allowed: tutorialAllowed, skipInSettings: current.skipTutorial });
     },
     onClear() { saveEnabled = false; clearSave(); },
   });
@@ -390,9 +391,9 @@ async function startGame() {
     const saved = readSave();
     let choice;
     const confirmedNew = takeNewConfirmation();
-    if (q.has('new') && (!saved.ok || confirmedNew)) choice = { action: 'start', skipTutorial: q.has('skipTutorial') };
-    else if (q.has('continue') && saved.ok) choice = { action: 'continue', skipTutorial: q.has('skipTutorial') };
-    else if (q.has('chapter')) choice = { action: 'chapter', chapter: q.get('chapter'), skipTutorial: true };
+    if (q.has('new') && (!saved.ok || confirmedNew)) choice = { action: 'start', fastStart: q.has('skipTutorial') };
+    else if (q.has('continue') && saved.ok) choice = { action: 'continue' };
+    else if (q.has('chapter')) choice = { action: 'chapter', chapter: q.get('chapter') };
     else {
       const saveError = saved.reason === 'version' ? '存档来自旧版本，请重新开始' : saved.reason === 'corrupt' ? '存档损坏，请重新开始' : '';
       choice = await showTitle({
@@ -414,7 +415,7 @@ async function startGame() {
     await scene;
     const continued = choice.action === 'continue' ? readSave() : saved;
     resume = choice.action === 'continue' && continued.ok;
-    tutorialEnabled = !choice.skipTutorial && !settings.skipTutorial;
+    fastStart = choice.action === 'start' && choice.fastStart === true;
     let chapterState = null;
     if (choice.action === 'chapter') {
       const response = await fetch(`/assets/game/demo-saves/${choice.chapter}.json`);
@@ -422,10 +423,10 @@ async function startGame() {
       chapterState = deserializeState(await response.text());
       resume = true;
       saveEnabled = false;
-      tutorialEnabled = false;
+      tutorialAllowed = false;
     }
     if (!resume && choice.action !== 'chapter') saveEnabled = true;
-    if (!resume) await playIntro(core);
+    if (!resume && !fastStart) await playIntro(core);
     document.getElementById('ui').style.display = 'none';
     state = resume ? (chapterState || continued.state) : createState(seed);
   } else {
@@ -434,8 +435,7 @@ async function startGame() {
     state = createState(seed);
   }
   activeState = state;
-  state.tutorial ||= { enabled: tutorialEnabled, seen: [] };
-  state.tutorial.enabled = tutorialEnabled;
+  configureTutorial(state, { allowed: tutorialAllowed, skipInSettings: settings.skipTutorial, fastStart });
   audio.setScene('build');
   const cameraRig = core.setupControls(core.camera, core.renderer.domElement);
   core.renderer.shadowMap.autoUpdate = false;
@@ -735,6 +735,7 @@ async function startGame() {
   }
 
   function updateSiteGuidance() {
+    if (state.tutorial.fastStart === true) return;
     const trade = missingSiteCrew();
     if (guidanceSnooze.key !== trade) guidanceSnooze = { key: trade, until: 0 };
     const eventReady = !!state.events.fired.E01 || debug || demoMode;
@@ -1046,6 +1047,7 @@ async function startGame() {
         const scenePkg = eventScenePackage(ev);
         ev.location = PACKAGES[scenePkg]?.name || '';
         modal.show(ev);
+        if (ev.id === 'E01' && state.tutorial.fastStart === true) changeSpeed(0);
         audio.speak(ev.speaker, ev.text, { queue: true, channel: 'event' });
         if (scenePkg) focusPackage(scenePkg, ev.id === 'E01' ? 260 : 190);
         audio.play('sfx_event.mp3');

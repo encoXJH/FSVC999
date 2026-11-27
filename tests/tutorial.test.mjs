@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TUTORIAL } from '../src/game/data/text.js';
 import { createState } from '../src/game/state.js';
-import { tutorialCheck } from '../src/game/tutorial.js';
+import { configureTutorial, tutorialCheck } from '../src/game/tutorial.js';
+import { deserializeState, serializeState } from '../src/game/save.js';
 
 function only(step) {
   const state = createState(1);
@@ -43,4 +44,30 @@ test('首次主体和首次验收等待分别定位塔吊和装饰队', () => {
   assert.equal(tutorialCheck(acceptance), null);
   acceptance.packages.P02.wait = 1;
   assert.equal(tutorialCheck(acceptance).dispatch, 'finish');
+});
+
+
+test('直接开工偏好跨读档保留，全局设置不能无意打开本局教学', () => {
+  const state = createState(1);
+  state.events.fired.E01 = 1;
+  configureTutorial(state, { fastStart: true });
+  assert.equal(tutorialCheck(state), null);
+  const loaded = deserializeState(serializeState(state));
+  configureTutorial(loaded, { skipInSettings: false });
+  assert.equal(loaded.tutorial.fastStart, true);
+  assert.equal(loaded.tutorial.enabled, false);
+  assert.equal(tutorialCheck(loaded), null);
+});
+
+test('正常开局遵循实时教学设置，已有教学记录不会重复或漏出已排队的台词', () => {
+  const state = createState(1);
+  state.events.fired.E01 = 1;
+  configureTutorial(state);
+  assert.equal(tutorialCheck(state).id, 'G1');
+  configureTutorial(state, { skipInSettings: true });
+  assert.equal(tutorialCheck(state), null);
+  assert.deepEqual(state.tutorialLines, []);
+  configureTutorial(state, { skipInSettings: false });
+  assert.deepEqual(state.tutorial.seen, ['G1']);
+  assert.equal(tutorialCheck(state), null);
 });
