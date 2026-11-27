@@ -15,16 +15,20 @@ export function playIntro(core) {
     let start = performance.now();
     let switched = false;
     window.renderAt(27.5, true, true, true);
-    const done = () => {
+    const done = (event) => {
       if (!running) return;
+      if (event?.type === 'keydown') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
       running = false;
-      document.removeEventListener('keydown', done);
+      document.removeEventListener('keydown', done, true);
       document.removeEventListener('pointerdown', done);
       overlay.remove();
       fade.remove();
       resolve();
     };
-    document.addEventListener('keydown', done);
+    document.addEventListener('keydown', done, true);
     document.addEventListener('pointerdown', done);
     function frame(now) {
       if (!running) return;

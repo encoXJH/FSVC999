@@ -81,6 +81,29 @@ describe('radio 在线 action 预校验', () => {
     assert.deepEqual(result.actions, []);
   });
 
+  it('离线问局势只回正式答复，建议不会自行执行', async () => {
+    setAiMode('offline');
+    const state = createState(1);
+    const advice = await radio(state, '李工，现在最卡的是哪里？');
+    assert.equal(advice.speaker, 'li');
+    assert.ok(advice.valid);
+    assert.match(advice.text, /场地准备.*没有土方队/);
+    assert.doesNotMatch(advice.text, /没听清|暂无|。。/);
+    assert.deepEqual(advice.suggestions[0].actions, [{ op: 'hire', trade: 'earth', n: 2 }]);
+    assert.equal(state.crews.earth.incoming.length, 0);
+
+    await radio(state, '招两个土方队');
+    const waiting = await radio(state, '李工，现在最卡的是哪里？');
+    assert.match(waiting.text, new RegExp(`土方队.*第 ${state.crews.earth.incoming[0].arrive} 天进场`));
+    assert.ok(waiting.suggestions.every((option) => !option.actions.some((action) => action.op === 'hire' && action.trade === 'earth')));
+  });
+
+  it('在线解析的问局势文本由真正的分析替换', async (t) => {
+    const { result } = await runOnline(t, '最卡的是哪里？', payload([{ op: 'ask_advice' }]));
+    assert.match(result.text, /场地准备.*土方队/);
+    assert.doesNotMatch(result.text, /在线回话|没听清/);
+  });
+
   it('clarify 存在时不执行任何在线指令', async (t) => {
     const { state, result } = await runOnline(t, '教学楼优先', {
       ...payload([{ op: 'set_priority', pkg: 'P02', level: 'high' }]),

@@ -10,6 +10,7 @@ import { PACKAGES } from '../data/packages.js';
 import { TRADES } from '../data/trades.js';
 import { POLICIES, EMERGENCY } from '../data/policies.js';
 import { talkToNpc } from './talk.js';
+import { advisor } from './advisor.js';
 import { applyChoice } from '../events.js';
 
 // 对讲主入口
@@ -59,8 +60,10 @@ export async function radio(state, playerInput) {
     }
   }
 
-  // 拼接回话
-  let text = talkResult?.text || eventReply?.text || result.reply || '';
+  // 分析是这次的正式回话，不能再额外朗读解析层的空回复或兜底文案。
+  const advice = result.actions?.some((action) => action.op === 'ask_advice') ? await advisor(state) : null;
+  if (advice) speaker = 'li';
+  let text = advice?.reply || talkResult?.text || eventReply?.text || result.reply || '';
   if (summaries.length > 0) {
     const summaryText = summaries.slice(0, 3).join('；');
     text = text ? `${text}（${summaryText}）` : summaryText;
@@ -68,7 +71,7 @@ export async function radio(state, playerInput) {
   if (result.clarify) text = result.clarify;
   if (!text) text = REPLY_TEMPLATES.unknown[0];
 
-  return { speaker, text, actions: result.actions || [], valid: executed > 0, executed };
+  return { speaker, text, actions: result.actions || [], valid: executed > 0, executed, suggestions: advice?.suggestions || [] };
 }
 
 // 在线 LLM 解析

@@ -18,7 +18,6 @@ import { createRoster } from './ui/roster.js';
 import { createModal } from './ui/modal.js';
 import { createToast } from './ui/toast.js';
 import { radio as aiRadio } from './ai/radio.js';
-import { advisor as aiAdvisor } from './ai/advisor.js';
 import { checkStatus, isOnline, setAiMode } from './ai/llm.js';
 import { dressEvent } from './ai/dress.js';
 import { generateAiEvent } from './ai/director-gen.js';
@@ -41,13 +40,7 @@ import { createDemo, DEMO_CHAPTERS } from './demo.js';
 import { createDebugPanel } from './ui/debug.js';
 import { phaseWu, packageWu } from './effects.js';
 import { canWork, phaseTrades } from './alloc.js';
-import { SITE_GUIDANCE } from './data/text.js';
-
-// 注入游戏 CSS（原生 ESM 不支持 import css）
-const cssLink = document.createElement('link');
-cssLink.rel = 'stylesheet';
-cssLink.href = '/src/game/ui/game.css';
-document.head.appendChild(cssLink);
+import { COMPACT_PANEL_TEXT, SITE_GUIDANCE, START_TEXT } from './data/text.js';
 
 const q = new URLSearchParams(location.search);
 const mode = q.get('mode') || 'game';
@@ -98,13 +91,32 @@ new MutationObserver((records) => {
   for (const record of records) for (const node of record.addedNodes) addButtonTitles(node);
 }).observe(document.body, { childList: true, subtree: true });
 
+const CONFIRMED_NEW = 'campus999.confirmedNew';
+
 function titleChoiceUrl(choice) {
   const params = new URLSearchParams({ mode: ['film', 'viewer'].includes(choice.action) ? choice.action : 'game' });
-  if (choice.action === 'start') params.set('new', '1');
+  if (choice.action === 'start') {
+    params.set('new', '1');
+    try { sessionStorage.setItem(CONFIRMED_NEW, '1'); } catch { /* 新页面重新确认 */ }
+  }
   else if (choice.action === 'continue') params.set('continue', '1');
   else if (choice.action === 'chapter') params.set('chapter', choice.chapter);
   if (choice.skipTutorial) params.set('skipTutorial', '1');
   return `?${params}`;
+}
+
+function takeNewConfirmation() {
+  try {
+    const confirmed = sessionStorage.getItem(CONFIRMED_NEW) === '1';
+    sessionStorage.removeItem(CONFIRMED_NEW);
+    return confirmed;
+  } catch { return false; }
+}
+
+function clearTitleActionUrl() {
+  const url = new URL(location.href);
+  for (const key of ['new', 'continue', 'skipTutorial']) url.searchParams.delete(key);
+  history.replaceState(null, '', url);
 }
 
 let standaloneSettings = null;
@@ -129,8 +141,9 @@ async function showStandaloneHome(stopMode) {
   stopMode?.();
   document.getElementById('page-home')?.remove();
   const saved = readSave();
-  const choice = await showTitle(core, {
+  const choice = await showTitle({
     hasSave: saved.ok,
+    shouldConfirmNew: () => readSave().ok,
     stones: readStones(),
     chapters: DEMO_CHAPTERS,
     onSettings: () => getStandaloneSettings().open(),
@@ -296,8 +309,36 @@ function playCompletion(core, state, rate = 1) {
   });
 }
 
-// 游戏模式
-async function startGame() {
+function addCompactPanelControls(gameUi, hudMain) {
+  const toolbar = document.createElement('nav');
+  toolbar.className = 'compact-panels';
+  toolbar.setAttribute('aria-label', COMPACT_PANEL_TEXT.label);
+  const buttons = Object.entries({ packages: 'hud-packages', metrics: 'hud-right' }).map(([key, target]) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = COMPACT_PANEL_TEXT[key];
+    button.setAttribute('aria-controls', target);
+    button.setAttribute('aria-expanded', 'false');
+    button.addEventListener('click', () => {
+      const next = hudMain.dataset.panel === key && !gameUi.classList.contains('collapsed') ? '' : key;
+      gameUi.classList.remove('collapsed');
+      hudMain.dataset.panel = next;
+      for (const [id, item] of buttons) item.setAttribute('aria-expanded', String(id === next));
+    });
+    toolbar.appendChild(button);
+    return [key, button];
+  });
+  const close = () => {
+    hudMain.dataset.panel = '';
+    for (const [, button] of buttons) button.setAttribute('aria-expanded', 'false');
+  };
+  hudMain.prepend(toolbar);
+  return close;
+}
+
+// 先绘制可操作的标题菜单，再让原有 3D 场景在后台初始化。
+async function prepareGameScene() {
+  await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
   await core.init();
   await core.initSurroundings();
   window.addEventListener('resize', () => {
@@ -314,13 +355,18 @@ async function startGame() {
   core.renderer.shadowMap.autoUpdate = false;
   window.renderAt(0, true, true, false, false);
   finishLoading();
+}
 
+async function startGame() {
   let state = null;
   let resume = false;
   let saveEnabled = !debug && !demoMode && !q.has('jump');
   saveGuard = () => saveEnabled;
   let tutorialEnabled = !debug && !demoMode;
   const settings = loadSettings();
+  let scenePrepared = false;
+  const scene = prepareGameScene().then(() => { scenePrepared = true; setQuality(settings.quality); });
+  void scene.catch(() => {}); // 标题的视频与按钮仍可使用；进游戏时再显示加载错误。
   setAiMode(settings.aiMode);
   const audio = createAudio(settings);
   audio.setScene('title');
@@ -328,26 +374,28 @@ async function startGame() {
     onChange(current) {
       saveSettings(current);
       audio.applySettings(current);
-      setQuality(current.quality);
+      if (scenePrepared) setQuality(current.quality);
       setAiMode(current.aiMode);
       if (state) void updateAiStatus();
       if (state?.tutorial) state.tutorial.enabled = !current.skipTutorial;
     },
     onClear() { saveEnabled = false; clearSave(); },
   });
-  setQuality(settings.quality);
 
   // 正常模式先标题和开场；其他页面带来的明确选择可直接进入，避免重复点一次。
   if (!debug && !q.has('jump') && !demoMode) {
     const saved = readSave();
     let choice;
-    if (q.has('new')) choice = { action: 'start', skipTutorial: q.has('skipTutorial') };
-    else if (q.has('continue')) choice = { action: 'continue', skipTutorial: q.has('skipTutorial') };
+    const confirmedNew = takeNewConfirmation();
+    if (q.has('new') && (!saved.ok || confirmedNew)) choice = { action: 'start', skipTutorial: q.has('skipTutorial') };
+    else if (q.has('continue') && saved.ok) choice = { action: 'continue', skipTutorial: q.has('skipTutorial') };
     else if (q.has('chapter')) choice = { action: 'chapter', chapter: q.get('chapter'), skipTutorial: true };
     else {
       const saveError = saved.reason === 'version' ? '存档来自旧版本，请重新开始' : saved.reason === 'corrupt' ? '存档损坏，请重新开始' : '';
-      choice = await showTitle(core, {
+      choice = await showTitle({
         hasSave: saved.ok,
+        shouldConfirmNew: () => readSave().ok,
+        whenSceneReady: scene,
         stones: readStones(),
         saveError,
         chapters: DEMO_CHAPTERS,
@@ -358,6 +406,9 @@ async function startGame() {
       location.href = titleChoiceUrl(choice);
       return;
     }
+    if (q.has('new') || q.has('continue')) clearTitleActionUrl();
+    if (!scenePrepared) document.getElementById('loadText').textContent = START_TEXT.loading;
+    await scene;
     const continued = choice.action === 'continue' ? readSave() : saved;
     resume = choice.action === 'continue' && continued.ok;
     tutorialEnabled = !choice.skipTutorial && !settings.skipTutorial;
@@ -375,6 +426,7 @@ async function startGame() {
     document.getElementById('ui').style.display = 'none';
     state = resume ? (chapterState || continued.state) : createState(seed);
   } else {
+    await scene;
     document.getElementById('ui').style.display = 'none';
     state = createState(seed);
   }
@@ -502,6 +554,7 @@ async function startGame() {
   let speed = demoMode ? 3 : 1;
   let lastNonZeroSpeed = speed;
   let speedRevision = 0;
+  let clearRadioHint = () => {};
   let homeVisible = false;
   let homeCamera = null;
   const hud = createHud(gameUi, state, (s) => { commandResumeAt = 0; changeSpeed(s); }, {
@@ -515,7 +568,7 @@ async function startGame() {
   function changeSpeed(value) {
     speedRevision++;
     speed = value;
-    if (value > 0) lastNonZeroSpeed = value;
+    if (value > 0) { lastNonZeroSpeed = value; clearRadioHint(); }
     hud.setSpeed(value);
   }
 
@@ -536,6 +589,8 @@ async function startGame() {
     if (r.ok) toast.show(r.summary);
     else toast.show(r.human);
   });
+
+  const closeCompactPanels = addCompactPanelControls(gameUi, hudMain);
 
   const dressRequests = new Map();
   function chooseEvent(eventId, key, speech = '') {
@@ -561,6 +616,8 @@ async function startGame() {
     // 发送时自动暂停；连续对讲时先结束上一段施工推进。
     if (commandResumeAt) { changeSpeed(commandResumeSpeed); commandResumeAt = 0; }
     const prevSpeed = speed;
+    const waitingTrade = prevSpeed === 0 && siteGuidance.classList.contains('show') ? siteGuidance.dataset.trade : null;
+    let arrivalDay = null;
     let requestedSpeed = null, advanceAfterCommand = false;
     const requestRevision = speedRevision + 1;
     changeSpeed(0);
@@ -586,20 +643,17 @@ async function startGame() {
       radio.addLine(result.speaker, result.text, { typewriter: true });
       if (result.actions.some((action) => action.op === 'answer_event') && !state.events.active) modal.hide();
       if (result.valid) state.stats.radioValid++;
-      // 处理 ask_advice
-      if (result.actions.some((a) => a.op === 'ask_advice')) {
-        const adv = await aiAdvisor(state);
-        radio.addLine('li', adv.reply, { typewriter: true });
-        for (const s of adv.suggestions) {
-          if (s.actions.length > 0) {
-            radio.addSuggestion(s.text, async () => {
-              for (const a of s.actions) {
-                const r = execute(state, a);
-                if (r.ok) toast.show(r.summary);
-              }
-            });
+      if (waitingTrade && state.crews[waitingTrade].incoming.length) {
+        arrivalDay = Math.min(...state.crews[waitingTrade].incoming.map((team) => team.arrive));
+      }
+      for (const suggestion of result.suggestions || []) {
+        if (!suggestion.text || !suggestion.actions.length) continue;
+        radio.addSuggestion(suggestion.text, () => {
+          for (const action of suggestion.actions) {
+            const result = execute(state, action);
+            toast.show(result.ok ? result.summary : result.human);
           }
-        }
+        });
       }
     } finally {
       radio.setBusy(false);
@@ -613,8 +667,11 @@ async function startGame() {
           if (commandBadge.classList.contains('show')) commandBadge.textContent += ' · 施工推进中';
         }
       }
+
+      if (arrivalDay !== null && speed === 0) radio.setHint(SITE_GUIDANCE.resumeHint.replace('{day}', arrivalDay));
     }
   }, () => roster.toggle(), audio);
+  clearRadioHint = () => radio.setHint('');
   const demo = demoMode ? createDemo({
     state,
     radio,
@@ -712,6 +769,7 @@ async function startGame() {
   async function openGameHome() {
     if (homeVisible) return;
     homeVisible = true;
+    const resumeSpeed = commandResumeAt ? commandResumeSpeed : speed;
     commandResumeAt = 0;
     changeSpeed(0);
     saveNow();
@@ -729,8 +787,9 @@ async function startGame() {
     focusMarker.visible = false;
     audio.setScene('title');
 
-    const choice = await showTitle(core, {
+    const choice = await showTitle({
       hasSave: true,
+      shouldConfirmNew: () => readSave().ok,
       stones: readStones(),
       chapters: DEMO_CHAPTERS,
       onSettings: settingsPanel.open,
@@ -752,7 +811,7 @@ async function startGame() {
     homeVisible = false;
     audio.setScene('build');
     clock.getDelta();
-    changeSpeed(lastNonZeroSpeed || 1);
+    changeSpeed(resumeSpeed);
   }
 
   // 表单控件保留原生 Tab、空格和数字键；画布上 Tab 收起面板，P 键打开档案。
@@ -761,6 +820,7 @@ async function startGame() {
     if (e.key === 'Tab') {
       e.preventDefault();
       gameUi.classList.toggle('collapsed');
+      closeCompactPanels();
     } else {
       if (e.code === 'Space') { e.preventDefault(); commandResumeAt = 0; changeSpeed(speed === 0 ? lastNonZeroSpeed : 0); }
       else if (e.key.toLowerCase() === 'p') roster.toggle();

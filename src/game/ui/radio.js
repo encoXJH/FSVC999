@@ -6,6 +6,7 @@ export function createRadio(root, state, onSend, onAvatar, audio = null) {
   el.id = 'hud-radio';
   el.innerHTML = `
     <div id="radio-log" class="collapse-target"></div>
+    <div id="radio-hint" role="status" hidden></div>
     <div id="radio-input-row">
       <button id="radio-mic" title="按住说话">🎙</button>
       <input id="radio-input" placeholder="对讲：说点什么……" maxlength="120">
@@ -16,6 +17,7 @@ export function createRadio(root, state, onSend, onAvatar, audio = null) {
 
   const logEl = el.querySelector('#radio-log');
   const inputEl = el.querySelector('#radio-input');
+  const hintEl = el.querySelector('#radio-hint');
   const sendBtn = el.querySelector('#radio-send');
   const micBtn = el.querySelector('#radio-mic');
 
@@ -169,5 +171,10 @@ export function createRadio(root, state, onSend, onAvatar, audio = null) {
     logEl.scrollTop = logEl.scrollHeight;
   }
 
-  return { addLine, inputEl, setBusy, addSuggestion };
+  function setHint(text) {
+    hintEl.textContent = text;
+    hintEl.hidden = !text;
+  }
+
+  return { addLine, inputEl, setBusy, addSuggestion, setHint };
 }

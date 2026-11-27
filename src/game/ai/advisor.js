@@ -3,9 +3,10 @@
 import { STYLE, ADVISOR_SYSTEM } from './prompts.js';
 import { callLLM, isOnline } from './llm.js';
 import { digest } from '../digest.js';
-import { ADVISOR_RULES, ADVISOR_FORMAT } from '../data/text.js';
+import { ADVISOR_CREW, ADVISOR_FORMAT, SITE_GUIDANCE } from '../data/text.js';
 import { PACKAGES } from '../data/packages.js';
-import { allocate } from '../alloc.js';
+import { allocate, canWork, phaseTrades } from '../alloc.js';
+import { TRADES } from '../data/trades.js';
 import { packageProgress } from '../effects.js';
 
 // 局势分析主入口
@@ -50,10 +51,8 @@ async function advisorOnline(state, bottlenecks) {
 function advisorOffline(state, bottlenecks) {
   const top = bottlenecks.slice(0, 3);
   const reply = ADVISOR_FORMAT
-    .replace('{b1}', top[0]?.desc || '暂无')
-    .replace('{b2}', top[1]?.desc || '暂无')
-    .replace('{b3}', top[2]?.desc || '暂无')
-    .replace('{a1}', top[0]?.advice || '保持节奏');
+    .replace('{issues}', top.map((b) => b.desc).join('；'))
+    .replace('{advice}', top[0].advice.replace(/[。！？]+$/, ''));
   return {
     reply,
     suggestions: top.map((b) => ({ text: b.advice, actions: b.actions || [] })),
@@ -129,10 +128,32 @@ function detectBottlenecks(state) {
     });
   }
 
+  results.push(...crewBottlenecks(state));
+
   // 规则 11：一切正常
   if (results.length === 0) {
     results.push({ desc: '一切正常', advice: '保持节奏。慢就是快。', actions: [] });
   }
 
+  return results;
+}
+
+function crewBottlenecks(state) {
+  const results = [];
+  for (const trade of ['earth', 'structure', 'finish']) {
+    const crew = state.crews[trade];
+    if (crew.n > 0) continue;
+    const id = Object.keys(PACKAGES).find((pkg) => canWork(state, pkg)
+      && phaseTrades(PACKAGES[pkg].phases[state.packages[pkg].phaseIdx]).includes(trade));
+    if (!id) continue;
+    const format = (template) => template.replace('{pkg}', PACKAGES[id].name).replace('{trade}', TRADES[trade].name);
+    if (crew.incoming.length) {
+      const day = Math.min(...crew.incoming.map((team) => team.arrive));
+      results.push({ desc: format(ADVISOR_CREW.onWay).replace('{day}', day), advice: ADVISOR_CREW.wait, actions: [] });
+    } else {
+      const n = SITE_GUIDANCE[trade].n;
+      results.push({ desc: format(ADVISOR_CREW.missing), advice: format(ADVISOR_CREW.hire).replace('{n}', n), actions: [{ op: 'hire', trade, n }] });
+    }
+  }
   return results;
 }

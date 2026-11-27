@@ -16,6 +16,7 @@ export const SITE_GUIDANCE = Object.freeze({
   title: '工地正在等施工队伍',
   pause: '已暂停时间：先让对应工种进场，校园才会真正开始生长。',
   later: '暂不招募',
+  resumeHint: '预计第 {day} 天进场。时间仍暂停，点 1× 或按空格继续。',
   arrive: '队伍将在 5 天后进场，施工画面会随实际进度变化。',
   earth: { text: '场地和基坑还空着。先招 2 个土方队，场平、开挖和室外工程才有施工力量。', action: '招 2 个土方队并继续', n: 2 },
   structure: { text: '已有工作面可以施工，但结构队是 0。招募结构队后，基础、主体和网架才会逐步出现。', action: '招 4 个结构队并继续', n: 4 },
@@ -143,7 +144,20 @@ export const ADVISOR_RULES = Object.freeze([
   { id: 11, desc: '一切正常', advice: '保持节奏。慢就是快。' },
 ]);
 
-export const ADVISOR_FORMAT = '经理，现在最卡的是：①{b1}；②{b2}；③{b3}。我的建议：{a1}。';
+export const ADVISOR_FORMAT = '经理，现在最要紧的是：{issues}。建议：{advice}。';
+export const ADVISOR_CREW = Object.freeze({
+  onWay: '{pkg}还在等{trade}，最早第 {day} 天进场',
+  wait: '让时间推进，等队伍到场再开工',
+  missing: '{pkg}有工作面，但还没有{trade}',
+  hire: '招 {n} 个{trade}',
+});
+
+export const START_TEXT = Object.freeze({
+  confirmReplace: '开始新局？新局保存时会覆盖目前的存档。',
+  loading: '正在准备工地…',
+});
+
+export const COMPACT_PANEL_TEXT = Object.freeze({ packages: '工程包', metrics: '队伍与指标', label: '工地管理面板' });
 
 export const STONE_CANDIDATES = Object.freeze({
   typhoon_x2: ['风雨同舟九百天', '台风过后城堡还在'],

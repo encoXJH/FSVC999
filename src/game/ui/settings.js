@@ -104,7 +104,7 @@ export function createSettings(settings, { onChange, onClear } = {}) {
   close.addEventListener('click', hide);
   mask.addEventListener('click', (e) => { if (e.target === mask) hide(); });
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
+    if (e.key !== 'Escape' || e.repeat || e.defaultPrevented) return;
     e.preventDefault();
     if (mask.style.display === 'none') open(); else hide();
   });

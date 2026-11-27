@@ -1,11 +1,12 @@
 // src/game/ui/title.js — 标题画面（本地视频背景，失败时回退实时 3D）
+import { START_TEXT } from '../data/text.js';
 const TITLE_VIDEO = '/assets/game/video/home.mp4';
 
-export function showTitle(core, { hasSave = false, stones = [], saveError = '', chapters = [], onSettings } = {}) {
+export function showTitle({ hasSave = false, shouldConfirmNew = () => hasSave, stones = [], saveError = '', chapters = [], onSettings, whenSceneReady } = {}) {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.id = 'title-screen';
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:80;display:block;overflow-y:auto;background:rgba(4,8,12,.38);font-family:var(--serif);color:#f3c873;';
+    overlay.classList.add('title-poster');
     const video = document.createElement('video');
     video.className = 'title-bg-video';
     video.src = TITLE_VIDEO;
@@ -48,15 +49,18 @@ export function showTitle(core, { hasSave = false, stones = [], saveError = '', 
     const addButton = (text, fn, primary = false) => {
       const b = document.createElement('button');
       b.textContent = text;
-      b.style.cssText = `padding:10px 20px;border:1px solid #f3c873;background:${primary ? 'rgba(243,200,115,.25)' : 'rgba(8,12,18,.65)'};color:#f3c873;font:18px var(--serif);cursor:pointer;`;
+      b.className = primary ? 'title-button primary' : 'title-button';
       b.addEventListener('click', fn);
       buttons.appendChild(b);
       return b;
     };
-    let skipTutorial = false;
-    addButton('开始建设', () => finish({ action: 'start', skipTutorial }), true);
-    if (hasSave) addButton('继续', () => finish({ action: 'continue', skipTutorial }));
-    addButton('跳过教程并开始', () => { skipTutorial = true; finish({ action: 'start', skipTutorial }); });
+    function newGame(skipTutorial) {
+      if (shouldConfirmNew() && !window.confirm(START_TEXT.confirmReplace)) return;
+      finish({ action: 'start', skipTutorial });
+    }
+    if (hasSave) addButton('继续', () => finish({ action: 'continue' }), true);
+    addButton('开始建设', () => newGame(false), !hasSave);
+    addButton('跳过教程并开始', () => newGame(true));
     addButton('设置', () => onSettings?.());
     const chapterList = document.createElement('div');
     chapterList.style.cssText = 'display:none;flex-direction:column;gap:6px;margin-top:2px;padding-top:10px;border-top:1px solid rgba(243,200,115,.35);';
@@ -73,7 +77,7 @@ export function showTitle(core, { hasSave = false, stones = [], saveError = '', 
 
     document.body.appendChild(overlay);
     document.getElementById('ui').style.display = 'none';
-    let running = false;
+    let running = false, closed = false, fallbackRequested = false;
     let videoPlaying = false;
     let start = performance.now();
     let lastEnvironmentStep = -1;
@@ -88,18 +92,30 @@ export function showTitle(core, { hasSave = false, stones = [], saveError = '', 
       requestAnimationFrame(frame);
     }
     function startFallback() {
-      if (running || videoPlaying) return;
-      running = true;
-      start = performance.now();
-      requestAnimationFrame(frame);
+      if (closed || running || videoPlaying || fallbackRequested) return;
+      fallbackRequested = true;
+      Promise.resolve(whenSceneReady).then(() => {
+        fallbackRequested = false;
+        if (closed || videoPlaying) return;
+        overlay.classList.remove('title-poster');
+        running = true;
+        start = performance.now();
+        requestAnimationFrame(frame);
+      }, () => {});
     }
-    const useVideo = () => { videoPlaying = true; running = false; };
-    video.addEventListener('canplay', () => { video.play().then(useVideo).catch(startFallback); });
-    video.addEventListener('error', () => { videoPlaying = false; startFallback(); });
-    video.play().then(useVideo).catch(() => {});
-    setTimeout(startFallback, 2500);
+    const useVideo = () => {
+      if (closed) return;
+      video.classList.add('playing');
+      videoPlaying = true;
+      running = false;
+    };
+    video.addEventListener('error', () => { video.classList.remove('playing'); videoPlaying = false; startFallback(); });
+    video.play().then(useVideo).catch(startFallback);
+    const fallbackTimer = setTimeout(startFallback, 2500);
 
     function finish(choice) {
+      closed = true;
+      clearTimeout(fallbackTimer);
       running = false;
       videoPlaying = false;
       video.pause();
