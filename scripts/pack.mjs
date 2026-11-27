@@ -8,7 +8,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = resolve(ROOT, 'dist/999days-v1.0.zip');
 const ROOT_FILES = [
   'index.html', 'src', 'assets', 'server.mjs', '.env.example',
-  '启动校园模型.bat', '开始游戏.bat', 'README.md', 'CREDITS.md', 'package.json',
+  '启动校园模型.bat', '开始游戏.bat', 'README.md', 'CREDITS.md', 'package.json', 'scripts/tts-reference.py',
   'node_modules/three/build', 'node_modules/three/examples/jsm', 'node_modules/three/LICENSE',
 ];
 

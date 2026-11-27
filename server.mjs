@@ -1,12 +1,13 @@
 // server.mjs — 静态服务 + /api/llm 代理（只用 node 内置模块，零依赖）
 import { createServer } from 'node:http';
-import { readFile, stat, mkdir, unlink } from 'node:fs/promises';
+import { readFile, stat, mkdir, unlink, rename, realpath } from 'node:fs/promises';
 import { existsSync, readFileSync, createReadStream } from 'node:fs';
-import { join, extname, resolve, normalize } from 'node:path';
+import { join, extname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { speechProfile } from './src/game/data/voice.js';
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)));
 
@@ -29,12 +30,17 @@ const LLM_MODEL = ENV.LLM_MODEL || 'deepseek-chat';
 const LLM_TIMEOUT = Number(ENV.LLM_TIMEOUT_MS || 30000);
 const DAILY_LIMIT = Number(ENV.LLM_DAILY_LIMIT || 0);
 
-// 本地离线 TTS：Piper 生成中文语音，再按用户参考音频做音高与频谱匹配。
+// 本地参考音色不可用时走 Piper，再由客户端降级到系统朗读。
 let FFMPEG = null;
 try { FFMPEG = createRequire(import.meta.url)('ffmpeg-static'); } catch { /* 无编码器时仅回退浏览器朗读 */ }
-const PYTHON = process.platform === 'win32' ? 'python' : 'python3';
+const PYTHON = ENV.TTS_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 const TTS_MODEL = join(ROOT, 'assets/game/tts/zh_CN-huayan-medium.onnx');
 const TTS_CACHE = join(ROOT, 'tmp/tts-cache');
+const REFERENCE_DIR = resolve(ROOT, ENV.TTS_REFERENCE_DIR ?? 'voice-local');
+const REFERENCE_SCRIPT = join(ROOT, 'scripts/tts-reference.py');
+const REFERENCE_MODEL = join(REFERENCE_DIR, 'sherpa-onnx-zipvoice-distill-int8-zh-en-emilia');
+const REFERENCE_FILES = ['encoder.int8.onnx', 'decoder.int8.onnx', 'tokens.txt', 'lexicon.txt', 'espeak-ng-data', 'vocos_24khz.onnx'];
+const REFERENCE_SPEED = { li: 0.96, chen: 1.02, fang: 0.96, huang: 0.91, zhou: 1.07, zheng: 0.94 };
 const TTS_PROFILES = Object.freeze({
   li: { pitch: 1.175, length: 1.10 },
   chen: { pitch: 1.22, length: 1.02 },
@@ -58,32 +64,70 @@ function runProcess(command, args, input, timeoutMs) {
       if (code === 0) resolveRun();
       else rejectRun(new Error(stderr.trim() || `exit_${code}`));
     });
+    child.stdin.on('error', () => {});
     if (input) child.stdin.write(input);
     child.stdin.end();
   });
 }
 
+function referenceReady(gender) {
+  return ENV.TTS_REFERENCE_DIR !== '' && existsSync(REFERENCE_SCRIPT)
+    && REFERENCE_FILES.every((file) => existsSync(join(REFERENCE_MODEL, file)))
+    && ['wav', 'txt'].every((ext) => existsSync(join(REFERENCE_DIR, `${gender}.${ext}`)));
+}
+
 function ttsAvailable() {
-  return !!(FFMPEG && existsSync(TTS_MODEL));
+  return !!(FFMPEG && (existsSync(TTS_MODEL) || referenceReady('male') || referenceReady('female')));
+}
+
+async function renderSpeech(key, generate, filter) {
+  await mkdir(TTS_CACHE, { recursive: true });
+  const output = join(TTS_CACHE, `${key}.mp3`);
+  if (existsSync(output)) return readFile(output);
+  const raw = join(TTS_CACHE, `${key}-${process.pid}.wav`);
+  const partial = join(TTS_CACHE, `${key}-${process.pid}.mp3`);
+  try {
+    await generate(raw);
+    await runProcess(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', '-i', raw, '-af', filter, '-ar', '48000', '-c:a', 'libmp3lame', '-b:a', '128k', partial], null, 30000);
+    const audio = await readFile(partial);
+    await rename(partial, output);
+    return audio;
+  } finally {
+    await Promise.all([raw, partial].map((path) => unlink(path).catch(() => {})));
+  }
 }
 
 async function synthesizeTts(speaker, text) {
-  const profile = TTS_PROFILES[speaker];
-  if (!profile || !ttsAvailable()) throw new Error('tts_unavailable');
-  await mkdir(TTS_CACHE, { recursive: true });
-  const key = createHash('sha1').update(`${speaker}\0${text}`).digest('hex');
-  const output = join(TTS_CACHE, `${key}.mp3`);
-  if (!existsSync(output)) {
-    const raw = join(TTS_CACHE, `${key}.wav`);
-    await runProcess(PYTHON, [
-      '-m', 'piper', '-m', TTS_MODEL, '--data-dir', join(ROOT, 'assets/game/tts'),
-      '-f', raw, '--length-scale', String(profile.length), '--sentence-silence', '0.3',
-    ], text, 120000);
-    const filter = `rubberband=pitch=${profile.pitch}:tempo=1.0:formant=preserved,firequalizer=gain_entry='${TTS_EQ}',alimiter=limit=0.9`;
-    await runProcess(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', '-i', raw, '-af', filter, '-ar', '48000', '-c:a', 'libmp3lame', '-b:a', '128k', output], null, 30000);
-    await unlink(raw).catch(() => {});
+  const { gender } = speechProfile(speaker);
+  if (referenceReady(gender)) {
+    try {
+      const hash = createHash('sha256').update(`zipvoice-v1\0${speaker}\0${REFERENCE_SPEED[speaker]}\0${text}\0`);
+      for (const ext of ['wav', 'txt']) hash.update(await readFile(join(REFERENCE_DIR, `${gender}.${ext}`)));
+      for (const file of REFERENCE_FILES) {
+        const meta = await stat(join(REFERENCE_MODEL, file));
+        hash.update(`\0${meta.size}:${meta.mtimeMs}`);
+      }
+      const data = await renderSpeech(hash.digest('hex'), (raw) => runProcess(PYTHON, [
+        REFERENCE_SCRIPT, REFERENCE_DIR, gender, raw, String(REFERENCE_SPEED[speaker]),
+      ], text, 15000), 'alimiter=limit=0.9');
+      return { data, engine: 'zipvoice-reference' };
+    } catch { console.warn('[tts] reference synthesis failed; trying Piper'); }
   }
-  return readFile(output);
+  if (!existsSync(TTS_MODEL)) throw new Error('tts_unavailable');
+  const profile = TTS_PROFILES[speaker];
+  const key = createHash('sha1').update(`${speaker}\0${text}`).digest('hex');
+  const filter = `rubberband=pitch=${profile.pitch}:tempo=1.0:formant=preserved,firequalizer=gain_entry='${TTS_EQ}',alimiter=limit=0.9`;
+  const data = await renderSpeech(key, (raw) => runProcess(PYTHON, [
+    '-m', 'piper', '-m', TTS_MODEL, '--data-dir', join(ROOT, 'assets/game/tts'),
+    '-f', raw, '--length-scale', String(profile.length), '--sentence-silence', '0.3',
+  ], text, 120000), filter);
+  return { data, engine: 'piper-offline' };
+}
+
+// 用路径段做白名单；私人提示音、缓存和 .env 均不属于静态资源。
+function publiclyServed(path) {
+  return path === 'index.html' || !path.split('/').some((segment) => segment.startsWith('.'))
+    && ['assets/', 'src/', 'node_modules/three/'].some((prefix) => path.startsWith(prefix));
 }
 
 // ---- 限流与配额 ----
@@ -179,6 +223,7 @@ async function handleLlm(req, res) {
 }
 
 async function handleTts(req, res) {
+  req.setEncoding('utf8');
   let body = '';
   for await (const chunk of req) {
     body += chunk;
@@ -188,26 +233,28 @@ async function handleTts(req, res) {
   try { payload = JSON.parse(body); } catch { send(res, 400, { ok: false, error: 'bad_json' }); return; }
   const speaker = String(payload?.speaker || '');
   const text = String(payload?.text || '').trim();
-  if (!TTS_PROFILES[speaker] || !text || text.length > 500) { send(res, 400, { ok: false, error: 'bad_request' }); return; }
+  if (!Object.hasOwn(TTS_PROFILES, speaker) || !text || text.length > 500) { send(res, 400, { ok: false, error: 'bad_request' }); return; }
   if (!ttsAvailable()) { send(res, 200, { ok: false, error: 'unavailable' }); return; }
   const task = ttsQueue.then(() => synthesizeTts(speaker, text));
   ttsQueue = task.catch(() => {});
   try {
-    const data = await task;
-    res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-store', 'Content-Length': data.length });
+    const { data, engine } = await task;
+    res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-store', 'Content-Length': data.length, 'X-TTS-Engine': engine });
     res.end(data);
-  } catch (error) {
-    console.log(`[tts] ${error.message}`);
+  } catch {
+    console.warn('[tts] offline synthesis failed');
     send(res, 200, { ok: false, error: 'synth_failed' });
   }
 }
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
-  const path = decodeURIComponent(url.pathname);
+  let path;
+  try { path = decodeURIComponent(url.pathname); }
+  catch { send(res, 400, 'invalid path', 'text/plain'); return; }
 
   if (path === '/api/tts/status' && req.method === 'GET') {
-    send(res, 200, { available: ttsAvailable(), offline: true });
+    send(res, 200, { available: ttsAvailable(), offline: true, references: { male: referenceReady('male'), female: referenceReady('female') } });
     return;
   }
   if (path === '/api/tts' && req.method === 'POST') { await handleTts(req, res); return; }
@@ -218,9 +265,10 @@ const server = createServer(async (req, res) => {
   if (path === '/api/llm' && req.method === 'POST') { await handleLlm(req, res); return; }
 
   // 静态文件
-  let fp = normalize(join(ROOT, path === '/' ? 'index.html' : path));
-  if (!fp.startsWith(ROOT)) { send(res, 403, 'forbidden', 'text/plain'); return; }
+  const fp = join(ROOT, path === '/' ? 'index.html' : path);
+  if (!publiclyServed(relative(ROOT, fp).replaceAll('\\', '/'))) { send(res, 403, 'forbidden', 'text/plain'); return; }
   try {
+    if (!publiclyServed(relative(ROOT, await realpath(fp)).replaceAll('\\', '/'))) { send(res, 403, 'forbidden', 'text/plain'); return; }
     const st = await stat(fp);
     if (st.isDirectory()) { send(res, 403, 'forbidden', 'text/plain'); return; }
     const ext = extname(fp).toLowerCase();

@@ -4,3 +4,4 @@ tmp/
 *.log
 dist/
 .trae-html-share-packages/
+/voice-local/

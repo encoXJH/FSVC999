@@ -55,6 +55,13 @@ test('/api/llm/status without key returns offline, no key leaked', async () => {
   assert.ok(!JSON.stringify(data).toLowerCase().includes('sk-'), 'should not leak key');
 });
 
+test('静态资源不暴露 .env、本地参考录音或合成缓存', async () => {
+  for (const path of ['/.env', '/voice-local/male.wav', '/tmp/tts-cache/sample.mp3', '/assets/..%2fvoice-local/female.txt']) {
+    assert.equal((await fetch(base + path)).status, 403, path);
+  }
+  assert.equal((await fetch(base + '/src/game/boot.js')).status, 200);
+});
+
 test('MP4 支持分段读取与正确 MIME', async () => {
   const r = await fetch(base + '/assets/game/video/home.mp4', { headers: { Range: 'bytes=0-1023' } });
   assert.equal(r.status, 206);
@@ -70,23 +77,31 @@ test('MP4 支持分段读取与正确 MIME', async () => {
 test('离线 TTS 返回真实音频并缓存', async () => {
   const status = await (await fetch(base + '/api/tts/status')).json();
   assert.equal(status.available, true);
+  assert.equal(status.offline, true);
+  for (const gender of ['male', 'female']) assert.equal(typeof status.references[gender], 'boolean');
   const payload = { speaker: 'li', text: '先干活。' };
   const first = await fetch(base + '/api/tts', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   });
   assert.equal(first.status, 200);
   assert.equal(first.headers.get('content-type'), 'audio/mpeg');
+  assert.match(first.headers.get('x-tts-engine'), /^(zipvoice-reference|piper-offline)$/);
   const audio = await first.arrayBuffer();
   assert.ok(audio.byteLength > 1000);
   const second = await fetch(base + '/api/tts', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   });
   assert.equal(second.headers.get('content-type'), 'audio/mpeg');
-  assert.equal((await second.arrayBuffer()).byteLength, audio.byteLength);
+  assert.equal(second.headers.get('x-tts-engine'), first.headers.get('x-tts-engine'));
+  assert.deepEqual(new Uint8Array(await second.arrayBuffer()), new Uint8Array(audio));
   const invalid = await fetch(base + '/api/tts', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ speaker: 'bad', text: 'x' }),
   });
   assert.equal(invalid.status, 400);
+  const prototypeKey = await fetch(base + '/api/tts', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ speaker: 'constructor', text: 'x' }),
+  });
+  assert.equal(prototypeKey.status, 400);
 });
 
 test('POST /api/llm with invalid kind returns 400', async () => {

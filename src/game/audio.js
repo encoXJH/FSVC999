@@ -241,7 +241,8 @@ export function createAudio(settings) {
       };
       source.start();
       serverTtsAvailable = true;
-      lastSpeech = { speaker, engine: 'piper-offline', voice: '参考音高与频谱匹配', rate: profile.rate, pitch: profile.pitch };
+      const reference = response.headers.get('x-tts-engine') === 'zipvoice-reference';
+      lastSpeech = { speaker, engine: reference ? 'zipvoice-reference' : 'piper-offline', voice: reference ? profile.gender : 'Piper', rate: profile.rate, pitch: profile.pitch };
     } catch {
       serverTtsAvailable = false;
       if (request === speechRequest) speakBrowser(speaker, text, profile);

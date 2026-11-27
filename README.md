@@ -59,6 +59,16 @@ LLM_MODEL=deepseek-chat
 
 Key 只由本地服务器读取，不会发送到前端，也不应提交到仓库。兼容 OpenAI `chat/completions` 格式的服务可修改 `LLM_BASE_URL` 和 `LLM_MODEL`。
 
+### 可选：用本机参考音色朗读
+
+在设置中打开「朗读角色回话」。默认不需要额外配置；缺少参考模型时，按现有顺序回退 Piper 或系统中文朗读。要启用两套参考音色：
+
+1. 确保安装了项目 Node 依赖，再在服务端 Python 环境安装 `sherpa-onnx==1.13.3`。
+2. 在仓库根目录创建私有的 `voice-local/`，或用服务端 `.env` 的 `TTS_REFERENCE_DIR` 指定其他非公开目录。准备 `male.wav`、`female.wav`（约 3–6 秒的干净人声、单声道 16-bit PCM）、同名 UTF-8 `.txt`（片段准确台词）。不要把录音放进 `assets/` 或 `src/`。
+3. 从 sherpa-onnx 的 TTS Models 发布页取得 `sherpa-onnx-zipvoice-distill-int8-zh-en-emilia.tar.bz2` 并解压到该目录；将其 Vocoder Models 发布页的 `vocos_24khz.onnx` 放进解压的模型子目录。重启 `npm start` 后，`/api/tts/status` 会显示两份参考的配置状态。
+
+参考音频和文字只在本机用于条件合成；默认不写进 Git 或发布包。不把保留的私人录音或生成的参考音色样音用于分发，除非先确认相应授权。
+
 ## 操作
 
 | 操作 | 功能 |
