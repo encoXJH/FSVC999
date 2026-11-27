@@ -69,7 +69,7 @@ test('成功和失败片尾各有八项制作署名，四人各占两项，工�
     assert.equal(rows.length, 8);
     assert.equal(new Set(rows.map(([role]) => role)).size, 8);
     assert.deepEqual(rows.map(([, name]) => name), ['encoX', '许钧泓', '周锦斌', 'her3', 'encoX', '许钧泓', '周锦斌', 'her3']);
-    assert.match(tools, /AI 协作开发\s+Trae \/ Kimi/);
+    assert.doesNotMatch(tools, /AI 协作开发|Trae \/ Kimi/);
     assert.match(tools, /游戏内 AI\s+离线模板/);
     assert.match(tools, /三维引擎\s+three\.js/);
   }

@@ -171,7 +171,6 @@ export const CREDITS = Object.freeze({
 音乐整合          周锦斌
 音效整合          her3`,
   tools: `—— 技术与工具 ——
-AI 协作开发       {aiTools}
 游戏内 AI         {llmName}
 三维引擎          three.js`,
   final: '每一栋楼，都有人把它一层一层托起来。',

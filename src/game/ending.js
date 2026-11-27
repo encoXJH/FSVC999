@@ -129,7 +129,6 @@ function buildCredits(state, result, epilogues, production) {
     cranePeak: state.stats.cranePeak,
   });
   const tools = fill(CREDITS.tools, {
-    aiTools: production.aiTools || 'Trae / Kimi',
     llmName: production.llmName || (state.aiOnline ? 'AI 大模型' : '离线模板'),
   });
   const later = `—— 后来 ——\n${epilogues.map((e) => e.text).join('\n\n')}`;
