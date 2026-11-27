@@ -4,14 +4,7 @@ import { getActiveEvent } from './events.js';
 import { PACKAGES } from './data/packages.js';
 import { TRADES } from './data/trades.js';
 
-export const DEMO_CHAPTERS = Object.freeze([
-  { id: 'opening', name: '开场' },
-  { id: 'typhoon', name: '台风' },
-  { id: 'gaokao', name: '高考' },
-  { id: 'truss', name: '网架' },
-  { id: 'semester', name: '开学' },
-  { id: 'finale', name: '结局前夜' },
-]);
+export { DEMO_CHAPTERS } from './data/text.js';
 
 export const DEMO_SCRIPT = [
   { day: 2, radio: '招三个土方队，先把场地平了' },

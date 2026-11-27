@@ -20,5 +20,7 @@ test('六个章节存档均可离线反序列化且小于 200 KB', () => {
     const state = deserializeState(readFileSync(file, 'utf8'));
     assert.equal(state.seed, 20230301);
     assert.ok(Number.isFinite(state.day) && state.day >= 1 && state.day <= 1199);
+    assert.equal(chapter.day, state.day, `${chapter.id} 卡片日期应与存档一致`);
+    assert.ok(chapter.name && chapter.description.trim());
   }
 });

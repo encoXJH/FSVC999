@@ -350,6 +350,7 @@ async function prepareGameScene() {
 async function startGame() {
   let state = null;
   let resume = false;
+  let chapterTrial = false;
   let saveEnabled = !debug && !demoMode && !q.has('jump');
   saveGuard = () => saveEnabled;
   let tutorialAllowed = !debug && !demoMode;
@@ -410,6 +411,7 @@ async function startGame() {
       const response = await fetch(`/assets/game/demo-saves/${choice.chapter}.json`);
       if (!response.ok) throw new Error(`章节存档不存在: ${choice.chapter}`);
       chapterState = deserializeState(await response.text());
+      chapterTrial = true;
       resume = true;
       saveEnabled = false;
       tutorialAllowed = false;
@@ -794,14 +796,14 @@ async function startGame() {
     audio.setScene('title');
 
     const choice = await showTitle({
-      hasSave: true,
+      hasSave: !chapterTrial || readSave().ok,
       shouldConfirmNew: () => readSave().ok,
       stones: readStones(),
       chapters: DEMO_CHAPTERS,
       onSettings: settingsPanel.open,
       onFilmChange: audio.setFilmActive,
     });
-    if (choice.action !== 'continue') {
+    if (chapterTrial || choice.action !== 'continue') {
       location.href = titleChoiceUrl(choice);
       return;
     }

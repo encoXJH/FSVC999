@@ -11,6 +11,8 @@ import { createMetricsPanel } from '../src/game/ui/metrics.js';
 import { createAudio } from '../src/game/audio.js';
 import { createModal } from '../src/game/ui/modal.js';
 import { attachTitleFilm } from '../src/game/ui/title-film.js';
+import { createChapterPicker } from '../src/game/ui/title-chapters.js';
+import { DEMO_CHAPTERS } from '../src/game/demo.js';
 
 class FakeEventTarget {
   constructor() { this.listeners = new Map(); }
@@ -117,6 +119,7 @@ class FakeElement extends FakeEventTarget {
     this.classList = new FakeClassList(this);
   }
   set textContent(value) { this._text = String(value); this.children = []; }
+  get isConnected() { return this === this.ownerDocument.body || !!this.parentNode?.isConnected; }
   get textContent() { return this._text + this.children.map((child) => child.textContent).join(''); }
   set innerHTML(value) { parseHtml(this, String(value)); }
   get innerHTML() { return this._text; }
@@ -491,6 +494,31 @@ test('原片只在点击后载入，从头有声播放，退出释放视频并�
   assert.equal(content.inert, false);
   assert.ok(paused && released && focused);
   assert.deepEqual(changes, [true, false]);
+});
+
+test('六张章节卡只通过选择回调打开对应快照，关弹窗会回焦入口', (t) => {
+  const { root } = installDom(t);
+  document.body.appendChild(root);
+  const picks = [];
+  const trigger = createChapterPicker(root, DEMO_CHAPTERS, (id) => picks.push(id));
+  root.appendChild(trigger);
+  const dialog = root.querySelector('#title-chapters');
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => { dialog.open = false; dialog.dispatchEvent({ type: 'close' }); };
+  const cards = root.querySelectorAll('.title-chapter-card');
+  assert.equal(cards.length, 6);
+  trigger.dispatchEvent({ type: 'click' });
+  assert.ok(dialog.open);
+  const dismissed = !dialog.dispatchEvent({ type: 'keydown', key: 'Escape', stopPropagation() {} });
+  assert.ok(dismissed && !dialog.open);
+  assert.equal(document.activeElement, trigger);
+  assert.deepEqual(picks, []);
+  for (const card of cards) {
+    trigger.dispatchEvent({ type: 'click' });
+    card.dispatchEvent({ type: 'click' });
+    assert.equal(dialog.open, false);
+  }
+  assert.deepEqual(picks, DEMO_CHAPTERS.map((chapter) => chapter.id));
 });
 
 test('UI 的 innerHTML 仅为无插值静态模板，动态文本安全写入', async () => {

@@ -1,6 +1,7 @@
 // src/game/ui/title.js — 游戏主页与显式的影片入口
 import { FILM_TEXT, START_TEXT } from '../data/text.js';
 import { attachTitleFilm } from './title-film.js';
+import { createChapterPicker } from './title-chapters.js';
 const ORIGINAL_FILM = '/assets/game/video/home.mp4';
 
 export function showTitle({ hasSave = false, shouldConfirmNew = () => hasSave, stones = [], saveError = '', chapters = [], onSettings, onFilmChange } = {}) {
@@ -67,21 +68,12 @@ export function showTitle({ hasSave = false, shouldConfirmNew = () => hasSave, s
     if (hasSave) addButton('继续', () => finish({ action: 'continue' }), true);
     addButton(START_TEXT.standard, newGame, !hasSave, START_TEXT.standardNote);
     addButton('设置', () => onSettings?.());
-    const chapterList = document.createElement('div');
-    chapterList.style.cssText = 'display:none;flex-direction:column;gap:6px;margin-top:2px;padding-top:10px;border-top:1px solid rgba(243,200,115,.35);';
-    addButton('评委通道', () => { chapterList.style.display = chapterList.style.display === 'none' ? 'flex' : 'none'; });
-    buttons.appendChild(chapterList);
-    for (const chapter of chapters) {
-      const button = addButton(chapter.name, () => finish({ action: 'chapter', chapter: chapter.id }));
-      button.style.fontSize = '15px';
-      button.style.padding = '8px 16px';
-      chapterList.appendChild(button);
-    }
     const film = attachTitleFilm({ overlay, content, video, src: ORIGINAL_FILM, onChange: onFilmChange,
       onFallback: () => finish({ action: 'film' }),
     });
     addButton(FILM_TEXT.watch, (event) => film.open(event.currentTarget));
     addButton('探探学校', () => finish({ action: 'viewer' }));
+    if (chapters.length) buttons.appendChild(createChapterPicker(overlay, chapters, (chapter) => finish({ action: 'chapter', chapter })));
 
     document.body.appendChild(overlay);
     document.getElementById('ui').style.display = 'none';

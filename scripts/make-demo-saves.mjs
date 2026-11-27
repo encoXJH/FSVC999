@@ -1,4 +1,4 @@
-// 用 balanced 机器人生成评委通道的六个离线章节快照
+// 用 balanced 机器人生成章节试玩的六个离线快照
 import { mkdirSync, writeFileSync, statSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';

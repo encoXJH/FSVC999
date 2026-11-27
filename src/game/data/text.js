@@ -206,6 +206,23 @@ export const ERROR_TEXT = Object.freeze({
 
 export const VOICE_SETTINGS_TEXT = Object.freeze({ level: '角色语音', enabled: '自动朗读角色回话及事件' });
 
+export const CHAPTER_PICKER_TEXT = Object.freeze({
+  title: '章节试玩',
+  close: '关闭章节试玩',
+  intro: '选一个施工节点，直接进入并做出你的选择，不必从头重玩。',
+  saveNote: '试玩使用独立进度，不会写入正式存档。',
+  day: '第 {day} 天',
+});
+
+export const DEMO_CHAPTERS = Object.freeze([
+  { id: 'opening', name: '工地起步', day: 1, description: '从一片空地开始，给工地安排第一批施工队。' },
+  { id: 'typhoon', name: '台风将至', day: 148, description: '台风预警响起。决定是否停工、给塔吊降臂。' },
+  { id: 'gaokao', name: '高考请假', day: 451, description: '老陈想请假陪女儿高考。工期正紧，你怎么安排？' },
+  { id: 'truss', name: '体育馆网架', day: 464, description: '为体育馆选择钢网架施工方案，权衡工期和风险。' },
+  { id: 'semester', name: '开学交付', day: 917, description: '学生就要进校，看看宿舍和食堂能否如期交付。' },
+  { id: 'finale', name: '竣工验收', day: 921, description: '选择迎检方式，看校园交付后的结局。' },
+]);
+
 export const FILM_TEXT = Object.freeze({
   watch: '观看原片',
   back: '← 返回主页',
