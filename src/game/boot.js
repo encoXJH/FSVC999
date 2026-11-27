@@ -398,7 +398,6 @@ async function startGame() {
       choice = await showTitle({
         hasSave: saved.ok,
         shouldConfirmNew: () => readSave().ok,
-        whenSceneReady: scene,
         stones: readStones(),
         saveError,
         chapters: DEMO_CHAPTERS,

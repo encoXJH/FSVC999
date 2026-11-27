@@ -1,21 +1,17 @@
-// src/game/ui/title.js — 标题画面（本地视频背景，失败时回退实时 3D）
+// src/game/ui/title.js — 游戏主页与显式的影片入口
 import { FILM_TEXT, START_TEXT } from '../data/text.js';
 import { attachTitleFilm } from './title-film.js';
-const TITLE_VIDEO = '/assets/game/video/home.mp4';
+const ORIGINAL_FILM = '/assets/game/video/home.mp4';
 
-export function showTitle({ hasSave = false, shouldConfirmNew = () => hasSave, stones = [], saveError = '', chapters = [], onSettings, onFilmChange, whenSceneReady } = {}) {
+export function showTitle({ hasSave = false, shouldConfirmNew = () => hasSave, stones = [], saveError = '', chapters = [], onSettings, onFilmChange } = {}) {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.id = 'title-screen';
-    overlay.classList.add('title-poster');
     const video = document.createElement('video');
-    video.className = 'title-bg-video';
-    video.src = TITLE_VIDEO;
+    video.className = 'title-film-video';
     video.muted = true;
-    video.loop = true;
-    video.autoplay = true;
     video.playsInline = true;
-    video.preload = 'auto';
+    video.preload = 'none';
     video.setAttribute('aria-hidden', 'true');
     overlay.appendChild(video);
     const content = document.createElement('div');
@@ -73,62 +69,15 @@ export function showTitle({ hasSave = false, shouldConfirmNew = () => hasSave, s
       button.style.padding = '8px 16px';
       chapterList.appendChild(button);
     }
-    const film = attachTitleFilm({ overlay, content, video, onChange: onFilmChange,
+    const film = attachTitleFilm({ overlay, content, video, src: ORIGINAL_FILM, onChange: onFilmChange,
       onFallback: () => finish({ action: 'film' }),
-      resumeBackground: () => { video.play().then(useVideo).catch(startFallback); },
     });
-    addButton(FILM_TEXT.watch, (event) => {
-      running = false;
-      film.open(event.currentTarget);
-    });
+    addButton(FILM_TEXT.watch, (event) => film.open(event.currentTarget));
     addButton('探探学校', () => finish({ action: 'viewer' }));
 
     document.body.appendChild(overlay);
     document.getElementById('ui').style.display = 'none';
-    let running = false, closed = false, fallbackRequested = false;
-    let videoPlaying = false;
-    let start = performance.now();
-    let lastEnvironmentStep = -1;
-    function frame(now) {
-      if (!running) return;
-      const t = ((now - start) / 1000) % 27;
-      const environmentStep = Math.floor((now - start) / 250);
-      if (environmentStep !== lastEnvironmentStep) {
-        lastEnvironmentStep = environmentStep;
-        window.renderAt(t, true, true, true);
-      } else window.renderAt(t, true, false, true);
-      requestAnimationFrame(frame);
-    }
-    function startFallback() {
-      if (closed || running || videoPlaying || fallbackRequested || film.active) return;
-      fallbackRequested = true;
-      Promise.resolve(whenSceneReady).then(() => {
-        fallbackRequested = false;
-        if (closed || videoPlaying || film.active) return;
-        overlay.classList.remove('title-poster');
-        running = true;
-        start = performance.now();
-        requestAnimationFrame(frame);
-      }, () => {});
-    }
-    const useVideo = () => {
-      if (closed) return;
-      video.classList.add('playing');
-      videoPlaying = true;
-      running = false;
-    };
-    video.addEventListener('error', () => { video.classList.remove('playing'); videoPlaying = false; startFallback(); });
-    video.play().then(useVideo).catch(startFallback);
-    const fallbackTimer = setTimeout(startFallback, 2500);
-
     function finish(choice) {
-      closed = true;
-      clearTimeout(fallbackTimer);
-      running = false;
-      videoPlaying = false;
-      video.pause();
-      video.removeAttribute('src');
-      video.load();
       clearInterval(stoneTimer);
       overlay.remove();
       resolve(choice);

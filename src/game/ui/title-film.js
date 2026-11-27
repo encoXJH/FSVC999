@@ -1,7 +1,7 @@
 import { FILM_TEXT } from '../data/text.js';
 
-// 原片与标题背景共用媒体元素和已缓冲的数据，不重新打开 3D 页面。
-export function attachTitleFilm({ overlay, content, video, onChange, onFallback, resumeBackground }) {
+// 手动打开后才请求原片，过程中不离开主页。
+export function attachTitleFilm({ overlay, content, video, src, onChange, onFallback }) {
   const tools = document.createElement('div');
   tools.className = 'title-film-tools';
   const back = document.createElement('button');
@@ -53,9 +53,9 @@ export function attachTitleFilm({ overlay, content, video, onChange, onFallback,
     overlay.setAttribute('aria-modal', 'true');
     overlay.setAttribute('aria-label', FILM_TEXT.watch);
     video.removeAttribute('aria-hidden');
-    video.autoplay = false;
     video.loop = false;
     video.controls = true;
+    video.src = src;
     video.currentTime = 0;
     video.muted = false;
     if (video.volume === 0) video.volume = 1;
@@ -71,6 +71,8 @@ export function attachTitleFilm({ overlay, content, video, onChange, onFallback,
     playback++;
     video.pause();
     video.muted = true;
+    video.removeAttribute('src');
+    video.load();
     document.removeEventListener('keydown', onKeydown, true);
     onChange?.(false);
     if (!resume) return;
@@ -79,10 +81,6 @@ export function attachTitleFilm({ overlay, content, video, onChange, onFallback,
     content.inert = false;
     video.setAttribute('aria-hidden', 'true');
     video.controls = false;
-    video.loop = true;
-    video.autoplay = true;
-    video.currentTime = 0;
-    resumeBackground();
     trigger?.focus();
   }
   function close() { leave(); }
@@ -91,5 +89,5 @@ export function attachTitleFilm({ overlay, content, video, onChange, onFallback,
   fallback.addEventListener('click', () => { leave({ resume: false }); onFallback(); });
   video.addEventListener('playing', () => { if (active) setStatus(''); });
   video.addEventListener('error', failed);
-  return { open, get active() { return active; } };
+  return { open };
 }

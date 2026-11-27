@@ -440,22 +440,27 @@ test('角色语音有独立音量、串行播放，关闭事件时不会丢掉�
   assert.equal(spoken.length, 3);
 });
 
-test('标题原片共用视频，从头有声播放，退出后静音并恢复菜单', async (t) => {
+test('原片只在点击后载入，从头有声播放，退出释放视频并恢复菜单', async (t) => {
   const { root } = installDom(t);
   const content = document.createElement('section');
   const video = document.createElement('video');
   const trigger = document.createElement('button');
   root.append(content, video);
-  let focused = false, paused = false, resumed = false;
+  let focused = false, paused = false, released = false;
   trigger.focus = () => { focused = true; };
   video.currentTime = 14;
   video.loop = video.muted = true;
   video.pause = () => { paused = true; };
+  video.load = () => { released = !video.src; };
+  Object.defineProperty(video, 'src', { get: () => video.getAttribute('src'), set: (value) => video.attributes.set('src', value) });
   let played;
   video.play = () => { played = { muted: video.muted, time: video.currentTime, loop: video.loop }; return Promise.resolve(); };
   const changes = [];
-  const film = attachTitleFilm({ overlay: root, content, video, onChange: (active) => changes.push(active), resumeBackground: () => { resumed = true; } });
+  const film = attachTitleFilm({ overlay: root, content, video, src: '/assets/game/video/home.mp4', onChange: (active) => changes.push(active) });
+  assert.equal(video.src, null);
+  assert.equal(played, undefined);
   film.open(trigger);
+  assert.equal(video.src, '/assets/game/video/home.mp4');
   assert.deepEqual(played, { muted: false, time: 0, loop: false });
   assert.equal(video.controls, true);
   assert.equal(content.inert, true);
@@ -465,7 +470,7 @@ test('标题原片共用视频，从头有声播放，退出后静音并恢复�
   assert.equal(video.muted, true);
   assert.equal(video.controls, false);
   assert.equal(content.inert, false);
-  assert.ok(paused && resumed && focused);
+  assert.ok(paused && released && focused);
   assert.deepEqual(changes, [true, false]);
 });
 
