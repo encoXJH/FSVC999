@@ -1,15 +1,15 @@
-﻿// src/game/data/text.js — 04-STORY §5 教程/闲话/政策评语、§8 离线模板
+// src/game/data/text.js — 04-STORY §5 教程/闲话/政策评语、§8 离线模板
 export const TUTORIAL = Object.freeze([
-  { id: 'G1', trigger: 'E01_end', text: '经理，场地交给你了。先试着说一句："招两个土方队，开始场地准备"。说话就用下面那个对讲机。', highlight: 'radio' },
+  { id: 'G1', trigger: 'E01_end', text: '经理，场地交给你了。对讲机里说“招两个土方队，开始场地准备”，或者到「现场调度」的土方队那一行点两次 ＋。队伍不会马上到，行里会写最早哪天进场。', dispatch: 'earth' },
   { id: 'G2', trigger: 'first_radio', text: '收到。队伍 5 天后进场。时间可以按空格暂停，按 1、2、3 调速度。', highlight: 'speed' },
   { id: 'G3', trigger: 'earth_arrive', text: '挖机到了。你看左边，每个工程包都有进度条，鼠标放到楼上也能看。', highlight: 'packages' },
-  { id: 'G4', trigger: 'E02_end', text: '盖楼得有结构队，还得有塔吊。试试："招四个结构队，租四台塔吊。"', highlight: 'radio' },
-  { id: 'G5', trigger: 'first_ST', text: '主体结构没塔吊，效率只有三成。塔吊不够的楼，名字旁边会亮红灯。', highlight: 'crane' },
-  { id: 'G6', trigger: 'first_rain', text: '下雨了。雨天停工还是冒雨干，你在右边政策里定，也可以直接说"雨天照常干"。', highlight: 'policies' },
+  { id: 'G4', trigger: 'E02_end', text: '场地清出来了，下一步靠结构队做基础、盖主体。「现场调度」里，结构队点 ＋ 是招人，塔吊点 ＋ 是租设备，都要等进场。急着盖的楼，到左边把工程包设为优先。', dispatch: 'structure' },
+  { id: 'G5', trigger: 'first_ST', text: '看左边，楼名旁有警示就是塔吊不够。没塔吊，主体施工的工效要先打三折；可以给急用的楼提优先级，也可以到「现场调度」多租。以后有塔吊闲着，点 − 退租，省下租金。', dispatch: 'crane' },
+  { id: 'G6', trigger: 'first_rain', text: '下雨了。打开「现场调度 → 施工政策 → 雨天」：选“停工避雨”，施工会因天气放慢；选“冒雨施工”，能抢进度，但更伤安全和质量。没必要赶这一天，就先保稳。', dispatch: 'rain' },
   { id: 'G7', trigger: 'day_30', text: '第一笔进度款到了。甲方每 30 天按完成量付 90%，材料钱是当场就花出去的，账要算细。', highlight: 'cash' },
   { id: 'G8', trigger: 'first_memory_event', text: '你的每个选择，大家都记着。想聊天，就直接喊名字，比如"阿芳，最近伙食怎么样"。', highlight: 'radio' },
   { id: 'G9', trigger: 'day_60', text: '不知道哪儿卡了，就问我："李工，现在最卡的是哪里？"', highlight: null },
-  { id: 'G10', trigger: 'first_FA_wait', text: '主体验收要等 15 天，然后才轮到外装。装饰队要提前招，别让楼空等着。', highlight: 'crews' },
+  { id: 'G10', trigger: 'first_FA_wait', text: '主体完了，验收要等 15 天。趁这几天，在「现场调度」给装饰队点 ＋，等他们先进场；验收一过，外装就能接上。', dispatch: 'finish' },
 ]);
 
 export const SITE_GUIDANCE = Object.freeze({
@@ -157,7 +157,33 @@ export const START_TEXT = Object.freeze({
   loading: '正在准备工地…',
 });
 
-export const COMPACT_PANEL_TEXT = Object.freeze({ packages: '工程包', metrics: '队伍与指标', label: '工地管理面板' });
+export const DISPATCH_TEXT = Object.freeze({
+  title: '现场调度',
+  help: '使用说明',
+  locate: '定位到调度',
+  indicators: '现场指标',
+  metricLabels: { quality: '质量', safety: '安全', morale: '士气', trust: '信任' },
+  resources: '队伍与塔吊',
+  resourceLegend: '＋ 招人／租塔吊　− 减员／退租',
+  resourceHelp: '数字是当前在场数量。＋ 招募队伍或租塔吊；− 撤减在场队伍或退租。在途数量和最早进场日另列，余下批次可能晚到。',
+  allocationHelp: '招租会产生费用；进场后按天计费。队伍和塔吊按工程阶段和工程包优先级自动分配。',
+  incoming: '+{n} 在途 · 最早第 {day} 天',
+  stationed: '{name}在场数量',
+  less: '减少{name}', more: '招募{name}', returnCrane: '退租塔吊', rentCrane: '租用塔吊',
+  policies: '施工政策',
+  policyLegend: '全场生效 · 按天结算',
+  policyHelp: '下拉选择适用于全场，从下一次每日结算起体现。',
+  policyNotes: {
+    shift: '加班或夜间连续可提速，但增加开支，并压低士气、安全和质量。',
+    safety: '提高投入可改善安全，但每日费用更高。',
+    quality: '创优提高质量，也会增加费用、放慢施工。',
+    rain: '避雨按天气降效；冒雨可抢进度，但会损害安全和质量。',
+    meals: '加餐有助于提升士气，但会增加每日开支。',
+    wages: '暂缓发放可缓解现金压力，但会积欠工资、降低士气。',
+  },
+});
+
+export const COMPACT_PANEL_TEXT = Object.freeze({ packages: '工程包', metrics: DISPATCH_TEXT.title, label: '工地管理面板' });
 
 export const STONE_CANDIDATES = Object.freeze({
   typhoon_x2: ['风雨同舟九百天', '台风过后城堡还在'],

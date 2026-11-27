@@ -305,20 +305,67 @@ test('片尾结束后清理所有键盘和指针监听器', async (t) => {
   assert.equal(window.innerHeight, 0);
 });
 
-test('在途队伍和塔吊按批次 n 求和', (t) => {
+test('现场调度分别展示在场、在途合计和最早进场日', (t) => {
   const { root } = installDom(t);
   const state = createState(1);
   state.crews.earth.n = 2;
-  state.crews.earth.incoming = [{ arrive: 3, n: 2 }, { arrive: 4, n: 3 }];
+  state.crews.earth.incoming = [{ arrive: 4, n: 3 }, { arrive: 3, n: 1 }];
   state.cranes.n = 1;
-  state.cranes.incoming = [{ arrive: 3, n: 4 }];
+  state.cranes.incoming = [{ arrive: 5, n: 4 }];
   const panel = createMetricsPanel(root, state, () => {}, () => {});
+  const earth = panel.target('earth').row;
+  const crane = panel.target('crane').row;
+  assert.equal(earth.querySelector('.n').textContent, '2');
+  assert.equal(earth.querySelector('.dispatch-incoming').textContent, '+4 在途 · 最早第 3 天');
+  assert.equal(crane.querySelector('.n').textContent, '1');
+  assert.equal(crane.querySelector('.dispatch-incoming').textContent, '+4 在途 · 最早第 5 天');
+  assert.equal(earth.querySelectorAll('button')[1].disabled, true);
+
+  state.crews.earth.n = 6;
+  state.crews.earth.incoming = [];
   panel.update();
-  const rows = root.querySelectorAll('.crew-row');
-  const earth = rows.find((row) => row.querySelector('.label').textContent === '土方队');
-  const crane = rows.find((row) => row.querySelector('.label').textContent === '塔吊');
-  assert.equal(earth.querySelector('.n').textContent, '2(+5)');
-  assert.equal(crane.querySelector('.n').textContent, '1(+4)');
+  assert.equal(earth.querySelector('.n').textContent, '6');
+  assert.equal(earth.querySelector('.dispatch-incoming').hidden, true);
+  assert.equal(earth.querySelectorAll('button')[0].disabled, false);
+});
+
+test('现场调度操作走命令回调，能定位工种和具名的政策控件', (t) => {
+  const { root } = installDom(t);
+  const state = createState(1);
+  const calls = [];
+  const panel = createMetricsPanel(root, state, (id, delta) => calls.push([id, delta]), (id, value) => {
+    calls.push([id, value]);
+    state.policies[id] = value;
+  });
+  const [minus, plus] = panel.target('structure').row.querySelectorAll('button');
+  assert.equal(minus.disabled, true);
+  plus.click();
+  const { row, focus } = panel.target('rain');
+  assert.equal(row.tagName, 'LABEL');
+  assert.equal(row.querySelector('.label').textContent, '雨天');
+  assert.equal(focus.value, 'stop');
+  focus.value = 'continue';
+  focus.dispatchEvent({ type: 'change' });
+  assert.deepEqual(calls, [['structure', 1], ['rain', 'continue']]);
+  assert.equal(state.crews.structure.n, 0);
+  assert.equal(focus.value, 'continue');
+  assert.equal(root.querySelector('summary').textContent, '使用说明');
+  assert.equal(root.querySelectorAll('meter').length, 4);
+});
+
+test('剧情对讲的调度定位按钮保留在台词旁并可重复点击', (t) => {
+  const { root } = installDom(t);
+  const state = createState(1);
+  const radio = createRadio(root, state, () => {}, null);
+  let calls = 0;
+  radio.addLine('li', '到现场调度看看。', { action: { label: '定位到调度', run: () => calls++ } });
+  const line = root.querySelector('.radio-line');
+  const button = line.querySelector('.dispatch-locate');
+  assert.match(line.textContent, /到现场调度看看。定位到调度/);
+  assert.equal(calls, 0);
+  button.click();
+  button.click();
+  assert.equal(calls, 2);
 });
 
 test('总音量同步当前朗读，静音和关闭朗读立即取消', (t) => {

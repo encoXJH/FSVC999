@@ -124,6 +124,14 @@ export function createRadio(root, state, onSend, onAvatar, audio = null) {
       contentEl.textContent = text;
       textEl.appendChild(contentEl);
     }
+    if (opts.action) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'dispatch-locate';
+      button.textContent = opts.action.label;
+      button.addEventListener('click', opts.action.run);
+      textEl.appendChild(button);
+    }
     line.appendChild(avatar);
     line.appendChild(textEl);
     logEl.appendChild(line);

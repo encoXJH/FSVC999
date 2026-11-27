@@ -40,7 +40,7 @@ import { createDemo, DEMO_CHAPTERS } from './demo.js';
 import { createDebugPanel } from './ui/debug.js';
 import { phaseWu, packageWu } from './effects.js';
 import { canWork, phaseTrades } from './alloc.js';
-import { COMPACT_PANEL_TEXT, SITE_GUIDANCE, START_TEXT } from './data/text.js';
+import { COMPACT_PANEL_TEXT, DISPATCH_TEXT, SITE_GUIDANCE, START_TEXT } from './data/text.js';
 
 const q = new URLSearchParams(location.search);
 const mode = q.get('mode') || 'game';
@@ -322,18 +322,17 @@ function addCompactPanelControls(gameUi, hudMain) {
     button.addEventListener('click', () => {
       const next = hudMain.dataset.panel === key && !gameUi.classList.contains('collapsed') ? '' : key;
       gameUi.classList.remove('collapsed');
-      hudMain.dataset.panel = next;
-      for (const [id, item] of buttons) item.setAttribute('aria-expanded', String(id === next));
+      selectPanel(next);
     });
     toolbar.appendChild(button);
     return [key, button];
   });
-  const close = () => {
-    hudMain.dataset.panel = '';
-    for (const [, button] of buttons) button.setAttribute('aria-expanded', 'false');
-  };
+  function selectPanel(next) {
+    hudMain.dataset.panel = next;
+    for (const [key, button] of buttons) button.setAttribute('aria-expanded', String(key === next));
+  }
   hudMain.prepend(toolbar);
-  return close;
+  return { selectPanel, metricsButton: buttons.find(([key]) => key === 'metrics')[1] };
 }
 
 // 先绘制可操作的标题菜单，再让原有 3D 场景在后台初始化。
@@ -588,15 +587,32 @@ async function startGame() {
   const metricsPanel = createMetricsPanel(hudMain, state, (trade, delta) => {
     const op = delta > 0 ? (trade === 'crane' ? 'rent_crane' : 'hire') : (trade === 'crane' ? 'return_crane' : 'dismiss');
     const r = execute(state, { op, trade, n: Math.abs(delta) });
-    if (r.ok) toast.show(r.summary);
-    else toast.show(r.human);
+    toast.show(r.ok ? r.summary : r.human);
+    if (r.ok && delta > 0 && speed === 0) {
+      const { incoming } = trade === 'crane' ? state.cranes : state.crews[trade];
+      const day = Math.min(...incoming.map((batch) => batch.arrive));
+      radio.setHint(SITE_GUIDANCE.resumeHint.replace('{day}', day));
+    }
   }, (key, value) => {
     const r = execute(state, { op: 'set_policy', key, value });
-    if (r.ok) toast.show(r.summary);
-    else toast.show(r.human);
+    toast.show(r.ok ? r.summary : r.human);
   });
 
-  const closeCompactPanels = addCompactPanelControls(gameUi, hudMain);
+  const compactPanels = addCompactPanelControls(gameUi, hudMain);
+  const cueTimers = new WeakMap();
+  function highlightTutorial(target) {
+    if (!target) return;
+    clearTimeout(cueTimers.get(target));
+    target.classList.add('tutorial-highlight');
+    cueTimers.set(target, setTimeout(() => target.classList.remove('tutorial-highlight'), 5000));
+  }
+  function locateDispatch(target) {
+    gameUi.classList.remove('collapsed');
+    compactPanels.selectPanel('metrics');
+    target.row.scrollIntoView({ block: 'nearest' });
+    target.focus.focus({ preventScroll: true });
+    highlightTutorial(target.row);
+  }
 
   const dressRequests = new Map();
   function chooseEvent(eventId, key, speech = '') {
@@ -607,6 +623,7 @@ async function startGame() {
       if (r.reply) radio.addLine(r.reply.npc, r.reply.text, { typewriter: true });
       // 显示事件结算效果（toast 摘要）
       toast.show('已记录你的选择');
+      if (eventId === 'E01' || eventId === 'E02') tutorialCheck(state);
       saveNow();
     } else {
       toast.show(r.error || '选择失败');
@@ -654,6 +671,7 @@ async function startGame() {
       }
       radio.addLine(result.speaker, result.text, { typewriter: true });
       if (result.valid) state.stats.radioValid++;
+      if (result.valid && !state.events.active) tutorialCheck(state);
       if (waitingTrade && state.crews[waitingTrade].incoming.length) {
         arrivalDay = Math.min(...state.crews[waitingTrade].incoming.map((team) => team.arrive));
       }
@@ -829,11 +847,11 @@ async function startGame() {
 
   // 表单控件保留原生 Tab、空格和数字键；画布上 Tab 收起面板，P 键打开档案。
   document.addEventListener('keydown', (e) => {
-    if (e.target.closest?.('input,textarea,select,button,[contenteditable="true"]')) return;
+    if (e.target.closest?.('input,textarea,select,button,summary,.crew-row,[contenteditable="true"]')) return;
     if (e.key === 'Tab') {
       e.preventDefault();
       gameUi.classList.toggle('collapsed');
-      closeCompactPanels();
+      compactPanels.selectPanel('');
     } else {
       if (e.code === 'Space') { e.preventDefault(); commandResumeAt = 0; changeSpeed(speed === 0 ? lastNonZeroSpeed : 0); }
       else if (e.key.toLowerCase() === 'p') roster.toggle();
@@ -1145,14 +1163,17 @@ async function startGame() {
       updateSiteGuidance();
       debugPanel?.update(fps);
       if (roster.visible) roster.update();
-      while (state.tutorialLines?.length) {
+      while (!modal.visible && state.tutorialLines?.length) {
         const g = state.tutorialLines.shift();
-        radio.addLine('li', g.text, { typewriter: true });
-        const selectors = { radio: '#radio-input-row', speed: '#hud-top .speed', packages: '#hud-packages', crane: '#hud-packages', policies: '#hud-right', cash: '#hud-top', crews: '#hud-right' };
-        const target = g.highlight && document.querySelector(selectors[g.highlight] || '#radio-input-row');
+        const target = g.dispatch && metricsPanel.target(g.dispatch);
         if (target) {
-          target.classList.add('tutorial-highlight');
-          setTimeout(() => target.classList.remove('tutorial-highlight'), 5000);
+          radio.addLine('li', g.text, { action: { label: DISPATCH_TEXT.locate, run: () => locateDispatch(target) } });
+          highlightTutorial(target.row);
+          highlightTutorial(compactPanels.metricsButton);
+        } else {
+          radio.addLine('li', g.text, { typewriter: true });
+          const selectors = { radio: '#radio-input-row', speed: '#hud-top .speed', packages: '#hud-packages', cash: '#hud-top' };
+          if (g.highlight) highlightTutorial(document.querySelector(selectors[g.highlight]));
         }
       }
       while (state.events.replies?.length) {

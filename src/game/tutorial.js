@@ -20,7 +20,7 @@ function matches(state, trigger) {
     case 'earth_arrive': return state.crews.earth.n > 0;
     case 'E02_end': return !!state.events.fired.E02 && state.events.active !== 'E02';
     case 'first_ST': return Object.entries(state.packages).some(([id, p]) => PACKAGES[id].phases[p.phaseIdx] === 'ST');
-    case 'first_rain': return ['light_rain', 'rain', 'storm', 'typhoon'].includes(state.weather.today.type);
+    case 'first_rain': return ['light_rain', 'heavy_rain', 'rain', 'storm', 'typhoon'].includes(state.weather.today.type);
     case 'day_30': return state.day >= 30;
     case 'first_memory_event': return Object.values(state.npcs).some((n) => n.mem.length > 0);
     case 'day_60': return state.day >= 60;

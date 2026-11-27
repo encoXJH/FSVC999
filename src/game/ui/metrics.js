@@ -1,140 +1,157 @@
-// src/game/ui/metrics.js — 右栏：指标、队伍、政策
+// src/game/ui/metrics.js — 现场调度
+import { DISPATCH_TEXT as TEXT } from '../data/text.js';
 import { TRADES } from '../data/trades.js';
 import { POLICIES } from '../data/policies.js';
 
-export function createMetricsPanel(root, state, onCrew, onPolicy) {
-  const el = document.createElement('div');
-  el.id = 'hud-right';
-  el.innerHTML = `
-    <div class="metrics">
-      <div class="metric-row"><span class="label">质量</span><span class="value" data-m="quality"></span></div>
-      <div class="metric-bar"><i data-mb="quality"></i></div>
-      <div class="metric-row"><span class="label">安全</span><span class="value" data-m="safety"></span></div>
-      <div class="metric-bar"><i data-mb="safety"></i></div>
-      <div class="metric-row"><span class="label">士气</span><span class="value" data-m="morale"></span></div>
-      <div class="metric-bar"><i data-mb="morale"></i></div>
-      <div class="metric-row"><span class="label">信任</span><span class="value" data-m="trust"></span></div>
-      <div class="metric-bar"><i data-mb="trust"></i></div>
-    </div>
-    <hr style="border-color:var(--border)">
-    <div class="crews"></div>
-    <hr style="border-color:var(--border)">
-    <div class="policies"></div>
-  `;
-  root.appendChild(el);
+function node(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
 
-  // 队伍
-  const crewsEl = el.querySelector('.crews');
-  const crewRows = new Map();
-  for (const [id, def] of Object.entries(TRADES)) {
-    if (id === 'crane') continue;
-    const row = document.createElement('div');
-    row.className = 'crew-row';
-    const label = document.createElement('span');
-    label.className = 'label';
-    label.textContent = def.name;
-    const n = document.createElement('span');
-    n.className = 'n';
-    const actions = document.createElement('span');
-    for (const delta of [-1, 1]) {
-      const button = document.createElement('button');
-      button.dataset.a = String(delta);
-      button.title = `${delta < 0 ? '减少' : '增加'}${def.name}`;
-      button.textContent = delta < 0 ? '−' : '＋';
-      actions.appendChild(button);
-    }
-    row.append(label, n, actions);
-    row.querySelectorAll('button').forEach((b) => {
-      b.addEventListener('click', () => onCrew(id, Number(b.dataset.a)));
-    });
-    crewsEl.appendChild(row);
-    crewRows.set(id, row.querySelector('.n'));
-  }
-  // 塔吊
-  const craneRow = document.createElement('div');
-  craneRow.className = 'crew-row';
-  const craneLabel = document.createElement('span');
-  craneLabel.className = 'label';
-  craneLabel.textContent = '塔吊';
-  const craneN = document.createElement('span');
-  craneN.className = 'n';
-  const craneActions = document.createElement('span');
-  for (const delta of [-1, 1]) {
-    const button = document.createElement('button');
-    button.dataset.a = String(delta);
-    button.title = delta < 0 ? '退租塔吊' : '租用塔吊';
-    button.textContent = delta < 0 ? '−' : '＋';
-    craneActions.appendChild(button);
-  }
-  craneRow.append(craneLabel, craneN, craneActions);
-  craneRow.querySelectorAll('button').forEach((b) => {
-    b.addEventListener('click', () => onCrew('crane', Number(b.dataset.a)));
-  });
-  crewsEl.appendChild(craneRow);
-  crewRows.set('crane', craneRow.querySelector('.n'));
+function card(panel, title, legend, className) {
+  const section = node('section', 'dispatch-card');
+  const body = node('div', className);
+  section.append(node('h3', 'dispatch-section-title', title), body);
+  if (legend) section.appendChild(node('p', 'dispatch-legend', legend));
+  panel.appendChild(section);
+  return body;
+}
 
-  // 政策
-  const policiesEl = el.querySelector('.policies');
-  const policySels = new Map();
+function buildHelp() {
+  const help = node('details', 'dispatch-help');
+  const content = node('div', 'dispatch-help-content');
+  content.append(
+    node('h3', '', TEXT.resources), node('p', '', TEXT.resourceHelp), node('p', '', TEXT.allocationHelp),
+    node('h3', '', TEXT.policies), node('p', '', TEXT.policyHelp),
+  );
+  const list = node('dl');
   for (const [id, def] of Object.entries(POLICIES)) {
-    const row = document.createElement('div');
-    row.className = 'policy-row';
-    const sel = document.createElement('select');
-    for (const opt of Object.values(def.options)) {
-      const o = document.createElement('option');
-      o.value = opt.value;
-      o.textContent = opt.name;
-      sel.appendChild(o);
-    }
-    sel.value = state.policies[id];
-    sel.addEventListener('change', () => onPolicy(id, sel.value));
-    const label = document.createElement('span');
-    label.className = 'label';
-    label.textContent = def.name;
-    row.append(label, sel);
-    policiesEl.appendChild(row);
-    policySels.set(id, sel);
+    list.append(node('dt', '', def.name), node('dd', '', TEXT.policyNotes[id]));
   }
+  content.appendChild(list);
+  help.append(node('summary', '', TEXT.help), content);
+  return help;
+}
 
-  const metricEls = {};
-  for (const m of ['quality', 'safety', 'morale', 'trust']) {
-    metricEls[m] = { v: el.querySelector(`[data-m="${m}"]`), b: el.querySelector(`[data-mb="${m}"]`) };
-  }
+function stepperButton(text, label, onClick) {
+  const button = node('button', '', text);
+  button.type = 'button';
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.addEventListener('click', onClick);
+  return button;
+}
 
-  let lastText = new Map();
-  const lastMetrics = new Map();
-  function flashMetric(el, direction) {
-    el._flash?.cancel();
-    el._flash = el.animate([
-      { color: direction > 0 ? '#91d89d' : '#ef9185' },
-      { color: '#f3c873' },
-    ], { duration: 450, easing: 'ease-out' });
+function createResource(body, id, def, onClick) {
+  const row = node('div', 'crew-row');
+  row.dataset.dispatchTarget = id;
+  row.tabIndex = -1;
+  const stepper = node('div', 'dispatch-stepper');
+  const stationed = node('span', 'n');
+  stationed.title = TEXT.stationed.replace('{name}', def.name);
+  const minus = stepperButton('−', id === 'crane' ? TEXT.returnCrane : TEXT.less.replace('{name}', def.name), () => onClick(-1));
+  const plus = stepperButton('＋', id === 'crane' ? TEXT.rentCrane : TEXT.more.replace('{name}', def.name), () => onClick(1));
+  stepper.append(minus, stationed, plus);
+  const pending = node('span', 'dispatch-incoming');
+  pending.hidden = true;
+  row.append(node('span', 'label', def.name), stepper, pending);
+  body.appendChild(row);
+  return { row, stationed, pending, minus, plus };
+}
+
+function createPolicy(body, id, def, onChange) {
+  const row = node('label', 'policy-row');
+  row.dataset.dispatchTarget = id;
+  const select = node('select');
+  select.title = TEXT.policyNotes[id];
+  for (const opt of Object.values(def.options)) {
+    const option = node('option', '', opt.name);
+    option.value = opt.value;
+    select.appendChild(option);
   }
-  function setText(el, key, text) {
-    if (lastText.get(key) === text) return;
-    lastText.set(key, text);
-    el.textContent = text;
-  }
+  select.addEventListener('change', () => onChange(select.value));
+  row.append(node('span', 'label', def.name), select);
+  body.appendChild(row);
+  return { row, select };
+}
+
+export function createMetricsPanel(root, state, onCrew, onPolicy) {
+  const panel = node('aside');
+  panel.id = 'hud-right';
+  panel.setAttribute('aria-labelledby', 'dispatch-title');
+  const title = node('h2', '', TEXT.title);
+  title.id = 'dispatch-title';
+  const header = node('header', 'dispatch-header');
+  header.append(title, buildHelp());
+  panel.appendChild(header);
+  root.appendChild(panel);
+
+  const indicators = card(panel, TEXT.indicators, '', 'dispatch-indicators');
+  const metrics = Object.entries(TEXT.metricLabels).map(([id, label]) => {
+    const item = node('div', 'dispatch-meter');
+    const value = node('span', 'value');
+    const bar = node('meter');
+    bar.min = 0;
+    bar.max = 100;
+    bar.setAttribute('aria-label', label);
+    item.append(node('span', 'label', label), value, bar);
+    indicators.appendChild(item);
+    return { id, value, bar, last: null, flash: null };
+  });
+
+  const crewBody = card(panel, TEXT.resources, TEXT.resourceLegend, 'dispatch-resources');
+  const policyBody = card(panel, TEXT.policies, TEXT.policyLegend, 'dispatch-policies');
+  const crews = new Map(Object.entries(TRADES).map(([id, def]) => [id, createResource(crewBody, id, def, (delta) => {
+    onCrew(id, delta);
+    update();
+  })]));
+  const policies = new Map(Object.entries(POLICIES).map(([id, def]) => [id, createPolicy(policyBody, id, def, (value) => {
+    onPolicy(id, value);
+    update();
+  })]));
 
   function update() {
-    for (const m of ['quality', 'safety', 'morale', 'trust']) {
-      const v = Math.round(state.metrics[m]);
-      setText(metricEls[m].v, m, v);
-      if (lastMetrics.has(m) && lastMetrics.get(m) !== v) flashMetric(metricEls[m].v, v - lastMetrics.get(m));
-      lastMetrics.set(m, v);
-      const width = v + '%';
-      if (metricEls[m].b.style.width !== width) metricEls[m].b.style.width = width;
+    for (const metric of metrics) {
+      const score = Math.round(state.metrics[metric.id]);
+      if (score === metric.last) continue;
+      metric.value.textContent = score;
+      metric.bar.value = score;
+      if (metric.last !== null && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+        metric.flash?.cancel();
+        const flashColor = score > metric.last ? 'var(--dispatch-up)' : 'var(--dispatch-down)';
+        metric.flash = metric.value.animate([{ color: flashColor }, { color: 'var(--gold)' }], { duration: 450 });
+      }
+      metric.last = score;
     }
-    for (const [id, nEl] of crewRows) {
-      const n = id === 'crane' ? state.cranes.n : state.crews[id].n;
-      const batches = id === 'crane' ? state.cranes.incoming : state.crews[id].incoming;
-      const incoming = batches.reduce((sum, batch) => sum + batch.n, 0);
-      setText(nEl, 'crew' + id, incoming > 0 ? `${n}(+${incoming})` : String(n));
+    for (const [id, { stationed, pending, minus, plus }] of crews) {
+      const { n, incoming } = id === 'crane' ? state.cranes : state.crews[id];
+      let count = 0;
+      let firstDay = Infinity;
+      for (const batch of incoming) {
+        count += batch.n;
+        firstDay = Math.min(firstDay, batch.arrive);
+      }
+      const wait = count ? TEXT.incoming.replace('{n}', count).replace('{day}', firstDay) : '';
+      if (stationed.textContent !== String(n)) stationed.textContent = n;
+      if (pending.textContent !== wait) pending.textContent = wait;
+      if (pending.hidden !== !count) pending.hidden = !count;
+      if (minus.disabled !== (n === 0)) minus.disabled = n === 0;
+      const full = n + count >= TRADES[id].max;
+      if (plus.disabled !== full) plus.disabled = full;
     }
-    for (const [id, sel] of policySels) {
-      if (sel.value !== state.policies[id]) sel.value = state.policies[id];
+    for (const [id, { select }] of policies) {
+      if (select.value !== state.policies[id]) select.value = state.policies[id];
     }
   }
 
-  return { update };
+  update();
+  return {
+    update,
+    target(id) {
+      const group = crews.get(id) || policies.get(id);
+      return group && { row: group.row, focus: group.select || group.row };
+    },
+  };
 }
