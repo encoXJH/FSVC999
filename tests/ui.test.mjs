@@ -207,6 +207,22 @@ test('事件缺少插画时保留 3D 现场标签而不显示人物首字', asyn
   assert.equal(root.querySelector('#modal-card'), null);
 });
 
+test('使用预写正文时不显示来源标记，AI 润色后才显示', (t) => {
+  const { root } = installDom(t);
+  const modal = createModal(root, () => {});
+  modal.show({ title: '高温', text: '午后很热。', options: [{ key: 'A', label: '暂时停工' }] });
+  const badge = root.querySelector('#modal-dress-badge');
+  assert.equal(badge.hidden, true);
+  assert.equal(root.querySelector('#modal-text').textContent, '午后很热。');
+  assert.equal(root.querySelector('.modal-option').textContent, '暂时停工');
+  modal.updateText('午后的工地热得发烫。', true);
+  assert.equal(badge.hidden, false);
+  assert.equal(badge.textContent, 'AI 润色');
+  modal.updateText('午后很热。', false);
+  assert.equal(badge.hidden, true);
+  assert.equal(root.querySelector('#modal-text').textContent, '午后很热。');
+});
+
 test('工友档案增量更新保留 details、焦点、滚动和未变化的记忆节点', (t) => {
   const { root } = installDom(t);
   const state = createState(1);

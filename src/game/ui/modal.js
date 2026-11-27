@@ -1,4 +1,6 @@
 // src/game/ui/modal.js — 通用事件卡弹窗
+import { EVENT_DRESSED_LABEL } from '../data/text.js';
+
 let assetManifest = { img: [], portraits: [] };
 let manifestPromise = null;
 const warnedAssets = new Set();
@@ -65,7 +67,8 @@ export function createModal(root, onChoice) {
     text.textContent = event.text || '';
     const dressBadge = document.createElement('div');
     dressBadge.id = 'modal-dress-badge';
-    dressBadge.textContent = '原文';
+    dressBadge.textContent = EVENT_DRESSED_LABEL;
+    dressBadge.hidden = true;
     dressBadge.style.cssText = 'align-self:flex-end;font-size:11px;color:var(--text-dim);margin-bottom:8px;';
     let speechInput = null;
     if (event.speech) {
@@ -123,7 +126,7 @@ export function createModal(root, onChoice) {
     const textEl = mask.querySelector('#modal-text');
     const badge = mask.querySelector('#modal-dress-badge');
     if (textEl) textEl.textContent = text;
-    if (badge) badge.textContent = dressed ? 'AI 润色' : '原文';
+    if (badge) badge.hidden = !dressed;
   }
 
   return { show, hide, updateText, get visible() { return !!mask; } };

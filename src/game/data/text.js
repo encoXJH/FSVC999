@@ -198,6 +198,8 @@ export const STONE_CANDIDATES = Object.freeze({
   general: ['楼记得', '一层一层托起来', '致所有建设者', '九百九十九个清晨', '慢就是快', '吃饱了才有力气', '给五十年后的你们', '我们来过', '一砖一瓦皆有人', '请替我们好好读书'],
 });
 
+export const EVENT_DRESSED_LABEL = 'AI 润色';
+
 export const ERROR_TEXT = Object.freeze({
   title: '出了点小问题',
   description: '本局进度已尝试自动保存。点击继续游戏，可以从当前画面接着玩。',
