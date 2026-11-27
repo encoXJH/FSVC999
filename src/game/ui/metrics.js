@@ -24,8 +24,10 @@ function buildHelp() {
   const content = node('div', 'dispatch-help-content');
   content.append(
     node('h3', '', TEXT.resources), node('p', '', TEXT.resourceHelp), node('p', '', TEXT.allocationHelp),
-    node('h3', '', TEXT.policies), node('p', '', TEXT.policyHelp),
   );
+  const plan = node('ol', 'dispatch-plan');
+  for (const step of TEXT.planSteps) plan.appendChild(node('li', '', step));
+  content.append(node('h3', '', TEXT.planTitle), plan, node('h3', '', TEXT.policies), node('p', '', TEXT.policyHelp));
   const list = node('dl');
   for (const [id, def] of Object.entries(POLICIES)) {
     list.append(node('dt', '', def.name), node('dd', '', TEXT.policyNotes[id]));

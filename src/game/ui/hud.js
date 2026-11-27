@@ -2,6 +2,7 @@
 import { dateOf } from '../state.js';
 import { PACKAGES } from '../data/packages.js';
 import { packageWu } from '../effects.js';
+import { COMPLETION_STATUS_TEXT as COMPLETION } from '../data/text.js';
 
 const WEATHER_NAMES = { sunny: '晴', cloudy: '多云', overcast: '阴', fog: '雾', light_rain: '小雨', heavy_rain: '大雨', storm: '暴雨', typhoon: '台风', heat: '高温', cold: '寒潮', humid: '回南天' };
 
@@ -71,7 +72,14 @@ export function createHud(root, state, onSpeed, { onSettings, onHome } = {}) {
     const total = ids.reduce((sum, id) => sum + packageWu(state, id), 0);
     const complete = ids.every((id) => state.packages[id].doneDay);
     const percent = complete ? 100 : Math.min(99, Math.round(state.stats.wuDone / total * 100));
-    setText(progressEl, 'progress', `总进度 ${percent}%`);
+    let completion = '';
+    if (complete && !state.milestones.M4.done) {
+      const passDay = state.flags.E26_passDay;
+      if (state.flags.E26_passed || (passDay != null && passDay <= state.day)) completion = COMPLETION.settling;
+      else if (passDay != null) completion = COMPLETION.waiting.replace('{days}', passDay - state.day);
+      else completion = COMPLETION.pending;
+    }
+    setText(progressEl, 'progress', `总进度 ${percent}%${completion ? ` · ${completion}` : ''}`);
   }
 
   return { update, setSpeed };

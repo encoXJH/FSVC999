@@ -189,6 +189,8 @@
 .dispatch-help-content p, .dispatch-help-content dl { margin: 0 0 5px; }
 .dispatch-help-content dt { font-weight: 700; color: var(--gold); }
 .dispatch-help-content dd { margin: 0 0 5px; }
+.dispatch-plan { margin: 0 0 8px; padding-inline-start: 1.4em; }
+.dispatch-plan li + li { margin-top: 4px; }
 .dispatch-indicators, .dispatch-policies { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .dispatch-meter, .crew-row, .policy-row {
   border-radius: 5px;

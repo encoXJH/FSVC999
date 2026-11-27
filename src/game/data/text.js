@@ -3,7 +3,7 @@ export const TUTORIAL = Object.freeze([
   { id: 'G1', trigger: 'E01_end', text: '经理，场地交给你了。对讲机里说“招两个土方队，开始场地准备”，或者到「现场调度」的土方队那一行点两次 ＋。队伍不会马上到，行里会写最早哪天进场。', dispatch: 'earth' },
   { id: 'G2', trigger: 'first_radio', text: '收到。队伍 5 天后进场。时间可以按空格暂停，按 1、2、3 调速度。', highlight: 'speed' },
   { id: 'G3', trigger: 'earth_arrive', text: '挖机到了。你看左边，每个工程包都有进度条，鼠标放到楼上也能看。', highlight: 'packages' },
-  { id: 'G4', trigger: 'E02_end', text: '场地清出来了，下一步靠结构队做基础、盖主体。「现场调度」里，结构队点 ＋ 是招人，塔吊点 ＋ 是租设备，都要等进场。急着盖的楼，到左边把工程包设为优先。', dispatch: 'structure' },
+  { id: 'G4', trigger: 'E02_end', text: '场地清出来了，下一步靠结构队做基础、盖主体。「现场调度」里，结构队点 ＋ 是招人，塔吊点 ＋ 是租设备，都要等进场。急着盖的楼，到左边把工程包设为优先。起步班底后面还要补，现场调度的「使用说明」里有用工参考。', dispatch: 'structure' },
   { id: 'G5', trigger: 'first_ST', text: '看左边，楼名旁有警示就是塔吊不够。没塔吊，主体施工的工效要先打三折；可以给急用的楼提优先级，也可以到「现场调度」多租。以后有塔吊闲着，点 − 退租，省下租金。', dispatch: 'crane' },
   { id: 'G6', trigger: 'first_rain', text: '下雨了。打开「现场调度 → 施工政策 → 雨天」：选“停工避雨”，施工会因天气放慢；选“冒雨施工”，能抢进度，但更伤安全和质量。没必要赶这一天，就先保稳。', dispatch: 'rain' },
   { id: 'G7', trigger: 'day_30', text: '第一笔进度款到了。甲方每 30 天按完成量付 90%，材料钱是当场就花出去的，账要算细。', highlight: 'cash' },
@@ -183,6 +183,13 @@ export const DISPATCH_TEXT = Object.freeze({
   policies: '施工政策',
   policyLegend: '全场生效 · 按天结算',
   policyHelp: '下拉选择适用于全场，从下一次每日结算起体现。',
+  planTitle: '竣工用工参考',
+  planSteps: [
+    '开工后把土方队招到 4 个；场地准备完工后，结构队先招到 6 个。',
+    '有楼进入主体时把塔吊租到 10 台；第 200 天左右把结构队补到 8 个，第 330 天左右补到 10 个、装饰队招到 8 个。',
+    '作息、安全、质量等可先用默认设置。所有楼都不再需要基础、主体或网架施工后，再撤结构队、退塔吊。',
+    '总进度 100% 还要通过「竣工验收」。如果正在自查或整改，恢复时间等待验收。第 999 天是合同期限，逾期仍能竣工，第 1199 天截止。',
+  ],
   policyNotes: {
     shift: '加班或夜间连续可提速，但增加开支，并压低士气、安全和质量。',
     safety: '提高投入可改善安全，但每日费用更高。',
@@ -191,6 +198,12 @@ export const DISPATCH_TEXT = Object.freeze({
     meals: '加餐有助于提升士气，但会增加每日开支。',
     wages: '暂缓发放可缓解现金压力，但会积欠工资、降低士气。',
   },
+});
+
+export const COMPLETION_STATUS_TEXT = Object.freeze({
+  pending: '待竣工验收',
+  waiting: '验收中 · 剩 {days} 天',
+  settling: '验收结算中',
 });
 
 export const COMPACT_PANEL_TEXT = Object.freeze({ packages: '工程包', metrics: DISPATCH_TEXT.title, label: '工地管理面板' });

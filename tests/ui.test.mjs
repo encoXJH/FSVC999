@@ -389,6 +389,7 @@ test('现场调度操作走命令回调，能定位工种和具名的政策控�
   assert.equal(state.crews.structure.n, 0);
   assert.equal(focus.value, 'continue');
   assert.equal(root.querySelector('summary').textContent, '使用说明');
+  assert.match(root.querySelector('.dispatch-plan').textContent, /第 330 天.*装饰队招到 8 个/u);
   assert.equal(root.querySelectorAll('meter').length, 4);
 });
 
@@ -418,6 +419,15 @@ test('顶栏不把未完工的整体进度提前显示成 100%', (t) => {
   assert.equal(root.querySelector('.progress').textContent, '总进度 99%');
   state.packages.P16.doneDay = 918;
   state.stats.wuDone++;
+  hud.update();
+  assert.equal(root.querySelector('.progress').textContent, '总进度 100% · 待竣工验收');
+  state.flags.E26_passDay = state.day + 7;
+  hud.update();
+  assert.equal(root.querySelector('.progress').textContent, '总进度 100% · 验收中 · 剩 7 天');
+  state.day += 7;
+  hud.update();
+  assert.equal(root.querySelector('.progress').textContent, '总进度 100% · 验收结算中');
+  state.milestones.M4.done = true;
   hud.update();
   assert.equal(root.querySelector('.progress').textContent, '总进度 100%');
 });
