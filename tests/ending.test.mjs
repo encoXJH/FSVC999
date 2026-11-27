@@ -59,6 +59,22 @@ test('后记支持简写旗标、好感和黄师傅双后记', () => {
   assert.doesNotMatch(content.credits, /\{\w+\}/);
 });
 
+test('成功和失败片尾各有八项制作署名，四人各占两项，工具另列', () => {
+  const failed = createState(8);
+  failed.phase = 'failed';
+  for (const state of [strongState(928), failed]) {
+    const { credits } = buildEnding(state);
+    const [production, tools] = credits.split('—— 制作 ——\n')[1].split('\n\n—— 技术与工具 ——\n');
+    const rows = production.split('\n').map((line) => line.trim().split(/\s{2,}/u));
+    assert.equal(rows.length, 8);
+    assert.equal(new Set(rows.map(([role]) => role)).size, 8);
+    assert.deepEqual(rows.map(([, name]) => name), ['encoX', '许钧泓', '周锦斌', 'her3', 'encoX', '许钧泓', '周锦斌', 'her3']);
+    assert.match(tools, /AI 协作开发\s+Trae \/ Kimi/);
+    assert.match(tools, /游戏内 AI\s+离线模板/);
+    assert.match(tools, /三维引擎\s+three\.js/);
+  }
+});
+
 test('无旗标时使用默认后记，不混用互斥古井变体', () => {
   const content = buildEnding(strongState(900));
   assert.equal(content.epilogues.length, 6);

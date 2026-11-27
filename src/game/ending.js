@@ -128,17 +128,15 @@ function buildCredits(state, result, epilogues, production) {
     crewPeak: state.stats.crewPeak,
     cranePeak: state.stats.cranePeak,
   });
-  const names = { ...production };
-  const made = fill(CREDITS.production, {
-    author: names.author || '—', advisor: names.advisor || '—',
-    aiTools: names.aiTools || 'Trae / Kimi', llmName: names.llmName || (state.aiOnline ? 'AI 大模型' : '离线模板'),
-    music: names.music || '—', sfx: names.sfx || '—', thanks: names.thanks || '—',
+  const tools = fill(CREDITS.tools, {
+    aiTools: production.aiTools || 'Trae / Kimi',
+    llmName: production.llmName || (state.aiOnline ? 'AI 大模型' : '离线模板'),
   });
   const later = `—— 后来 ——\n${epilogues.map((e) => e.text).join('\n\n')}`;
   return [
     '《999天：一座校园的诞生》', stats, later,
     fill(CREDITS.team, { player: state.playerName }), CREDITS.roster,
-    CREDITS.declaration, made, CREDITS.final,
+    CREDITS.declaration, CREDITS.production, tools, CREDITS.final,
   ].join('\n\n');
 }
 

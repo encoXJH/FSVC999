@@ -163,14 +163,18 @@ export const CREDITS = Object.freeze({
 两场台风的名称与日期参考真实年份，其余天气依据福州气候规律生成。
 感谢福州软件职业技术学院的支持。`,
   production: `—— 制作 ——
-策划与制作        {author}
-指导老师          {advisor}
+策划统筹          encoX
+程序开发          许钧泓
+场景呈现          周锦斌
+界面设计          her3
+剧情编排          encoX
+测试调试          许钧泓
+音乐整合          周锦斌
+音效整合          her3`,
+  tools: `—— 技术与工具 ——
 AI 协作开发       {aiTools}
 游戏内 AI         {llmName}
-三维引擎          three.js
-音乐              {music}
-音效              {sfx}
-特别感谢          {thanks}`,
+三维引擎          three.js`,
   final: '每一栋楼，都有人把它一层一层托起来。',
 });
 
