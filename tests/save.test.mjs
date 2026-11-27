@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createState } from '../src/game/state.js';
 import { stepDay } from '../src/game/sim.js';
-import { serializeState, deserializeState, writeSave, readSave, clearSave, SAVE_KEY, loadSettings, saveSettings, SETTINGS_KEY } from '../src/game/save.js';
+import { serializeState, deserializeState, writeSave, readSave, clearSave, clearSaveIfUnchanged, SAVE_KEY, loadSettings, saveSettings, SETTINGS_KEY } from '../src/game/save.js';
 
 function memoryStorage() {
   const data = new Map();
@@ -39,6 +39,24 @@ test('读档区分旧版本、损坏和正常存档', () => {
   storage.setItem(SAVE_KEY, JSON.stringify({ ...state, version: 99 }));
   assert.equal(readSave(storage).reason, 'version');
   clearSave(storage);
+  assert.equal(readSave(storage).reason, 'none');
+});
+
+test('完成结局只删除本局的原始检查点，保留另一局新写入的存档', () => {
+  const storage = memoryStorage();
+  const state = createState(1);
+  state.day = 919;
+  state.milestones.M4 = { done: true, day: 919, onTime: true };
+  assert.ok(writeSave(state, storage).ok);
+  const checkpoint = storage.getItem(SAVE_KEY);
+  assert.equal(readSave(storage).state.milestones.M4.done, true);
+
+  assert.ok(writeSave(createState(2), storage).ok);
+  assert.deepEqual(clearSaveIfUnchanged(checkpoint, storage), { ok: true, cleared: false });
+  assert.equal(readSave(storage).state.seed, 2);
+
+  storage.setItem(SAVE_KEY, checkpoint);
+  assert.deepEqual(clearSaveIfUnchanged(checkpoint, storage), { ok: true, cleared: true });
   assert.equal(readSave(storage).reason, 'none');
 });
 

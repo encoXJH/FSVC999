@@ -102,6 +102,14 @@ export function clearSave(storage = globalThis.localStorage) {
   try { storage?.removeItem(SAVE_KEY); return { ok: true }; } catch { return { ok: false }; }
 }
 
+export function clearSaveIfUnchanged(snapshot, storage = globalThis.localStorage) {
+  try {
+    if (storage?.getItem(SAVE_KEY) !== snapshot) return { ok: true, cleared: false };
+    storage.removeItem(SAVE_KEY);
+    return { ok: true, cleared: true };
+  } catch { return { ok: false, code: 'storage' }; }
+}
+
 export function loadSettings(storage = globalThis.localStorage) {
   let saved = {};
   try { saved = JSON.parse(storage?.getItem(SETTINGS_KEY) || '{}'); } catch { /* 损坏设置回默认值 */ }

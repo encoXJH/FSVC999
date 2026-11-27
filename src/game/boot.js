@@ -33,7 +33,7 @@ import { showScore } from './ui/score.js';
 import { generateChronicle, offlineStoneCandidates } from './ai/chronicle.js';
 import { waitForChronicle } from './ui/chronicle.js';
 import { createSettings } from './ui/settings.js';
-import { readStones, readSave, writeSave, clearSave, loadSettings, saveSettings, deserializeState } from './save.js';
+import { readStones, readSave, writeSave, clearSave, clearSaveIfUnchanged, loadSettings, saveSettings, serializeState, deserializeState } from './save.js';
 import { createAudio } from './audio.js';
 import { ERROR_TEXT, FILM_TEXT } from './data/text.js';
 import { createDemo, DEMO_CHAPTERS } from './demo.js';
@@ -894,23 +894,24 @@ async function startGame() {
   }
 
   function saveNow() {
-    if (saveEnabled && state.phase === 'play') return writeSave(state);
+    if (saveEnabled && (state.phase === 'play' || state.phase === 'failed')) return writeSave(state);
     return { ok: false };
   }
   document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); });
   window.addEventListener('beforeunload', saveNow);
 
   let endingStarted = false;
+  const endingReady = () => state.phase === 'failed' || state.milestones.M4.done;
   async function startEnding() {
     if (endingStarted) return;
     endingStarted = true;
-    if (saveEnabled) clearSave();
-    saveEnabled = false;
+    // 先保存可恢复的终点，评分页成功显示后才收掉本局存档。
+    const endingSave = saveNow().ok ? serializeState(state) : null;
     picker.dispose();
     tooltip.style.display = 'none';
     commandBadge.classList.remove('show');
     focusMarker.visible = false;
-    aiStatus.style.display = 'none';
+    if (aiStatus) aiStatus.style.display = 'none';
     const failed = state.phase === 'failed';
     if (!failed && !state.flags._finalSettled) {
       finalSettlement(state);
@@ -943,6 +944,8 @@ async function startGame() {
     await showCredits(content.credits, { duration: debug ? 12000 : 90000 });
     showScore(content, state);
     window.__game.endingStage = 'score';
+    if (saveEnabled && endingSave !== null) clearSaveIfUnchanged(endingSave);
+    saveEnabled = false;
   }
 
   // 调试接口
@@ -1033,6 +1036,7 @@ async function startGame() {
     cameraRig.update(dt);
     camFly.update(dt);
     if (endingStarted) return;
+    if (endingReady()) { void startEnding(); return; }
     demo?.tick();
 
     // 先展示待处理事件，再决定是否推进；活跃事件本身比弹窗可见性更权威。
@@ -1059,7 +1063,7 @@ async function startGame() {
     if (speed > 0 && state.phase === 'play' && !state.events.active && !modal.visible) {
       acc += dt * SPEEDS[speed];
       let steps = 0;
-      while (acc >= 1 && steps < 3 && state.phase === 'play' && !state.events.active) {
+      while (acc >= 1 && steps < 3 && !endingReady() && state.phase === 'play' && !state.events.active) {
         const outputs = stepDay(state);
         for (const output of outputs) {
           if (output.type === 'pkgDone') {
@@ -1081,7 +1085,7 @@ async function startGame() {
       }
     }
 
-    if ((state.phase === 'failed' || state.milestones.M4.done) && !endingStarted) {
+    if (endingReady()) {
       void startEnding();
       return;
     }
