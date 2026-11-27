@@ -69,17 +69,17 @@ function rush(state) {
   const earthNeeded = hasActivePhase(state, ['SITE', 'EX', 'OUT']);
   const structureNeeded = hasActivePhase(state, ['FD', 'ST', 'TR']);
   const finishNeeded = hasActivePhase(state, ['FA']);
-  if (state.day === 1 || earthNeeded) ensureCrew(state, 'earth', 6);
-  if (state.day === 1 || structureNeeded) ensureCrew(state, 'structure', 14);
-  if (state.day === 1 || finishNeeded) ensureCrew(state, 'finish', 12);
-  if (state.day === 1 || hasActivePhase(state, ['ST', 'TR'])) ensureCranes(state, 18);
+  if (state.day === 1 || earthNeeded) ensureCrew(state, 'earth', 4);
+  if (structureNeeded) ensureCrew(state, 'structure', 14);
+  if (finishNeeded) ensureCrew(state, 'finish', 11);
+  if (hasActivePhase(state, ['ST', 'TR'])) ensureCranes(state, 17);
   if (!earthNeeded && state.crews.earth.n > 0) execute(state, { op: 'dismiss', trade: 'earth', n: state.crews.earth.n });
   if (!structureNeeded && state.crews.structure.n > 0) execute(state, { op: 'dismiss', trade: 'structure', n: state.crews.structure.n });
   if (!finishNeeded && state.crews.finish.n > 0) execute(state, { op: 'dismiss', trade: 'finish', n: state.crews.finish.n });
   if (!hasActivePhase(state, ['ST', 'TR']) && state.cranes.n > 0) execute(state, { op: 'return_crane', n: state.cranes.n });
-  policy(state, 'safety', 'basic');
+  policy(state, 'safety', state.milestones.M2.done ? 'basic' : 'standard');
   policy(state, 'rain', 'continue');
-  policy(state, 'shift', state.packages.P01.doneDay && !state.milestones.M2.done ? 'night' : 'overtime');
+  policy(state, 'shift', state.packages.P01.doneDay && !state.milestones.M2.done ? 'night' : 'normal');
 }
 
 function cautious(state) {
@@ -89,7 +89,7 @@ function cautious(state) {
     ensureCrew(state, 'structure', 7);
     if (hasActivePhase(state, ['ST', 'TR'])) ensureCranes(state, 8);
   }
-  if (state.day >= 330 && hasActivePhase(state, ['ST', 'TR', 'FA'])) ensureCrew(state, 'finish', 6);
+  if (state.day >= 330 && hasActivePhase(state, ['ST', 'TR', 'FA'])) ensureCrew(state, 'finish', 5);
   policy(state, 'safety', 'high');
   if (!hasActivePhase(state, ['ST', 'TR']) && state.cranes.n > 0) execute(state, { op: 'return_crane', n: state.cranes.n });
   if (!structureNeeded && state.crews.structure.n > 0) execute(state, { op: 'dismiss', trade: 'structure', n: state.crews.structure.n });
@@ -147,13 +147,13 @@ export function runBot(strategy, seed, maxDays = 1199, hooks = {}) {
     finalSettlement(state);
     const bonus = earlyLateBonus(state);
     state.cash += bonus;
-    if (bonus >= 0) state.received += bonus;
+    if (bonus >= 0) state.otherIncome = (state.otherIncome || 0) + bonus;
     else state.spent.penalty -= bonus;
   }
   const score = computeScore(state);
   const result = ending(state);
   const totalSpent = Object.values(state.spent).reduce((a, b) => a + b, 0);
-  const profit = state.contract > 0 ? (state.received - totalSpent) / state.contract : 0;
+  const profit = state.contract > 0 ? (state.received + (state.otherIncome || 0) - totalSpent) / state.contract : 0;
   const totalAccidents = state.accidents.light + state.accidents.severe + state.accidents.major;
   return {
     finishDay: state.milestones.M4.day || null,

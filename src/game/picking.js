@@ -31,13 +31,17 @@ export function createPickBoxes(scene) {
 }
 
 // 悬停检测（节流到 10 Hz）
-export function createPicker(camera, boxes, onHover) {
+export function createPicker(camera, boxes, onHover, { target = null } = {}) {
   const raycaster = new THREE.Raycaster();
   const mouse = new THREE.Vector2();
   let lastTime = 0;
   let lastHit = null;
 
   function onMouseMove(e) {
+    if (target && e.target !== target) {
+      if (lastHit) { lastHit = null; onHover(null); }
+      return;
+    }
     const now = performance.now();
     if (now - lastTime < 100) return;  // 10 Hz
     lastTime = now;

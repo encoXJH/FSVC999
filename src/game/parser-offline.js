@@ -254,25 +254,26 @@ export function parseOffline(text, state) {
         actions.push({ op: 'set_count', trade, n: 0 });
         continue;
       }
-      if (findAction(s, ACTION_WORDS.hire)) {
-        const n = findNum(s);
-        if (n !== 'all') { actions.push({ op: 'hire', trade, n }); continue; }
-      }
-      if (findAction(s, ACTION_WORDS.dismiss)) {
-        const n = findNum(s);
-        if (n === 'all') actions.push({ op: 'set_count', trade, n: 0 });
-        else actions.push({ op: 'dismiss', trade, n });
-        continue;
-      }
       if (trade === 'crane') {
-        if (findAction(s, ACTION_WORDS.rent_crane)) {
+        if (findAction(s, ACTION_WORDS.rent_crane) || findAction(s, ACTION_WORDS.hire)) {
           const n = findNum(s);
           if (n !== 'all') { actions.push({ op: 'rent_crane', n }); continue; }
         }
-        if (findAction(s, ACTION_WORDS.return_crane)) {
+        if (findAction(s, ACTION_WORDS.return_crane) || findAction(s, ACTION_WORDS.dismiss)) {
           const n = findNum(s);
           if (n === 'all') actions.push({ op: 'set_count', trade: 'crane', n: 0 });
           else actions.push({ op: 'return_crane', n });
+          continue;
+        }
+      } else {
+        if (findAction(s, ACTION_WORDS.hire)) {
+          const n = findNum(s);
+          if (n !== 'all') { actions.push({ op: 'hire', trade, n }); continue; }
+        }
+        if (findAction(s, ACTION_WORDS.dismiss)) {
+          const n = findNum(s);
+          if (n === 'all') actions.push({ op: 'set_count', trade, n: 0 });
+          else actions.push({ op: 'dismiss', trade, n });
           continue;
         }
       }

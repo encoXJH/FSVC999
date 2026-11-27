@@ -2,6 +2,7 @@
 // 03-DATA §9
 import { PACKAGES } from './data/packages.js';
 import { MILESTONES, MILESTONE_REWARD } from './data/config.js';
+import { phaseWu } from './effects.js';
 
 // M1 正负零：P02–P14 的 FD 全部完成
 export function checkM1(state) {
@@ -45,7 +46,7 @@ export function checkM3(state) {
   const required = ['P02', 'P06', 'P07', 'P09'];
   const allDone = required.every((id) => state.packages[id]?.doneDay);
   const p16 = state.packages.P16;
-  const p16Prog = p16 ? (p16.wuDone / (PACKAGES.P16.wu.OUT || 1)) : 0;
+  const p16Prog = p16 ? (p16.wuDone / (phaseWu(state, 'P16', 'OUT') || 1)) : 0;
   if (!allDone || p16Prog < 0.4) return null;
   const m = MILESTONES.M3;
   const onTime = state.day <= m.day;
@@ -57,7 +58,9 @@ export function checkM3(state) {
 export function checkM4(state) {
   if (state.milestones.M4.done) return null;
   const allDone = Object.keys(PACKAGES).every((id) => state.packages[id]?.doneDay);
-  if (!allDone || !state.flags.E26_passed) return null;
+  if (!allDone) return null;
+  if (!state.flags.E26_passed && state.flags.E26_passDay != null && state.day >= state.flags.E26_passDay) state.flags.E26_passed = true;
+  if (!state.flags.E26_passed) return null;
   state.milestones.M4 = { done: true, day: state.day, onTime: state.day <= MILESTONES.M4.day };
   return { id: 'M4', onTime: state.milestones.M4.onTime };
 }

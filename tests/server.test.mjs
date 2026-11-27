@@ -55,6 +55,40 @@ test('/api/llm/status without key returns offline, no key leaked', async () => {
   assert.ok(!JSON.stringify(data).toLowerCase().includes('sk-'), 'should not leak key');
 });
 
+test('MP4 支持分段读取与正确 MIME', async () => {
+  const r = await fetch(base + '/assets/game/video/home.mp4', { headers: { Range: 'bytes=0-1023' } });
+  assert.equal(r.status, 206);
+  assert.equal(r.headers.get('content-type'), 'video/mp4');
+  assert.match(r.headers.get('content-range'), /^bytes 0-1023\//);
+  const data = await r.arrayBuffer();
+  assert.equal(data.byteLength, 1024);
+  const whole = await fetch(base + '/assets/game/video/home.mp4');
+  assert.equal(whole.headers.get('accept-ranges'), 'bytes');
+  await whole.body?.cancel();
+});
+
+test('离线 TTS 返回真实音频并缓存', async () => {
+  const status = await (await fetch(base + '/api/tts/status')).json();
+  assert.equal(status.available, true);
+  const payload = { speaker: 'li', text: '先干活。' };
+  const first = await fetch(base + '/api/tts', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  });
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get('content-type'), 'audio/mpeg');
+  const audio = await first.arrayBuffer();
+  assert.ok(audio.byteLength > 1000);
+  const second = await fetch(base + '/api/tts', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  });
+  assert.equal(second.headers.get('content-type'), 'audio/mpeg');
+  assert.equal((await second.arrayBuffer()).byteLength, audio.byteLength);
+  const invalid = await fetch(base + '/api/tts', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ speaker: 'bad', text: 'x' }),
+  });
+  assert.equal(invalid.status, 400);
+});
+
 test('POST /api/llm with invalid kind returns 400', async () => {
   const r = await fetch(base + '/api/llm', {
     method: 'POST',

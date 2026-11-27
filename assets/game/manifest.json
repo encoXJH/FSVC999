@@ -1,5 +1,23 @@
 {
   "img": [],
   "portraits": [],
-  "audio": []
+  "audio": [
+    "bgm_title.mp3",
+    "bgm_build.mp3",
+    "bgm_tension.mp3",
+    "song_ending.mp3",
+    "amb_site_day.mp3",
+    "amb_excavator.mp3",
+    "amb_crane_beep.mp3",
+    "amb_rain.mp3",
+    "amb_wind.mp3",
+    "amb_night_insects.mp3",
+    "sfx_radio_click.mp3",
+    "sfx_radio_static.mp3",
+    "sfx_type.mp3",
+    "sfx_event.mp3",
+    "sfx_pkg_done.mp3",
+    "sfx_milestone.mp3",
+    "sfx_alarm.mp3"
+  ]
 }

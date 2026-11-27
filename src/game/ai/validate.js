@@ -1,5 +1,6 @@
 // src/game/ai/validate.js — AI 动态事件严格校验（05 §8.4）
 import { BANNED } from '../data/text.js';
+import { parseEffect } from '../effects.js';
 
 const SPEAKERS = ['li', 'chen', 'fang', 'huang', 'zhou', 'zheng'];
 const TAGS = ['safe', 'fast', 'cheap', 'moral'];
@@ -21,6 +22,7 @@ export function validateAiEvent(card, state) {
 
   const options = [];
   for (const opt of card.options) {
+    if (!opt || typeof opt !== 'object' || Array.isArray(opt)) return fail('选项不是对象');
     if (typeof opt.label !== 'string' || opt.label.length === 0 || opt.label.length > 16) return fail('选项文字超长');
     if (typeof opt.hint !== 'string' || opt.hint.length > 20) return fail('hint 超长');
     if (!TAGS.includes(opt.tag)) return fail('tag 非法');
@@ -40,29 +42,39 @@ export function validateAiEvent(card, state) {
   return { ok: true, card: { title: card.title, speaker: card.speaker, text: card.text, options } };
 }
 
+function convertedEffect(notation, negative) {
+  try {
+    parseEffect(notation);
+  } catch {
+    return { ok: false, reason: '转换后的效果无法解析' };
+  }
+  return { ok: true, effect: notation, negative };
+}
+
 function validateEffect(effect, state) {
   const fail = (reason) => ({ ok: false, reason });
   if (!effect || typeof effect !== 'object') return fail('效果不是对象');
   const { type, value } = effect;
+  if (typeof type !== 'string') return fail('未知的效果 key');
   if (type === 'aff') {
     if (!SPEAKERS.includes(effect.npc) || !Number.isFinite(value) || value < -12 || value > 12) return fail('aff 越界');
-    return { ok: true, effect: `aff.${effect.npc} ${value}`, negative: value < 0 };
+    return convertedEffect(`aff.${effect.npc} ${value}`, value < 0);
   }
   if (type === 'delay') {
     const pkg = state.packages[effect.pkg];
     if (!pkg || !pkg.startDay || pkg.doneDay) return fail('delay 的包不在施工中');
     if (!Number.isInteger(effect.days) || effect.days < 1 || effect.days > 7) return fail('delay 天数越界');
-    return { ok: true, effect: `delay ${effect.pkg} ${effect.days}`, negative: true };
+    return convertedEffect(`delay ${effect.pkg} ${effect.days}`, true);
   }
   if (type === 'prod') {
     if (!['earth', 'structure', 'finish'].includes(effect.trade)) return fail('prod 工种非法');
     if (!Number.isFinite(effect.mult) || effect.mult < 0.85 || effect.mult > 1.15) return fail('prod 倍率越界');
     if (!Number.isInteger(effect.days) || effect.days < 3 || effect.days > 20) return fail('prod 天数越界');
-    return { ok: true, effect: `prod ${effect.trade} ×${effect.mult} ${effect.days}d`, negative: effect.mult < 1 };
+    return convertedEffect(`prod ${effect.trade} ×${effect.mult} ${effect.days}d`, effect.mult < 1);
   }
-  if (type in LIMITS) {
+  if (Object.hasOwn(LIMITS, type)) {
     if (!Number.isFinite(value) || value < -LIMITS[type] || value > LIMITS[type]) return fail(`${type} 越界`);
-    return { ok: true, effect: `${type} ${value}`, negative: value < 0 };
+    return convertedEffect(`${type} ${value}`, value < 0);
   }
   return fail('未知的效果 key');
 }

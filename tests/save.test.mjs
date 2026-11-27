@@ -33,6 +33,9 @@ test('读档区分旧版本、损坏和正常存档', () => {
   assert.equal(readSave(storage).state.day, 200);
   storage.setItem(SAVE_KEY, '{broken');
   assert.equal(readSave(storage).reason, 'corrupt');
+  storage.setItem(SAVE_KEY, JSON.stringify({ version: 1, day: 2, packages: {}, metrics: {}, rng: {} }));
+  assert.equal(readSave(storage).reason, 'corrupt');
+  assert.equal(readSave({ getItem() { throw new Error('denied'); } }).reason, 'storage');
   storage.setItem(SAVE_KEY, JSON.stringify({ ...state, version: 99 }));
   assert.equal(readSave(storage).reason, 'version');
   clearSave(storage);

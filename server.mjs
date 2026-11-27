@@ -1,9 +1,12 @@
 // server.mjs — 静态服务 + /api/llm 代理（只用 node 内置模块，零依赖）
 import { createServer } from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFile, stat, mkdir, unlink } from 'node:fs/promises';
+import { existsSync, readFileSync, createReadStream } from 'node:fs';
 import { join, extname, resolve, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)));
 
@@ -26,6 +29,63 @@ const LLM_MODEL = ENV.LLM_MODEL || 'deepseek-chat';
 const LLM_TIMEOUT = Number(ENV.LLM_TIMEOUT_MS || 30000);
 const DAILY_LIMIT = Number(ENV.LLM_DAILY_LIMIT || 0);
 
+// 本地离线 TTS：Piper 生成中文语音，再按用户参考音频做音高与频谱匹配。
+let FFMPEG = null;
+try { FFMPEG = createRequire(import.meta.url)('ffmpeg-static'); } catch { /* 无编码器时仅回退浏览器朗读 */ }
+const PYTHON = process.platform === 'win32' ? 'python' : 'python3';
+const TTS_MODEL = join(ROOT, 'assets/game/tts/zh_CN-huayan-medium.onnx');
+const TTS_CACHE = join(ROOT, 'tmp/tts-cache');
+const TTS_PROFILES = Object.freeze({
+  li: { pitch: 1.175, length: 1.10 },
+  chen: { pitch: 1.22, length: 1.02 },
+  fang: { pitch: 1.65, length: 0.98 },
+  huang: { pitch: 1.10, length: 1.18 },
+  zhou: { pitch: 1.24, length: 1.02 },
+  zheng: { pitch: 1.17, length: 1.10 },
+});
+const TTS_EQ = 'entry(100,5.3);entry(250,2.4);entry(500,-4.2);entry(1000,4.7);entry(2000,3.7);entry(4000,-4.7);entry(8000,6.0)';
+let ttsQueue = Promise.resolve();
+
+function runProcess(command, args, input, timeoutMs) {
+  return new Promise((resolveRun, rejectRun) => {
+    const child = spawn(command, args, { cwd: ROOT, windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
+    let stderr = '';
+    const timer = setTimeout(() => { child.kill(); rejectRun(new Error('tts_timeout')); }, timeoutMs);
+    child.stderr.on('data', (chunk) => { if (stderr.length < 4000) stderr += String(chunk); });
+    child.on('error', (error) => { clearTimeout(timer); rejectRun(error); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolveRun();
+      else rejectRun(new Error(stderr.trim() || `exit_${code}`));
+    });
+    if (input) child.stdin.write(input);
+    child.stdin.end();
+  });
+}
+
+function ttsAvailable() {
+  return !!(FFMPEG && existsSync(TTS_MODEL));
+}
+
+async function synthesizeTts(speaker, text) {
+  const profile = TTS_PROFILES[speaker];
+  if (!profile || !ttsAvailable()) throw new Error('tts_unavailable');
+  await mkdir(TTS_CACHE, { recursive: true });
+  const key = createHash('sha1').update(`${speaker}\0${text}`).digest('hex');
+  const output = join(TTS_CACHE, `${key}.mp3`);
+  if (!existsSync(output)) {
+    const raw = join(TTS_CACHE, `${key}.wav`);
+    await runProcess(PYTHON, [
+      '-m', 'piper', '-m', TTS_MODEL, '--data-dir', join(ROOT, 'assets/game/tts'),
+      '-f', raw, '--length-scale', String(profile.length), '--sentence-silence', '0.3',
+    ], text, 120000);
+    const filter = `rubberband=pitch=${profile.pitch}:tempo=1.0:formant=preserved,firequalizer=gain_entry='${TTS_EQ}',alimiter=limit=0.9`;
+    await runProcess(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', '-i', raw, '-af', filter, '-ar', '48000', '-c:a', 'libmp3lame', '-b:a', '128k', output], null, 30000);
+    await unlink(raw).catch(() => {});
+  }
+  return readFile(output);
+}
+
 // ---- 限流与配额 ----
 const callLog = [];            // 每分钟 30 次
 let dailyCount = 0;
@@ -47,7 +107,7 @@ const MIME = {
   '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
   '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp',
-  '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.woff2': 'font/woff2',
+  '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.mp4': 'video/mp4', '.webm': 'video/webm', '.woff2': 'font/woff2',
   '.ico': 'image/x-icon', '.pdf': 'application/pdf', '.zip': 'application/zip',
 };
 
@@ -118,10 +178,39 @@ async function handleLlm(req, res) {
   }
 }
 
+async function handleTts(req, res) {
+  let body = '';
+  for await (const chunk of req) {
+    body += chunk;
+    if (body.length > 16384) { send(res, 413, { ok: false, error: 'too_large' }); return; }
+  }
+  let payload;
+  try { payload = JSON.parse(body); } catch { send(res, 400, { ok: false, error: 'bad_json' }); return; }
+  const speaker = String(payload?.speaker || '');
+  const text = String(payload?.text || '').trim();
+  if (!TTS_PROFILES[speaker] || !text || text.length > 500) { send(res, 400, { ok: false, error: 'bad_request' }); return; }
+  if (!ttsAvailable()) { send(res, 200, { ok: false, error: 'unavailable' }); return; }
+  const task = ttsQueue.then(() => synthesizeTts(speaker, text));
+  ttsQueue = task.catch(() => {});
+  try {
+    const data = await task;
+    res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-store', 'Content-Length': data.length });
+    res.end(data);
+  } catch (error) {
+    console.log(`[tts] ${error.message}`);
+    send(res, 200, { ok: false, error: 'synth_failed' });
+  }
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   const path = decodeURIComponent(url.pathname);
 
+  if (path === '/api/tts/status' && req.method === 'GET') {
+    send(res, 200, { available: ttsAvailable(), offline: true });
+    return;
+  }
+  if (path === '/api/tts' && req.method === 'POST') { await handleTts(req, res); return; }
   if (path === '/api/llm/status' && req.method === 'GET') {
     send(res, 200, { online: !!LLM_KEY && (DAILY_LIMIT === 0 || dailyCount < DAILY_LIMIT), model: LLM_MODEL });
     return;
@@ -134,8 +223,31 @@ const server = createServer(async (req, res) => {
   try {
     const st = await stat(fp);
     if (st.isDirectory()) { send(res, 403, 'forbidden', 'text/plain'); return; }
+    const ext = extname(fp).toLowerCase();
+    const type = MIME[ext] || 'application/octet-stream';
+    if (ext === '.mp4') {
+      const match = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
+      if (match) {
+        const start = Number(match[1]);
+        const end = match[2] ? Math.min(Number(match[2]), st.size - 1) : st.size - 1;
+        if (start >= st.size || end < start) {
+          res.writeHead(416, { 'Content-Range': `bytes */${st.size}` });
+          res.end();
+          return;
+        }
+        res.writeHead(206, {
+          'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache',
+          'Content-Range': `bytes ${start}-${end}/${st.size}`, 'Content-Length': end - start + 1,
+        });
+        createReadStream(fp, { start, end }).pipe(res);
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Content-Length': st.size, 'Cache-Control': 'no-cache' });
+      createReadStream(fp).pipe(res);
+      return;
+    }
     const data = await readFile(fp);
-    res.writeHead(200, { 'Content-Type': MIME[extname(fp).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' });
     res.end(data);
   } catch {
     send(res, 404, 'not found', 'text/plain');

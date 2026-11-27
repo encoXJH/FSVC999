@@ -1,5 +1,6 @@
 // src/game/ui/packages.js — 左栏：工程包列表
 import { PACKAGES, PHASES } from '../data/packages.js';
+import { packageWu, phaseWu } from '../effects.js';
 
 const PRIORITY_NAMES = { high: '优先', normal: '正常', low: '靠后', paused: '暂停' };
 
@@ -48,13 +49,14 @@ export function createPackagesPanel(root, state, onSelect, onPriority) {
     for (const [id, def] of Object.entries(PACKAGES)) {
       const pkg = state.packages[id];
       const item = items.get(id);
-      const totalWu = Object.values(def.wu).reduce((a, b) => a + b, 0);
+      const totalWu = packageWu(state, id);
       const pct = Math.round(pkg.wuDone / totalWu * 100);
       const phase = def.phases[pkg.phaseIdx];
+      const phasePct = pkg.doneDay ? 100 : Math.round(pkg.prog / (phaseWu(state, id, phase) || 1) * 100);
       const phaseName = pkg.doneDay ? '完工' : (pkg.wait > 0 ? `验收等待 ${pkg.wait}天` : (PHASES[phase]?.name || phase));
 
       setText(item.name, id + 'n', `${id} ${def.name}`);
-      setText(item.phase, id + 'p', pkg.doneDay ? '完工' : `${phaseName} ${pct}%`);
+      setText(item.phase, id + 'p', pkg.doneDay ? '完工' : `${phaseName} ${phasePct}%`);
       item.bar.style.width = pct + '%';
       setText(item.priority, id + 'pr', PRIORITY_NAMES[pkg.priority]);
       item.root.className = `pkg-item ${pkg.priority}`;

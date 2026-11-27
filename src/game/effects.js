@@ -3,19 +3,24 @@
 import { PACKAGES } from './data/packages.js';
 import { TRADES } from './data/trades.js';
 import { POLICIES, EMERGENCY } from './data/policies.js';
+import { EVENTS } from './data/events.js';
 import { execute } from './commands.js';
 import { restoreRng } from './state.js';
 import { addMemory } from './memory.js';
 import { changeAffinity } from './npc.js';
-import { ACC_LIGHT } from './data/config.js';
+import { ACC_LIGHT, PRICE } from './data/config.js';
+import { settleWages } from './economy.js';
 
 // 解析单条效果记法，返回对象
 export function parseEffect(str) {
   const parts = str.trim().split(/\s+/);
   const head = parts[0];
 
-  // cash ±N
-  if (head === 'cash') return { type: 'cash', value: Number(parts[1]) };
+  // cash ±N；E09 的 half 选项还要同步减半欠薪
+  if (head === 'cash') {
+    if (parts[1] === '-{owed/2}') return { type: 'cash', owedHalf: true };
+    return { type: 'cash', value: Number(parts[1]) };
+  }
   // morale/safety/trust/quality ±N
   if (['morale', 'safety', 'trust', 'quality'].includes(head)) return { type: head, value: Number(parts[1]) };
   // aff.<npc> ±N 或 aff.all ±N
@@ -88,7 +93,7 @@ export function parseEffect(str) {
     return { type: 'policy', key: k, value: v, days };
   }
   // emergency <key>
-  if (head === 'emergency') return { type: 'emergency', key: parts[1] };
+  if (head === 'emergency') return { type: 'emergency', key: parts[1], ...(parts[2] === 'free' ? { free: true } : {}) };
   // crew <trade> ±N
   if (head === 'crew') {
     const trade = parts[1];
@@ -136,7 +141,17 @@ export function parseEffect(str) {
 export function applyEffect(state, effect) {
   switch (effect.type) {
     case 'cash':
-      state.cash += effect.value;
+      if (effect.owedHalf) {
+        const amount = (state.wagesOwed || 0) / 2;
+        state.cash -= amount;
+        state.spent.labor += amount;
+        state.wagesOwed = Math.max(0, (state.wagesOwed || 0) - amount);
+      } else {
+        state.cash += effect.value;
+        if (effect.value < 0) state.spent.event -= effect.value;
+        else if (state._currentOptionEffects?.some((item) => item.type === 'contract')) state.received += effect.value;
+        else state.otherIncome = (state.otherIncome || 0) + effect.value;
+      }
       break;
     case 'morale':
       state.metrics.morale = clamp(state.metrics.morale + effect.value, 0, 100);
@@ -147,9 +162,13 @@ export function applyEffect(state, effect) {
     case 'trust':
       state.metrics.trust = clamp(state.metrics.trust + effect.value, 0, 100);
       break;
-    case 'quality':
-      state.metrics.qualityAdj = clamp((state.metrics.qualityAdj || 0) + effect.value, -10, 10);
+    case 'quality': {
+      const before = state.metrics.qualityAdj || 0;
+      const after = clamp(before + effect.value, -10, 10);
+      state.metrics.qualityAdj = after;
+      state.metrics.quality = clamp(state.metrics.quality + after - before, 0, 100);
       break;
+    }
     case 'aff':
       if (effect.npc === 'all') {
         for (const npc of ['li', 'chen', 'fang', 'huang', 'zhou', 'zheng']) changeAffinity(state, npc, effect.value);
@@ -172,31 +191,32 @@ export function applyEffect(state, effect) {
     }
     case 'prod':
       if (!state.prodModifiers) state.prodModifiers = [];
-      state.prodModifiers.push({ trade: effect.trade, mult: effect.mult, until: state.day + effect.days });
+      state.prodModifiers.push({ trade: effect.trade, mult: effect.mult, until: state.day + effect.days - 1 });
       break;
     case 'prodPkg':
       if (!state.prodPkgModifiers) state.prodPkgModifiers = [];
-      state.prodPkgModifiers.push({ pkg: effect.pkg, mult: effect.mult, until: state.day + effect.days });
+      state.prodPkgModifiers.push({ pkg: effect.pkg, mult: effect.mult, until: state.day + effect.days - 1 });
       break;
     case 'mat':
       if (!state.matModifiers) state.matModifiers = [];
-      state.matModifiers.push({ mult: effect.mult, until: state.day + effect.days });
+      state.matModifiers.push({ mult: effect.mult, until: state.day + effect.days - 1 });
       break;
     case 'acc':
       if (!state.accModifiers) state.accModifiers = [];
-      state.accModifiers.push({ mult: effect.mult, until: state.day + effect.days });
+      state.accModifiers.push({ mult: effect.mult, until: state.day + effect.days - 1 });
       break;
     case 'delay': {
       const targets = resolveDelayTargets(state, effect.target);
       for (const pkgId of targets) {
-        if (state.packages[pkgId]) state.packages[pkgId].pausedUntil = state.day + effect.days;
+        if (state.packages[pkgId]) state.packages[pkgId].pausedUntil = Math.max(state.packages[pkgId].pausedUntil, state.day + effect.days - 1);
       }
       break;
     }
     case 'wu': {
       const pkg = state.packages[effect.pkg];
-      if (pkg) {
-        pkg.wuDone = Math.max(0, (pkg.wuDone || 0) + effect.value);
+      if (pkg && PACKAGES[effect.pkg]?.wu?.[effect.phase] !== undefined) {
+        if (!pkg.wuDelta) pkg.wuDelta = {};
+        pkg.wuDelta[effect.phase] = (pkg.wuDelta[effect.phase] || 0) + effect.value;
       }
       break;
     }
@@ -204,9 +224,13 @@ export function applyEffect(state, effect) {
       const pkg = state.packages[effect.pkg];
       if (pkg) {
         const actual = Math.min(pkg.prog, effect.value);
+        const averageQ = pkg.wuDone > 0 ? pkg.qSum / pkg.wuDone : 0;
+        const phase = PACKAGES[effect.pkg].phases[pkg.phaseIdx];
         pkg.prog = Math.max(0, pkg.prog - effect.value);
         pkg.wuDone = Math.max(0, (pkg.wuDone || 0) - actual);
+        pkg.qSum = Math.max(0, pkg.qSum - averageQ * actual);
         state.stats.wuDone = Math.max(0, state.stats.wuDone - actual);
+        state.flags._unpaidValue = (state.flags._unpaidValue || 0) - actual * (PRICE[phase] || 0);
       }
       break;
     }
@@ -215,6 +239,8 @@ export function applyEffect(state, effect) {
         state.accidents.light++;
         state.accidents.log.push({ day: state.day, level: 'light' });
         state.cash += ACC_LIGHT.cash;
+        if (state.policies.shift === 'night') state.stats.nightAccidentFree = false;
+        if (ACC_LIGHT.cash < 0) state.spent.event -= ACC_LIGHT.cash;
         state.metrics.morale = clamp(state.metrics.morale + ACC_LIGHT.morale, 0, 100);
         state.metrics.safety = clamp(state.metrics.safety + ACC_LIGHT.safety, 0, 100);
       }
@@ -233,7 +259,7 @@ export function applyEffect(state, effect) {
       break;
     }
     case 'emergency':
-      execute(state, { op: 'emergency', key: effect.key });
+      execute(state, { op: 'emergency', key: effect.key }, { free: effect.free === true });
       break;
     case 'crew': {
       const def = TRADES[effect.trade];
@@ -245,75 +271,80 @@ export function applyEffect(state, effect) {
       break;
     }
     case 'payWages':
-      state.wagesOwed = 0;
+      settleWages(state);
       state.policies.wages = 'ontime';
       break;
     case 'weather':
       if (!state.weatherOverride) state.weatherOverride = [];
-      state.weatherOverride.push({ type: effect.weatherType, until: state.day + effect.days });
+      state.weatherOverride.push({ type: effect.weatherType, until: state.day + effect.days - 1 });
       break;
     case 'priority':
       execute(state, { op: 'set_priority', pkg: effect.pkg, level: effect.level });
       break;
     case 'chance': {
-      // 概率效果：用 state.rng 决定是否执行
-      const rng = state._rng || (state._rng = restoreRng(state));
-      if (rng.next() < effect.prob) {
-        // 递归执行子效果
+      const rng = restoreRng(state);
+      const hit = rng.next() < effect.prob;
+      state.rng = rng.state;
+      if (hit) {
         const subEffects = effect.subEffects.split(/(?=cash |morale |safety |trust |quality |aff\.|flag |mem |prod |prodPkg |mat |acc |delay |wu |rework |contract |policy |emergency |crew |payWages|weather |chain |fact |priority |inspect )/);
         for (const subStr of subEffects) {
-          if (subStr.trim()) {
-            const subEffect = parseEffect(subStr.trim());
-            applyEffect(state, subEffect);
-          }
+          if (subStr.trim()) applyEffect(state, parseEffect(subStr.trim()));
         }
       }
       break;
     }
     case 'inspect': {
-      // E26 竣工验收：低质量返工 20 天；受贿线按剧本概率曝光。
+      const Q = state.metrics.quality;
       if (effect.mode === 'final') {
-        const Q = state.metrics.quality + (state.metrics.qualityAdj || 0);
-        if (Q < 75) {
-          for (const pkg of Object.values(state.packages)) {
-            if (!pkg.doneDay) pkg.pausedUntil = Math.max(pkg.pausedUntil, state.day + 20);
-          }
+        const selfCheck = state._currentOptionEffects?.some((item) => item.type === 'delay' && item.target === 'all' && item.days === 7) ? 7 : 0;
+        const rectification = Q < 75 ? 20 : 0;
+        if (rectification) {
           state.cash -= 300;
           state.spent.event += 300;
         }
-        if (state.flags.bribe_taken) {
-          const rng = restoreRng(state);
-          if (rng.chance(0.5)) state.flags.bribe_exposed = true;
-          state.rng = rng.state;
-        }
-        state.flags.E26_passed = true;
+        checkBribeExposure(state, 0.5);
+        const waitDays = selfCheck + rectification;
+        state.flags.E26_passDay = state.day + waitDays;
+        state.flags.E26_passed = waitDays === 0;
+        state.npcLines ||= [];
+        state.npcLines.push({ speaker: 'li', text: rectification ? `验收需要整改，${waitDays} 天后正式通过。` : selfCheck ? '自查结束后，第 7 天正式验收。' : '验收通过。' });
         break;
       }
-      // E12 质量抽检：根据 mode 和展示质量 Q 结算
-      const Q = state.metrics.quality + (state.metrics.qualityAdj || 0);
       if (effect.mode === 'fake') {
-        state.metrics.trust = clamp(state.metrics.trust - 2, 0, 100);
-      } else if (effect.mode === 'accompany') {
-        state.metrics.trust = clamp(state.metrics.trust + 1, 0, 100);
+        if (Q >= 80) {
+          state.metrics.trust = clamp(state.metrics.trust + 4, 0, 100);
+        } else {
+          const rng = restoreRng(state);
+          const caught = rng.chance(0.5);
+          state.rng = rng.state;
+          if (caught) {
+            state.metrics.trust = clamp(state.metrics.trust - 15, 0, 100);
+            changeAffinity(state, 'li', -10);
+            state.flags.fake_sample = true;
+          }
+        }
+        checkBribeExposure(state, 0.3);
+        break;
       }
-      // settlement
       if (Q >= 85) {
         state.metrics.trust = clamp(state.metrics.trust + 6, 0, 100);
-        state.npcs.li.aff = clamp(state.npcs.li.aff + 3, -100, 100);
+        changeAffinity(state, 'li', 3);
       } else if (Q >= 75) {
         state.metrics.trust = clamp(state.metrics.trust + 2, 0, 100);
       } else {
-        // reworkTop2 20：进度最高的两个包返工 20 WU
         const top2 = Object.entries(state.packages)
-          .filter(([, p]) => p.progress > 0 && p.progress < 1)
-          .sort(([, a], [, b]) => b.progress - a.progress)
+          .filter(([id, p]) => !p.doneDay && ['ST', 'FA'].includes(PACKAGES[id].phases[p.phaseIdx]))
+          .sort(([a], [b]) => packageProgress(state, b) - packageProgress(state, a))
           .slice(0, 2);
-        for (const [id] of top2) {
-          state.packages[id].wuDone = Math.max(0, (state.packages[id].wuDone || 0) - 20);
-        }
+        for (const [id] of top2) applyEffect(state, { type: 'rework', pkg: id, value: 20 });
         state.cash -= 150;
+        state.spent.event += 150;
         state.metrics.trust = clamp(state.metrics.trust - 8, 0, 100);
       }
+      if (effect.mode === 'accompany' && state.npcs.li.aff >= 30) {
+        state.metrics.trust = clamp(state.metrics.trust + 2, 0, 100);
+      }
+      checkBribeExposure(state, 0.3);
       break;
     }
     case 'chain':
@@ -341,10 +372,49 @@ export function applyEffects(state, effectStrings, optionEffects) {
 
 function resolveDelayTargets(state, target) {
   if (target === 'all') return Object.keys(state.packages);
-  if (target === 'activeST') return Object.entries(state.packages).filter(([, p]) => p.phase === 'ST' && p.progress > 0 && p.progress < 1).map(([id]) => id);
-  if (target === 'activeFA') return Object.entries(state.packages).filter(([, p]) => p.phase === 'FA' && p.progress > 0 && p.progress < 1).map(([id]) => id);
-  if (target === 'activeEX') return Object.entries(state.packages).filter(([, p]) => p.phase === 'EX' && p.progress > 0 && p.progress < 1).map(([id]) => id);
+  const phase = { activeST: 'ST', activeFA: 'FA', activeEX: 'EX' }[target];
+  if (phase) {
+    return Object.entries(state.packages)
+      .filter(([id, p]) => !p.doneDay && PACKAGES[id].phases[p.phaseIdx] === phase)
+      .map(([id]) => id);
+  }
   return [target];
+}
+
+function checkBribeExposure(state, probability) {
+  if (!state.flags.bribe_taken || state.flags.bribe_exposed) return;
+  const rng = restoreRng(state);
+  const exposed = rng.chance(probability);
+  state.rng = rng.state;
+  if (!exposed) return;
+  state.flags.bribe_exposed = true;
+  state.npcLines ||= [];
+  state.npcLines.push({ speaker: 'zheng', text: EVENTS.E06.expose.text });
+  state.metrics.trust = clamp(state.metrics.trust - 30, 0, 100);
+  state.cash -= 500;
+  state.spent.event += 500;
+  changeAffinity(state, 'li', -30);
+  changeAffinity(state, 'zheng', -30);
+}
+
+// 每包只存工作量 delta；prog/wuDone 始终表示实际完成量。
+export function phaseWu(state, pkgId, phase) {
+  const base = PACKAGES[pkgId]?.wu?.[phase] || 0;
+  return Math.max(0, base + (state.packages[pkgId]?.wuDelta?.[phase] || 0));
+}
+
+export function packageWu(state, pkgId) {
+  const def = PACKAGES[pkgId];
+  if (!def) return 0;
+  return def.phases.reduce((sum, phase) => sum + phaseWu(state, pkgId, phase), 0);
+}
+
+export function packageProgress(state, pkgId) {
+  const pkg = state.packages[pkgId];
+  if (!pkg) return 0;
+  if (pkg.doneDay) return 1;
+  const total = packageWu(state, pkgId);
+  return total > 0 ? clamp((pkg.wuDone || 0) / total, 0, 1) : 0;
 }
 
 function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }

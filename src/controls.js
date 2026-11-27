@@ -76,10 +76,9 @@ export function createPanControls(camera, controls) {
     setDirection(keyboard, direction, true);
   }, true);
   on(window, 'keyup', (event) => {
-    if (isFormInput(event.target)) return;
     const direction = KEY_TO_DIRECTION[event.code];
     if (!direction) return;
-    event.preventDefault();
+    if (!isFormInput(event.target)) event.preventDefault();
     setDirection(keyboard, direction, false);
   }, true);
   on(window, 'blur', clear);

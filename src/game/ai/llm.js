@@ -8,6 +8,7 @@ const MAX_TOKENS = { radio: 400, talk: 300, advisor: 500, dress: 300, event: 800
 let aiMode = 'auto'; // auto | offline
 let online = false;
 let lastError = null;
+let statusSequence = 0;
 const llmLog = [];
 function record(kind, result) {
   llmLog.push({ kind, ok: result.ok, error: result.error || '', latencyMs: result.latencyMs || 0, at: new Date().toISOString() });
@@ -16,27 +17,36 @@ function record(kind, result) {
 }
 export function getLlmLog() { return llmLog.map((entry) => ({ ...entry })); }
 
-export function setAiMode(mode) { aiMode = mode; }
+export function setAiMode(mode) {
+  aiMode = mode;
+  statusSequence++;
+  if (mode === 'offline') online = false;
+}
 export function getAiMode() { return aiMode; }
 export function isOnline() { return aiMode === 'auto' ? online : false; }
 export function getLastError() { return lastError; }
 
 // 检查在线状态
 export async function checkStatus() {
-  if (aiMode === 'offline') { online = false; return false; }
+  const sequence = ++statusSequence;
+  const modeSnapshot = aiMode;
+  if (modeSnapshot === 'offline') { online = false; return false; }
+  const commit = (value) => {
+    if (sequence !== statusSequence || aiMode !== modeSnapshot || aiMode === 'offline') return isOnline();
+    online = value;
+    return online;
+  };
   try {
     const res = await fetch('/api/llm/status', { signal: AbortSignal.timeout(3000) });
     const data = await res.json();
-    online = data.online === true;
-    return online;
+    return commit(data.online === true);
   } catch {
-    online = false;
-    return false;
+    return commit(false);
   }
 }
 
 // 调用 LLM
-export async function callLLM(kind, messages, { json = true, timeoutMs, temperature, maxTokens } = {}) {
+export async function callLLM(kind, messages, { json = true, timeoutMs, temperature, maxTokens, canRetry = true } = {}) {
   const timeout = timeoutMs ?? TIMEOUTS[kind] ?? 12000;
   const temp = temperature ?? TEMPERATURES[kind] ?? 0.7;
   const tokens = maxTokens ?? MAX_TOKENS[kind] ?? 600;
@@ -63,9 +73,9 @@ export async function callLLM(kind, messages, { json = true, timeoutMs, temperat
       const parsed = parseJson(data.content);
       if (!parsed.ok) {
         // radio 重试一次
-        if (kind === 'radio') {
+        if (kind === 'radio' && canRetry) {
           const retryMessages = [...messages, { role: 'user', content: '你上一次的输出不是合法 JSON，请只输出 JSON。' }];
-          return callLLM(kind, retryMessages, { json, timeoutMs: timeout, temperature: temp, maxTokens: tokens });
+          return callLLM(kind, retryMessages, { json, timeoutMs: timeout, temperature: temp, maxTokens: tokens, canRetry: false });
         }
         return record(kind, { ok: false, error: 'invalid_json', latencyMs, raw: data.content });
       }

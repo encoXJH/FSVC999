@@ -2,224 +2,489 @@
 // check(state) 每天检查触发条件，applyChoice 执行选项效果
 import { EVENTS } from './data/events.js';
 import { evalCond } from './cond.js';
-import { applyEffects } from './effects.js';
-import { NPCS } from './data/npcs.js';
+import { applyEffects, phaseWu } from './effects.js';
 import { PACKAGES as PACKAGES_FOR_EVENTS } from './data/packages.js';
-import { restoreRng } from './state.js';
+import { WEATHER } from './data/climate.js';
+import { restoreRng, monthOf } from './state.js';
 
-// 剧本事件只读；AI 自定义事件放进可写注册表
+// 剧本事件只读；AI 自定义事件同时写入 state，避免读档后注册表丢失
 const REGISTRY = { ...EVENTS };
 export function eventById(id) { return REGISTRY[id]; }
 
-// 每天检查事件触发
-export function check(state) {
-  // 处理 pendingEvents（chain 链式事件）
-  if (state.pendingEvents) {
-    const rng = restoreRng(state);
-    for (let i = state.pendingEvents.length - 1; i >= 0; i--) {
-      const pe = state.pendingEvents[i];
-      if (state.day >= pe.at) {
-        if (rng.next() < pe.prob) {
-          enqueue(state, pe.eventId);
-        }
-        state.pendingEvents.splice(i, 1);
-      }
+function ensureEventState(state) {
+  if (!state.events) state.events = {};
+  const events = state.events;
+  events.queue ||= [];
+  events.queueContexts ||= {};
+  events.fired ||= {};
+  events.fireCounts ||= {};
+  events.lastChoices ||= {};
+  events.customEvents ||= {};
+  events.lastDay ??= 0;
+  events.rainStreak ??= 0;
+  events.weatherDay ??= 0;
+  for (const [id, definition] of Object.entries(events.customEvents)) {
+    if (definition?.custom) REGISTRY[id] = definition;
+  }
+  return events;
+}
+
+function definitionFor(state, id) {
+  return state.events?.customEvents?.[id] || REGISTRY[id];
+}
+
+function variantContext(state, eventId) {
+  const events = ensureEventState(state);
+  const fired = { ...events.fireCounts };
+  if (fired[eventId] === undefined && events.fired[eventId] !== undefined) fired[eventId] = 1;
+  return {
+    fired,
+    lastChoice: events.lastChoices[eventId] ?? state.flags?.[`${eventId}_choice`],
+    meals: state.policies?.meals,
+    shift: state.policies?.shift,
+  };
+}
+
+function condition(state, cond, eventId) {
+  return !cond || evalCond(state, cond, variantContext(state, eventId));
+}
+
+function effectKind(effect) {
+  return String(effect).trim().split(/\s+/)[0];
+}
+
+// 变体中的同类效果替换原值，其余基础效果保留（如 E08 只改变 morale）
+function mergeEffects(base = [], overrides = []) {
+  const merged = [...base];
+  for (const effect of overrides) {
+    const index = merged.findIndex((item) => effectKind(item) === effectKind(effect));
+    if (index >= 0) merged[index] = effect;
+    else merged.push(effect);
+  }
+  return merged;
+}
+
+function cloneReply(reply) {
+  return reply ? { ...reply } : reply;
+}
+
+function resolveOption(state, eventId, option, derived) {
+  let resolved = {
+    ...option,
+    effects: [...(option.effects || [])],
+    reply: cloneReply(option.reply),
+  };
+  const variant = option.variants?.find((item) => evalCond(state, item.if, derived));
+  if (variant) {
+    resolved = { ...resolved, ...variant };
+    resolved.effects = variant.effects
+      ? mergeEffects(option.effects || [], variant.effects)
+      : [...(option.effects || [])];
+    resolved.reply = Object.hasOwn(variant, 'reply') ? cloneReply(variant.reply) : cloneReply(option.reply);
+  }
+  delete resolved.variants;
+  delete resolved.if;
+  return resolved;
+}
+
+function resolveDefinition(state, event) {
+  const derived = variantContext(state, event.id);
+  let resolved = {
+    text: event.text,
+    options: event.options || [],
+    effects: [...(event.effects || [])],
+    reply: cloneReply(event.reply),
+    modifyA: null,
+  };
+
+  if (event.branches) {
+    const branch = state.milestones.M3.onTime ? event.branches.onTime : event.branches.late;
+    resolved.text = branch.text;
+    resolved.options = branch.options || resolved.options;
+    if (branch.appendix && evalCond(state, branch.appendix.if, derived)) {
+      resolved.text += `\n${branch.appendix.text}`;
     }
   }
 
-  // 检查剧本事件
+  let variant = event.variants?.find((item) => evalCond(state, item.if, derived));
+  if (!variant && resolved.text === undefined && event.variants?.length) {
+    variant = event.variants[event.variants.length - 1];
+  }
+  if (variant) {
+    if (variant.text !== undefined) resolved.text = variant.text;
+    if (variant.options !== undefined) resolved.options = variant.options;
+    if (variant.effects !== undefined) resolved.effects = mergeEffects(resolved.effects, variant.effects);
+    if (Object.hasOwn(variant, 'reply')) resolved.reply = cloneReply(variant.reply);
+    if (variant.modifyA) resolved.modifyA = { ...variant.modifyA };
+  }
+
+  resolved.options = resolved.options.map((option) => resolveOption(state, event.id, option, derived));
+  if (resolved.modifyA) {
+    const index = resolved.options.findIndex((option) => option.key === 'A');
+    if (index >= 0) {
+      const changes = Object.entries(resolved.modifyA).map(([key, value]) => `${key} ${value}`);
+      const baseEffects = Object.hasOwn(resolved.modifyA, 'cash')
+        ? resolved.options[index].effects.map((effect) => effect === 'emergency typhoon_prep' ? 'emergency typhoon_prep free' : effect)
+        : resolved.options[index].effects;
+      resolved.options[index] = {
+        ...resolved.options[index],
+        effects: mergeEffects(baseEffects, changes),
+      };
+    }
+  }
+  return resolved;
+}
+
+function phaseRatio(state, id, phase) {
+  const pkg = state.packages[id];
+  const def = PACKAGES_FOR_EVENTS[id];
+  if (!pkg || !def || def.phases[pkg.phaseIdx] !== phase) return 0;
+  return pkg.prog / (phaseWu(state, id, phase) || 1);
+}
+
+function selectPackage(state, event, context = {}) {
+  if (context.pkg && state.packages[context.pkg]) return context.pkg;
+  const triggerPkg = event.trigger?.cond?.match(/pkg\.(P\d+)\./)?.[1];
+  if (triggerPkg && condition(state, event.trigger.cond, event.id)) return triggerPkg;
+
+  const serialized = JSON.stringify(event);
+  if (!serialized.includes('{pkg}') && !event.trigger?.fallback) return null;
+
+  if (event.trigger?.fallback?.includes('anyPkg.EX')) {
+    const fallbackPkg = Object.keys(state.packages).find((id) => phaseRatio(state, id, 'EX') >= 0.4);
+    if (fallbackPkg) return fallbackPkg;
+  }
+
+  const entries = Object.entries(state.packages).filter(([, pkg]) => !pkg.doneDay);
+  const wantsEarthwork = /anyPkg\.(EX|FD)/.test(event.trigger?.cond || '');
+  const candidates = wantsEarthwork
+    ? entries.filter(([id, pkg]) => ['EX', 'FD'].includes(PACKAGES_FOR_EVENTS[id]?.phases[pkg.phaseIdx]))
+    : entries;
+  const active = candidates.find(([, pkg]) => pkg.startDay || pkg.prog > 0);
+  return (active || candidates[0] || entries[0])?.[0] || 'P02';
+}
+
+function interpolate(state, value, pkgId) {
+  const pkgName = PACKAGES_FOR_EVENTS[pkgId]?.name || pkgId || '';
+  return String(value ?? '')
+    .replace(/\{player\}/g, state.playerName || '林经理')
+    .replace(/\{day\}/g, state.day)
+    .replace(/\{date\}/g, state.date || '')
+    .replace(/\{owed\/2\}/g, (state.wagesOwed || 0) / 2)
+    .replace(/\{owed\}/g, state.wagesOwed || 0)
+    .replace(/\{pkg\}/g, pkgName);
+}
+
+function prepareEffects(state, effects, pkgId) {
+  return (effects || []).map((effect) => String(effect)
+    .replaceAll('{owed}', String(state.wagesOwed || 0))
+    .replaceAll('{day}', String(state.day))
+    .replaceAll('{pkg}', pkgId || 'P02'));
+}
+
+function prepareReply(state, reply, pkgId) {
+  if (!reply) return reply;
+  return { ...reply, text: interpolate(state, reply.text, pkgId) };
+}
+
+function prepareOptions(state, options, pkgId) {
+  return options.map((option) => ({
+    ...option,
+    label: interpolate(state, option.label, pkgId),
+    hint: interpolate(state, option.hint, pkgId),
+    lockHint: interpolate(state, option.lockHint, pkgId),
+    effects: prepareEffects(state, option.effects, pkgId),
+    reply: prepareReply(state, option.reply, pkgId) || null,
+  }));
+}
+
+function recordReply(state, reply) {
+  if (!reply) return;
+  state.events.replies ||= [];
+  state.events.replies.push({ npc: reply.npc, text: reply.text, day: state.day });
+}
+
+function markFired(state, event) {
+  const events = ensureEventState(state);
+  const previousCount = events.fireCounts[event.id] ?? (events.fired[event.id] !== undefined ? 1 : 0);
+  events.fired[event.id] = state.day;
+  events.fireCounts[event.id] = previousCount + 1;
+  events.lastDay = state.day;
+  events.recent ||= [];
+  events.recent.push({ id: event.id, title: event.title, day: state.day });
+  if (events.recent.length > 5) events.recent.shift();
+}
+
+function clearActive(state) {
+  const events = state.events;
+  events.active = null;
+  events.activeText = null;
+  events.activeSpeaker = null;
+  events.activeOptions = null;
+  events.activeEffects = null;
+  events.activeReply = null;
+  events.activePkg = null;
+}
+
+function carryPackageToChains(state, before, pkgId) {
+  if (!pkgId || !state.pendingEvents) return;
+  for (const pending of state.pendingEvents.slice(before)) {
+    if (!pending.pkg) pending.pkg = pkgId;
+  }
+}
+
+// 激活事件；无选项的事件立即结算，绝不留下零按钮的活跃状态
+function activate(state, eventId, context = {}) {
+  const events = ensureEventState(state);
+  const event = definitionFor(state, eventId);
+  if (!event) return false;
+
+  const resolved = resolveDefinition(state, event);
+  const pkgId = selectPackage(state, event, context);
+  const text = interpolate(state, resolved.text, pkgId);
+  const options = prepareOptions(state, resolved.options, pkgId);
+  const effects = prepareEffects(state, resolved.effects, pkgId);
+  const reply = prepareReply(state, resolved.reply, pkgId);
+  const pendingBefore = state.pendingEvents?.length || 0;
+
+  markFired(state, event);
+  if (!options.length) {
+    if (effects.length) applyEffects(state, effects, effects);
+    carryPackageToChains(state, pendingBefore, pkgId);
+    if (text) recordReply(state, { npc: event.speaker || 'li', text });
+    recordReply(state, reply);
+    clearActive(state);
+    return false;
+  }
+
+  events.active = eventId;
+  events.activeText = text;
+  events.activeSpeaker = event.speaker;
+  events.activeOptions = options;
+  events.activeEffects = effects;
+  events.activeReply = reply || null;
+  events.activePkg = pkgId;
+  return true;
+}
+
+function activateNext(state) {
+  const events = ensureEventState(state);
+  const eventId = events.queue.shift();
+  const context = events.queueContexts[eventId] || {};
+  delete events.queueContexts[eventId];
+  activate(state, eventId, context);
+}
+
+// 入队事件；每天最多激活一个，队列统一由后续日期的 check 激活
+export function enqueue(state, eventId, context = {}) {
+  const events = ensureEventState(state);
+  const event = definitionFor(state, eventId);
+  if (!event || events.active === eventId || events.queue.includes(eventId)) return;
+
+  if (events.active || events.lastDay === state.day || events.queue.length) {
+    events.queue.push(eventId);
+    if (context.pkg) events.queueContexts[eventId] = { pkg: context.pkg };
+    return;
+  }
+  activate(state, eventId, context);
+}
+
+function updateRainStreak(state) {
+  const events = ensureEventState(state);
+  if (events.weatherDay === state.day) return;
+  const wasPreviousDay = events.weatherDay === state.day - 1;
+  const rainy = (WEATHER[state.weather?.today?.type]?.env.rain || 0) > 0;
+  events.rainStreak = rainy ? (wasPreviousDay ? events.rainStreak : 0) + 1 : 0;
+  events.weatherDay = state.day;
+}
+
+function triggerKind(state, id, event) {
+  const trigger = event.trigger;
+  if (trigger.months && !trigger.months.includes(monthOf(state.day))) return null;
+  if (trigger.rainDays && state.events.rainStreak < trigger.rainDays) return null;
+
+  const dayOk = trigger.day ? state.day === trigger.day
+    : trigger.days ? trigger.days.includes(state.day)
+      : true;
+  const dayMinOk = !trigger.dayMin || state.day >= trigger.dayMin;
+  const condOk = !trigger.cond || condition(state, trigger.cond, id)
+    || (trigger.fallback ? condition(state, trigger.fallback, id) : false);
+  const fallbackDayOk = trigger.fallbackDay && state.day >= trigger.fallbackDay;
+  const scheduled = dayMinOk && ((dayOk && condOk) || fallbackDayOk);
+
+  if (scheduled) return trigger.day || trigger.days || fallbackDayOk ? 'scheduled' : 'condition';
+  if (trigger.extraEvery && condition(state, trigger.extraCond, id)) {
+    const firstDay = trigger.day || Math.min(...(trigger.days || []), trigger.dayMin || Infinity);
+    const lastDay = state.events.fired[id];
+    if (state.day >= firstDay && (!lastDay || state.day - lastDay >= trigger.extraEvery)) return 'extra';
+  }
+  return null;
+}
+
+// 每天检查事件触发
+export function check(state) {
+  const events = ensureEventState(state);
+  updateRainStreak(state);
+
+  if (!events.active && events.queue.length && events.lastDay < state.day) activateNext(state);
+
+  if (state.pendingEvents) {
+    const rng = restoreRng(state);
+    for (let i = state.pendingEvents.length - 1; i >= 0; i--) {
+      const pending = state.pendingEvents[i];
+      if (state.day >= pending.at) {
+        if (rng.next() < pending.prob) enqueue(state, pending.eventId, { pkg: pending.pkg });
+        state.pendingEvents.splice(i, 1);
+      }
+      state.rng = rng.state;
+    }
+  }
+
   for (const [id, event] of Object.entries(REGISTRY)) {
-    if (event.hidden) continue;
-    if (event.once && state.events.fired[id]) continue;
-    if (state.events.active) break; // 同一天最多弹 1 个
-
+    if (event.hidden || !event.trigger) continue;
+    if (event.once && events.fired[id]) continue;
+    if (events.fired[id] === state.day || events.active === id || events.queue.includes(id)) continue;
     const trigger = event.trigger;
-    if (!trigger) continue;
+    if (trigger.onAccident || trigger.dayPlus || trigger.after || trigger.random || trigger.chainedOnly) continue;
 
-    // 跳过非日常触发：onAccident（事故步骤触发）、dayPlus/after（chain 链式触发）、random（导演 T11 触发）
-    if (trigger.onAccident || trigger.dayPlus || trigger.after || trigger.random) continue;
-
-    // day 触发
-    if (trigger.day && state.day !== trigger.day) continue;
-    // dayMin 触发
-    if (trigger.dayMin && state.day < trigger.dayMin) continue;
-    // days 触发（多个候选日）
-    if (trigger.days && !trigger.days.includes(state.day)) continue;
-    // cond 触发
-    if (trigger.cond && !evalCond(state, trigger.cond)) continue;
-
-    // 冷却
-    if (event.cooldown && state.events.fired[id] && state.day - state.events.fired[id] < event.cooldown) continue;
-
+    const kind = triggerKind(state, id, event);
+    if (!kind) continue;
+    if (kind === 'condition' && event.cooldown && events.fired[id]
+      && state.day - events.fired[id] < event.cooldown) continue;
     enqueue(state, id);
   }
 }
 
-// 入队事件
-export function enqueue(state, eventId) {
-  const event = REGISTRY[eventId];
-  if (event?.effects && !event.options) {
-    const target = Object.entries(state.packages).find(([id, p]) => !p.doneDay && PACKAGES_FOR_EVENTS[id]?.phases[p.phaseIdx] === 'EX') || Object.entries(state.packages).find(([, p]) => !p.doneDay);
-    const effects = event.effects.map((e) => e.replaceAll('{pkg}', target?.[0] || 'P02'));
-    applyEffects(state, effects, effects);
-    state.events.fired[eventId] = state.day;
-    return;
-  }
-  if (state.events.active) {
-    // 已有活跃事件，顺延到明天
-    if (!state.events.queue) state.events.queue = [];
-    if (!state.events.queue.includes(eventId)) state.events.queue.push(eventId);
-    return;
-  }
-  activate(state, eventId);
-}
-
-// 激活事件
-function activate(state, eventId) {
-  const event = REGISTRY[eventId];
-  if (!event) return;
-
-  // 选择变体文本和选项
-  let text = event.text;
-  let options = event.options || [];
-  if (event.branches) {
-    const branch = state.milestones.M3.onTime ? event.branches.onTime : event.branches.late;
-    text = branch.text;
-    options = branch.options || options;
-    if (branch.appendix && evalCond(state, branch.appendix.if)) text += `\n${branch.appendix.text}`;
-  }
-  if (event.variants) {
-    for (const v of event.variants) {
-      if (evalCond(state, v.if)) {
-        if (v.text !== undefined) text = v.text;
-        if (v.options) options = v.options;
-        break;
-      }
-    }
-    if (text === undefined && event.variants.length) {
-      const fallback = event.variants[event.variants.length - 1];
-      text = fallback.text;
-      options = fallback.options || options;
-    }
-  }
-
-  // 替换占位符
-  if (typeof text !== 'string') throw new Error(`事件 ${eventId} 缺少正文变体`);
-  text = text.replace(/\{player\}/g, state.playerName || '林经理');
-  text = text.replace(/\{day\}/g, state.day);
-  text = text.replace(/\{date\}/g, state.date || '');
-
-  state.events.active = eventId;
-  state.events.activeText = text;
-  state.events.activeSpeaker = event.speaker;
-  state.events.activeOptions = options;
-  state.events.fired[eventId] = state.day;
-
-  // 记录最近事件
-  if (!state.events.recent) state.events.recent = [];
-  state.events.recent.push({ id: eventId, title: event.title, day: state.day });
-  if (state.events.recent.length > 5) state.events.recent.shift();
-}
-
 // 玩家选择选项
 export function applyChoice(state, eventId, key, speechText = '') {
-  const event = REGISTRY[eventId];
+  const events = ensureEventState(state);
+  const event = definitionFor(state, eventId);
   if (!event) return { ok: false, error: '事件不存在' };
-  const options = state.events.active === eventId && state.events.activeOptions ? state.events.activeOptions : (event.options || []);
-  const option = options.find((o) => o.key === key);
-  if (!option) return { ok: false, error: '选项不存在' };
 
-  // 检查锁定条件
-  if (option.lockCond && evalCond(state, option.lockCond)) {
+  const wasPrepared = events.active === eventId && Array.isArray(events.activeOptions);
+  let options;
+  let eventEffects;
+  let eventReply;
+  let pkgId;
+  if (wasPrepared) {
+    options = events.activeOptions;
+    eventEffects = events.activeEffects || [];
+    eventReply = events.activeReply;
+    pkgId = events.activePkg;
+  } else {
+    const resolved = resolveDefinition(state, event);
+    pkgId = selectPackage(state, event);
+    options = prepareOptions(state, resolved.options, pkgId);
+    eventEffects = prepareEffects(state, resolved.effects, pkgId);
+    eventReply = prepareReply(state, resolved.reply, pkgId);
+  }
+
+  const option = options.find((item) => item.key === key);
+  if (!option) return { ok: false, error: '选项不存在' };
+  if (option.lockCond && evalCond(state, option.lockCond, variantContext(state, eventId))) {
     return { ok: false, error: option.lockHint || '条件不满足' };
   }
 
-  // 执行效果
+  const pendingBefore = state.pendingEvents?.length || 0;
+  if (eventEffects.length) applyEffects(state, eventEffects, eventEffects);
   applyEffects(state, option.effects, option.effects);
+  if (eventId === 'E12') {
+    const q = state.metrics.quality;
+    const key = q >= 85 ? 'Q>=85' : q >= 75 ? 'Q>=75' : 'Q<75';
+    const text = event.settlement?.[key]?.text;
+    if (text) recordReply(state, { npc: event.speaker, text });
+  }
+  carryPackageToChains(state, pendingBefore, pkgId);
+
   if (event.speech && String(speechText).trim()) {
     const text = String(speechText).replace(/<[^>]*>/g, '').replace(/[<>]/g, '').trim().slice(0, event.speech.maxLen || 50);
     if (text) {
       const w = Number(event.speech.fact.match(/w(\d)/)?.[1] || 1);
       const template = event.speech.fact.replace(/\s+w\d+$/, '');
-      if (!state.facts) state.facts = [];
+      state.facts ||= [];
       state.facts.push({ day: state.day, text: template.replace('{text}', text), w });
     }
   }
 
-  // 角色回话
-  const reply = option.reply;
-  if (reply) {
-    if (!state.events.replies) state.events.replies = [];
-    state.events.replies.push({ npc: reply.npc, text: reply.text, day: state.day });
-  }
-
-  // 清除活跃事件
-  state.events.active = null;
-  state.events.activeText = null;
-  state.events.activeSpeaker = null;
-  state.events.activeOptions = null;
-
-  // 处理队列中的下一个事件
-  if (state.events.queue && state.events.queue.length > 0) {
-    const next = state.events.queue.shift();
-    activate(state, next);
-  }
-
+  const reply = option.reply ?? eventReply;
+  events.lastChoices[eventId] = key;
+  state.flags[`${eventId}_choice`] = key;
+  if (!wasPrepared && events.fired[eventId] !== state.day) markFired(state, event);
+  events.lastDay = state.day;
+  clearActive(state);
   return { ok: true, reply };
 }
 
 // 事故触发事件（E14 重伤、E14M 重大、R_COLLAPSE 坍塌）
-export function fireAccidentEvent(state, level) {
+export function fireAccidentEvent(state, level, pkgId = null) {
+  const events = ensureEventState(state);
   for (const [id, event] of Object.entries(REGISTRY)) {
     if (event.trigger?.onAccident !== level) continue;
-    if (event.once && state.events.fired[id]) continue;
-    enqueue(state, id);
+    if (event.once && events.fired[id]) continue;
+    enqueue(state, id, pkgId ? { pkg: pkgId } : {});
     return;
   }
 }
 
 // 给 T11 的 AI 事件用
 export function enqueueCustom(state, card) {
-  const id = `AI-${state.day}`;
-  REGISTRY[id] = {
+  const events = ensureEventState(state);
+  const baseId = `AI-${state.day}`;
+  let id = baseId;
+  let suffix = 2;
+  while (definitionFor(state, id)) id = `${baseId}-${suffix++}`;
+  const definition = {
     id,
     title: card.title,
     speaker: card.speaker,
     text: card.text,
-    options: card.options.map((o, i) => ({
-      key: String.fromCharCode(65 + i),
-      label: o.label,
-      hint: o.hint,
-      tag: o.tag,
-      effects: o.effects,
-      reply: o.reply ? { npc: card.speaker, text: o.reply } : null,
+    options: (card.options || []).map((option, index) => ({
+      key: String.fromCharCode(65 + index),
+      label: option.label,
+      hint: option.hint,
+      tag: option.tag,
+      effects: [...(option.effects || [])],
+      reply: option.reply ? { npc: card.speaker, text: option.reply } : null,
     })),
     custom: true,
   };
+  events.customEvents[id] = definition;
+  REGISTRY[id] = definition;
   enqueue(state, id);
   return id;
 }
 
 // 获取当前活跃事件（供 UI 显示）
 export function getActiveEvent(state) {
-  if (!state.events.active) return null;
-  const event = REGISTRY[state.events.active];
+  const events = ensureEventState(state);
+  if (!events.active) return null;
+  const event = definitionFor(state, events.active);
   if (!event) return null;
+
+  let options = events.activeOptions;
+  let text = events.activeText;
+  if (!Array.isArray(options)) {
+    const resolved = resolveDefinition(state, event);
+    const pkgId = events.activePkg || selectPackage(state, event);
+    options = prepareOptions(state, resolved.options, pkgId);
+    text ??= interpolate(state, resolved.text, pkgId);
+  }
   return {
     id: event.id,
     title: event.title,
     speaker: event.speaker,
-    text: state.events.activeText || event.text,
+    text: text ?? '',
     art: event.art,
+    pkg: events.activePkg || null,
     custom: event.custom === true,
     speech: event.speech || null,
-    options: (state.events.activeOptions || event.options || []).map((o) => ({
-      key: o.key,
-      label: o.label,
-      hint: o.hint,
-      tag: o.tag,
-      locked: o.lockCond ? evalCond(state, o.lockCond) : false,
-      lockHint: o.lockHint,
+    options: options.map((option) => ({
+      key: option.key,
+      label: option.label,
+      hint: option.hint,
+      tag: option.tag,
+      locked: option.lockCond ? evalCond(state, option.lockCond, variantContext(state, event.id)) : false,
+      lockHint: option.lockHint,
     })),
   };
 }

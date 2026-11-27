@@ -268,6 +268,25 @@ slow 72 bpm, heartfelt, documentary ending song, building to an emotional final 
 | `assets/game/portraits/li.webp` | 头像 | 即梦（示例） | 本人生成 | 按工具服务条款，生成内容归使用者 | — | 参考图：无 |
 | `assets/game/audio/sfx_radio_click.mp3` | 音效 | Freesound | {作者名} | CC0 | {链接} | 已裁剪 |
 | `assets/game/audio/song_ending.mp3` | 歌曲 | Suno（示例） | 本人生成，歌词原创 | 需付费订阅才能商用，**提交前确认** | — | 歌词见 07 第 5.1 节 |
+| `assets/game/audio/bgm_title.mp3` | 音乐 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 70 BPM，钢琴与弦乐，219.5 秒循环 |
+| `assets/game/audio/bgm_build.mp3` | 音乐 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 100 BPM，马林巴与拨弦，115.2 秒无缝循环 |
+| `assets/game/audio/bgm_tension.mp3` | 音乐 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 120 BPM，低音弦乐与太鼓，96 秒循环 |
+| `assets/game/audio/song_ending.mp3` | 音乐 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 72 BPM 器乐版，160 秒；未含人声 |
+| `assets/game/audio/amb_site_day.mp3` | 环境音 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 工地底噪，30 秒循环 |
+| `assets/game/audio/amb_excavator.mp3` | 环境音 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 挖机低鸣，30 秒循环 |
+| `assets/game/audio/amb_crane_beep.mp3` | 环境音 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 塔吊三声提示，3 秒 |
+| `assets/game/audio/amb_rain.mp3` | 环境音 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 雨声，30 秒循环 |
+| `assets/game/audio/amb_wind.mp3` | 环境音 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 风声，30 秒循环 |
+| `assets/game/audio/amb_night_insects.mp3` | 环境音 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 夏夜虫鸣，30 秒循环 |
+| `assets/game/audio/sfx_radio_click.mp3` | 音效 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 对讲机按键，0.16 秒 |
+| `assets/game/audio/sfx_radio_static.mp3` | 音效 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 电流噪声，0.45 秒 |
+| `assets/game/audio/sfx_type.mp3` | 音效 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 打字机轻响，0.06 秒 |
+| `assets/game/audio/sfx_event.mp3` | 音效 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 事件弹窗，0.8 秒 |
+| `assets/game/audio/sfx_pkg_done.mp3` | 音效 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 工程包完工，1.8 秒 |
+| `assets/game/audio/sfx_milestone.mp3` | 音效 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 里程碑，3 秒 |
+| `assets/game/audio/sfx_alarm.mp3` | 音效 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 双音预警，1.3 秒 |
+| `assets/game/video/home.mp4` | 主页视频 | 用户提供 `final_v2.mp4`，项目内 ffmpeg 压缩 | 用户 | 用户提供素材，正式发布前确认授权 | — | 127 秒，1920×1080，60fps，目标 4Mbps，H.264 + AAC，56.6MB |
+| `assets/game/tts/zh_CN-huayan-medium.onnx` | 离线语音模型 | Piper / rhasspy 官方模型库 | huayan 数据集作者 | 按原模型许可，发布前复核 | https://huggingface.co/rhasspy/piper-voices | 约 63MB，配套同名 `.onnx.json`，仅本地推理 |
 | …… | | | | | | |
 
 **仓库里原有的素材，也要确认来源**：

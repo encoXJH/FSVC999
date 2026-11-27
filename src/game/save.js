@@ -1,5 +1,6 @@
 import { BANNED } from './data/text.js';
 import { computeScore, ending, grade } from './scoring.js';
+import { PACKAGES } from './data/packages.js';
 
 export const SAVE_KEY = 'campus999.save.v1';
 export const SETTINGS_KEY = 'campus999.settings';
@@ -58,9 +59,20 @@ export function serializeState(state) {
 
 export function deserializeState(text) {
   const state = JSON.parse(text);
-  if (!state || typeof state !== 'object') throw new Error('corrupt');
+  if (!state || typeof state !== 'object' || Array.isArray(state)) throw new Error('corrupt');
   if (state.version !== SAVE_VERSION) throw new Error('version');
-  if (!Number.isFinite(state.day) || !state.packages || !state.metrics || !state.rng) throw new Error('corrupt');
+  const objects = ['packages', 'metrics', 'rng', 'weather', 'crews', 'cranes', 'policies', 'emergency', 'milestones', 'npcs', 'flags', 'events', 'accidents', 'stats', 'acc', 'spent'];
+  if (!Number.isFinite(state.day) || objects.some((key) => !state[key] || typeof state[key] !== 'object' || Array.isArray(state[key]))) throw new Error('corrupt');
+  if (!Number.isFinite(state.rng.s) || !state.weather.today || typeof state.weather.today !== 'object') throw new Error('corrupt');
+  if (!Array.isArray(state.mods) || !Array.isArray(state.facts)) throw new Error('corrupt');
+  for (const id of Object.keys(PACKAGES)) {
+    const pkg = state.packages[id];
+    if (!pkg || !Number.isFinite(pkg.phaseIdx) || !Number.isFinite(pkg.prog) || !Number.isFinite(pkg.wuDone)) throw new Error('corrupt');
+  }
+  for (const id of ['earth', 'structure', 'finish']) {
+    if (!state.crews[id] || !Number.isFinite(state.crews[id].n) || !Array.isArray(state.crews[id].incoming)) throw new Error('corrupt');
+  }
+  if (!Number.isFinite(state.cranes.n) || !Array.isArray(state.cranes.incoming)) throw new Error('corrupt');
   return state;
 }
 
@@ -76,7 +88,8 @@ export function writeSave(state, storage = globalThis.localStorage) {
 
 export function readSave(storage = globalThis.localStorage) {
   if (!storage) return { ok: false, reason: 'none' };
-  const text = storage.getItem(SAVE_KEY);
+  let text;
+  try { text = storage.getItem(SAVE_KEY); } catch { return { ok: false, reason: 'storage' }; }
   if (!text) return { ok: false, reason: 'none' };
   try {
     return { ok: true, state: deserializeState(text) };

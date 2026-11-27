@@ -62,6 +62,22 @@ test('siteDay segments are correct', () => {
   assert.ok(sd2 >= 500 && sd2 <= 630, `all done, siteDay ${sd2} in 500..630`);
 });
 
+test('阶段工作量修正同步影响虚拟日和场地总进度', () => {
+  const state = createState(1);
+  state.packages.P01.doneDay = 10;
+  const def = PACKAGES.P02;
+  const pkg = state.packages.P02;
+  pkg.startDay = 10;
+  pkg.phaseIdx = def.phases.indexOf('EX');
+  pkg.prog = (def.wu.EX || 1) * 0.5;
+  pkg.wuDone = pkg.prog;
+  const baseVday = targetVday(tb_s, pkg, def);
+  const baseSiteDay = siteDay(state);
+  pkg.wuDelta = { EX: (def.wu.EX || 1) * 2 };
+  assert.ok(targetVday(tb_s, pkg, def) < baseVday);
+  assert.ok(siteDay(state) < baseSiteDay);
+});
+
 test('smoothVday converges to target', () => {
   let v = 0;
   for (let i = 0; i < 100; i++) v = smoothVday(v, 100, 0.1);

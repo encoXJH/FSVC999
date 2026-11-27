@@ -126,4 +126,10 @@ describe('parser-offline', () => {
     }
     assert.ok(rate >= 0.85, `通过率 ${(rate * 100).toFixed(1)}% < 85%`);
   });
+
+  it('塔吊增减解析为租退指令，而不是队伍 hire/dismiss', () => {
+    const state = createState(1, '测试');
+    assert.deepEqual(parseOffline('塔吊再加两台', state).actions, [{ op: 'rent_crane', n: 2 }]);
+    assert.deepEqual(parseOffline('退两台塔吊', state).actions, [{ op: 'return_crane', n: 2 }]);
+  });
 });

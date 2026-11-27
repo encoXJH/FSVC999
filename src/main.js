@@ -340,7 +340,7 @@ function renderFrame(env, opts = {}) {
   g.uSunUV.value.set(tmpV.x * 0.5 + 0.5, tmpV.y * 0.5 + 0.5);
   g.uSunVis.value = opts.usePostProcessing && facing ? (1 - ov) * ss(el, -2, 3) * (1 - ss(el, 30, 50)) : 0;
   g.uTime.value = t;
-  g.uBar.value = opts.bar ?? (window.camOverride ? 0 : BAR / H);
+  g.uBar.value = opts.bar ?? (window.camOverride ? 0 : BAR / window.innerHeight);
   g.uFade.value = opts.fade ?? (1 - ss(t, 0, 1.4));
   g.uPano.value = opts.pano ?? ss(t, TL.PANO.t0, TL.PANO.t1);
   g.uYaw.value = TL.PANO.yawDeg / 360;
@@ -388,7 +388,14 @@ function renderAt(t, updateCamera = true, updateEnvironment = true, usePostProce
 
 window.renderAt = renderAt;
 window.TL = TL;
-window.sceneReady = () => viewerReady;
+window.sceneReady = () => viewerReady || (ready && !!trees);
+
+function resize(w = window.innerWidth, h = window.innerHeight) {
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+  composer.setSize(w, h);
+}
 
 // 静态建成校园查看器：仅在加载完成或手动操作时重新渲染。
 const MODEL_TIME = 15;
@@ -398,7 +405,7 @@ const MODEL_TIME = 15;
 const core = {
   renderer, scene, camera, composer, U, sun, hemi, siteLights, gradePass, bloom,
   get constr() { return constr; }, get trees() { return trees; }, get rain() { return rain; },
-  renderAt, setupControls, init,
+  renderAt, setupControls, init, initSurroundings, resize,
   applyEnvironment, updateScene, renderFrame,
   setTrees: (t) => { trees = t; },
   ready: () => ready, viewerReady: () => viewerReady,
@@ -421,29 +428,46 @@ async function startViewer() {
   const cameraRig = setupControls(camera, renderer.domElement);
   const clock = new THREE.Clock();
 
-  window.addEventListener('resize', () => {
-    const w = window.innerWidth, h = window.innerHeight;
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
-    renderer.setSize(w, h);
-    composer.setSize(w, h);
-    renderAt(MODEL_TIME, false);
-  });
+  let needsRender = true;
+  let running = true;
+  let raf = 0;
+  const previousPosition = camera.position.clone();
+  const previousQuaternion = camera.quaternion.clone();
+  const onResize = () => {
+    resize();
+    needsRender = true;
+  };
+  window.addEventListener('resize', onResize);
   function animate() {
+    if (!running) return;
     const dt = Math.min(clock.getDelta(), 0.1);
     cameraRig.update(dt);
-    renderAt(MODEL_TIME, false, false, true);
-    requestAnimationFrame(animate);
+    if (needsRender || previousPosition.distanceToSquared(camera.position) > 1e-8 || previousQuaternion.angleTo(camera.quaternion) > 1e-6) {
+      renderAt(MODEL_TIME, false, false, true);
+      previousPosition.copy(camera.position);
+      previousQuaternion.copy(camera.quaternion);
+      needsRender = false;
+    }
+    raf = requestAnimationFrame(animate);
   }
   animate();
   // 主校园已经可以看了，加载层退成角落里的小提示，周边在后台继续补齐
   loading.classList.add('lite');
   await compileRest();
   await initSurroundings();
+  needsRender = true;
   viewerReady = true;
   await step(100, '完成');
   loading.classList.add('done');
   setTimeout(() => loading.remove(), 800);
+  return () => {
+    running = false;
+    cancelAnimationFrame(raf);
+    window.removeEventListener('resize', onResize);
+    cameraRig.dispose();
+    window.envOverride = null;
+    window.camOverride = null;
+  };
 }
 
 export { core, startViewer, renderAt, init };

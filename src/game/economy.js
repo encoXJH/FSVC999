@@ -3,7 +3,7 @@
 import { PACKAGES } from './data/packages.js';
 import { TRADES, SPRING_FESTIVAL_DISCOUNT } from './data/trades.js';
 import { POLICIES } from './data/policies.js';
-import { PRICE, MATERIAL_RATE, PROGRESS_RATE, PROGRESS_TRUST_BONUS, PROGRESS_TRUST_PENALTY, OVERHEAD, INTEREST_RATE, FAIL_CASH, FAIL_CASH_DAYS } from './data/config.js';
+import { PRICE, MATERIAL_RATE, PROGRESS_RATE, PROGRESS_TRUST_BONUS, PROGRESS_TRUST_PENALTY, FINAL_RATE, OVERHEAD, INTEREST_RATE, FAIL_CASH, FAIL_CASH_DAYS } from './data/config.js';
 import { monthOf } from './state.js';
 
 // 春节期间（腊月廿三到正月十五，约第 330–350 和 685–705 天）日费折扣
@@ -13,6 +13,7 @@ function isSpringFestival(day) {
 
 // 每日成本：人工（含欠薪逻辑）、塔吊、管理费、政策、透支利息
 export function dailyCost(state) {
+  if (state.policies.wages !== 'delay' && state.wagesOwed > 0) settleWages(state);
   const costs = { labor: 0, equip: 0, overhead: OVERHEAD, policy: 0, interest: 0 };
   const springMult = isSpringFestival(state.day) ? SPRING_FESTIVAL_DISCOUNT : 1;
 
@@ -35,7 +36,10 @@ export function dailyCost(state) {
   // 欠薪逻辑
   if (state.policies.wages === 'delay') {
     state.wagesOwed += costs.labor;
+    state.wagesOwedDays = (state.wagesOwedDays || 0) + 1;
     costs.labor = 0;  // 不扣现金
+  } else if (state.wagesOwed <= 0) {
+    state.wagesOwedDays = 0;
   }
 
   // 透支利息
@@ -57,9 +61,22 @@ export function applyDailyCost(state, costs) {
   if (state.cash < state.stats.minCash) state.stats.minCash = state.cash;
 }
 
+// 补发欠薪；恢复按月足额时也由 dailyCost 调用。
+export function settleWages(state) {
+  const owed = Math.max(0, state.wagesOwed || 0);
+  if (owed > 0) {
+    state.cash -= owed;
+    state.spent.labor += owed;
+    if (state.cash < state.stats.minCash) state.stats.minCash = state.cash;
+  }
+  state.wagesOwed = 0;
+  state.wagesOwedDays = 0;
+  return owed;
+}
+
 // 材料成本：每完成 1 WU 扣 60% 合同价值
-export function materialCost(phase, wu) {
-  return wu * (PRICE[phase] || 0) * MATERIAL_RATE;
+export function materialCost(phase, wu, mult = 1) {
+  return wu * (PRICE[phase] || 0) * MATERIAL_RATE * mult;
 }
 
 // 进度款结算（每 30 天）
@@ -67,7 +84,8 @@ export function progressPayment(state, wuValue) {
   let rate = PROGRESS_RATE;
   if (state.npcs.zheng.aff >= 60) rate += PROGRESS_TRUST_BONUS;
   if (state.metrics.trust < 40) rate -= PROGRESS_TRUST_PENALTY;
-  const amount = Math.round(wuValue * rate * 100) / 100;
+  const remaining = Math.max(0, state.contract * FINAL_RATE - state.received);
+  const amount = Math.round(Math.min(wuValue * rate, remaining) * 100) / 100;
   state.cash += amount;
   state.received += amount;
   return amount;

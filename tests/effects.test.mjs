@@ -1,7 +1,10 @@
 // tests/effects.test.mjs — 效果解释器测试
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { parseEffect, applyEffect } from '../src/game/effects.js';
+import { parseEffect, applyEffect, applyEffects, phaseWu, packageWu, packageProgress } from '../src/game/effects.js';
+import { canWork } from '../src/game/alloc.js';
+import { evalCond } from '../src/game/cond.js';
+import { PACKAGES } from '../src/game/data/packages.js';
 import { createState } from '../src/game/state.js';
 
 describe('effects', () => {
@@ -12,6 +15,16 @@ describe('effects', () => {
     const before = s.cash;
     applyEffect(s, e);
     assert.equal(s.cash, before + 100);
+    assert.equal(s.otherIncome, 100);
+  });
+
+  it('合同变更的预付款计入合同收款，事件支出计入成本', () => {
+    const s = createState(1);
+    const received = s.received;
+    applyEffects(s, ['contract +2400', 'cash +600', 'cash -30'], ['contract +2400', 'cash +600', 'cash -30']);
+    assert.equal(s.received, received + 600);
+    assert.equal(s.otherIncome, 0);
+    assert.equal(s.spent.event, 30);
   });
 
   it('aff.chen +5', () => {
@@ -54,7 +67,23 @@ describe('effects', () => {
     const e = parseEffect('delay P07 20');
     assert.deepEqual(e, { type: 'delay', target: 'P07', days: 20 });
     applyEffect(s, e);
-    assert.equal(s.packages.P07.pausedUntil, s.day + 20);
+    assert.equal(s.packages.P07.pausedUntil, s.day + 19);
+  });
+
+  it('delay 精确停工指定天数且不缩短更长的既有停工', () => {
+    const s = createState(1);
+    s.day = 10;
+    s.packages.P01.doneDay = 1;
+    applyEffect(s, parseEffect('delay P07 3'));
+    for (const day of [10, 11, 12]) {
+      s.day = day;
+      assert.equal(canWork(s, 'P07'), false);
+    }
+    s.day = 13;
+    assert.equal(canWork(s, 'P07'), true);
+    s.packages.P07.pausedUntil = 30;
+    applyEffect(s, parseEffect('delay P07 3'));
+    assert.equal(s.packages.P07.pausedUntil, 30);
   });
 
   it('prod crane ×0.85 9d', () => {
@@ -106,13 +135,82 @@ describe('effects', () => {
     assert.equal(s.crews.structure.incoming[0].n, 2);
   });
 
-  it('payWages', () => {
+  it('payWages 实际补发现金支出并清零欠薪天数', () => {
     const s = createState(1, '测试');
     s.wagesOwed = 100;
+    s.wagesOwedDays = 30;
     s.policies.wages = 'delay';
-    const e = parseEffect('payWages');
-    applyEffect(s, e);
+    const before = s.cash;
+    applyEffect(s, parseEffect('payWages'));
+    assert.equal(s.cash, before - 100);
+    assert.equal(s.spent.labor, 100);
     assert.equal(s.wagesOwed, 0);
+    assert.equal(s.wagesOwedDays, 0);
     assert.equal(s.policies.wages, 'ontime');
+  });
+
+  it('E09 半额付薪同时扣款并减半欠薪', () => {
+    const s = createState(2);
+    s.wagesOwed = 120;
+    const before = s.cash;
+    applyEffect(s, parseEffect('cash -{owed/2}'));
+    assert.equal(s.cash, before - 60);
+    assert.equal(s.spent.labor, 60);
+    assert.equal(s.wagesOwed, 60);
+    assert.ok(Number.isFinite(s.cash));
+  });
+
+  it('wu 只修改阶段总工作量，完成量与进度可从 state 派生', () => {
+    const s = createState(3);
+    const base = packageWu(s, 'P02');
+    const beforeDone = s.packages.P02.wuDone;
+    applyEffect(s, parseEffect('wu P02.FA +60'));
+    assert.equal(s.packages.P02.wuDone, beforeDone);
+    assert.equal(s.packages.P02.wuDelta.FA, 60);
+    assert.equal(phaseWu(s, 'P02', 'FA'), PACKAGES.P02.wu.FA + 60);
+    assert.equal(packageWu(s, 'P02'), base + 60);
+    s.packages.P02.wuDone = 100;
+    assert.equal(packageProgress(s, 'P02'), 100 / (base + 60));
+  });
+
+  it('chance 只序列化 state.rng，读档后可再次执行且结果确定', () => {
+    const original = createState(42);
+    const restored = JSON.parse(JSON.stringify(original));
+    const effect = parseEffect('chance 1 cash -150 trust -5');
+    applyEffect(original, effect);
+    applyEffect(restored, effect);
+    assert.deepEqual(restored, original);
+    assert.equal(original.cash, restored.cash);
+    assert.equal(original.metrics.trust, 55);
+    assert.equal(Object.hasOwn(original, '_rng'), false);
+    const again = JSON.parse(JSON.stringify(original));
+    applyEffect(again, effect);
+    applyEffect(original, effect);
+    assert.deepEqual(again, original);
+  });
+
+  it('返工同步冲减质量分子和未付款产值', () => {
+    const s = createState(5);
+    const pkg = s.packages.P02;
+    pkg.prog = 100;
+    pkg.wuDone = 100;
+    pkg.qSum = 7800;
+    s.stats.wuDone = 100;
+    s.flags._unpaidValue = 700;
+    applyEffect(s, parseEffect('rework P02 20'));
+    assert.equal(pkg.qSum, 6240);
+    assert.equal(s.flags._unpaidValue, 560);
+    s.flags._unpaidValue = 0;
+    applyEffect(s, parseEffect('rework P02 20'));
+    assert.equal(s.flags._unpaidValue, -140);
+  });
+
+  it('qualityAdj 立即生效且 Q 不重复叠加', () => {
+    const s = createState(4);
+    applyEffect(s, parseEffect('quality +2'));
+    assert.equal(s.metrics.quality, 82);
+    assert.equal(s.metrics.qualityAdj, 2);
+    assert.equal(evalCond(s, 'Q==82'), true);
+    assert.equal(evalCond(s, 'Q==84'), false);
   });
 });

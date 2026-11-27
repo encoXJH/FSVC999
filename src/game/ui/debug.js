@@ -1,7 +1,8 @@
 // F2 调试面板：状态、资源分配、跳转、事件、AI 与最近调用
-import { PACKAGES, PHASES } from '../data/packages.js';
-import { allocate } from '../alloc.js';
+import { PACKAGES } from '../data/packages.js';
+import { allocate, phaseTrades } from '../alloc.js';
 import { getLlmLog } from '../ai/llm.js';
+import { phaseWu } from '../effects.js';
 
 export function createDebugPanel(root, state, api) {
   const el = document.createElement('div');
@@ -56,11 +57,12 @@ export function createDebugPanel(root, state, api) {
     for (const [id, def] of Object.entries(PACKAGES)) {
       const pkg = state.packages[id];
       const phase = pkg.doneDay ? '完工' : def.phases[pkg.phaseIdx];
-      const wu = def.wu[phase] || 0;
+      const wu = phaseWu(state, id, phase);
       const assignment = assignments[id] || {};
-      const trade = PHASES[phase]?.trade;
+      const trades = phaseTrades(phase);
+      const crews = trades.map((trade) => `${trade} ${assignment[trade] || 0}`).join('｜');
       rows.get(id).phase.textContent = pkg.doneDay ? '完工' : `${phase} ${pkg.prog.toFixed(1)}/${wu}`;
-      rows.get(id).assigned.textContent = pkg.doneDay ? '—' : `${trade || '无'} ${assignment[trade] || 0}｜吊 ${assignment.cranes || 0}`;
+      rows.get(id).assigned.textContent = pkg.doneDay ? '—' : `${crews || '无'}｜吊 ${assignment.cranes || 0}`;
     }
     const logs = getLlmLog();
     llmEl.textContent = logs.length ? logs.map((entry) => `${entry.at.slice(11, 19)} ${entry.kind} ${entry.ok ? 'OK' : entry.error} ${entry.latencyMs}ms`).join('\n') : '暂无调用';

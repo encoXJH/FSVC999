@@ -54,14 +54,16 @@ async function shotFilm(sec, out, base = 'http://127.0.0.1:8000/') {
   const browser = await launch();
   const page = await (await browser.newContext({ viewport: { width: 1920, height: 1080 } })).newPage();
   page.on('console', (m) => { if (m.type() === 'error') console.error('[console]', m.text()); });
-  await page.goto(base, { waitUntil: 'load', timeout: 60000 });
+  const url = new URL(base);
+  url.searchParams.set('mode', 'film');
+  url.searchParams.set('t', String(sec));
+  await page.goto(url.href, { waitUntil: 'load', timeout: 60000 });
   await page.waitForFunction(() => window.sceneReady && window.sceneReady(), null, { timeout: 120000 });
-  const dataUrl = await page.evaluate(async (t) => {
+  const dataUrl = await page.evaluate((t) => {
     window.envOverride = null;
     window.camOverride = null;
     window.renderAt(t, true, true, true);
-    // 等待一帧确保 composer 渲染完成
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    // composer.render 是同步提交；同一任务内取帧，避免播放循环覆盖目标时间。
     const canvas = document.querySelector('canvas');
     return canvas.toDataURL('image/png');
   }, sec);

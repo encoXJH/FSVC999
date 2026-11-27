@@ -4,6 +4,7 @@ import { PACKAGES } from './data/packages.js';
 import { evalCond } from './cond.js';
 import { enqueue } from './events.js';
 import { restoreRng } from './state.js';
+import { packageWu } from './effects.js';
 
 export function computeTension(state) {
   const progress = totalProgress(state);
@@ -20,8 +21,8 @@ export function computeTension(state) {
 
 function totalProgress(state) {
   let done = 0, total = 0;
-  for (const [id, def] of Object.entries(PACKAGES)) {
-    total += Object.values(def.wu).reduce((a, b) => a + b, 0);
+  for (const id of Object.keys(PACKAGES)) {
+    total += packageWu(state, id);
     done += state.packages[id].wuDone || 0;
   }
   return total ? Math.min(1, done / total) : 0;

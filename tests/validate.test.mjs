@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { validateAiEvent } from '../src/game/ai/validate.js';
 import { createState } from '../src/game/state.js';
+import { parseEffect } from '../src/game/effects.js';
 
 function validCard() {
   return {
@@ -19,6 +20,11 @@ describe('AI validate', () => {
     const r = validateAiEvent(validCard(), createState(1));
     assert.ok(r.ok, r.reason);
     assert.equal(r.card.options[0].effects[0], 'morale 5');
+  });
+  it('null 选项安全作废而不抛异常', () => {
+    const c = validCard(); c.options[0] = null;
+    assert.doesNotThrow(() => validateAiEvent(c, createState(1)));
+    assert.equal(validateAiEvent(c, createState(1)).ok, false);
   });
   it('越界的 cash 整卡作废', () => {
     const c = validCard(); c.options[0].effects[1].value = -301;
@@ -48,5 +54,27 @@ describe('AI validate', () => {
   it('剧本专属主题整卡作废', () => {
     const c = validCard(); c.text = '台风来了，大家喝汤。';
     assert.equal(validateAiEvent(c, createState(1)).ok, false);
+  });
+  it('效果 type 不能利用对象原型属性绕过白名单', () => {
+    for (const type of ['toString', 'constructor', '__proto__']) {
+      const c = validCard();
+      c.options[0].effects[0] = { type, value: 5 };
+      assert.equal(validateAiEvent(c, createState(1)).ok, false, type);
+    }
+  });
+  it('所有通过校验的转换效果都能被规则解释器 parse', () => {
+    const s = createState(1);
+    s.packages.P02.startDay = 10;
+    const c = validCard();
+    c.options[0].effects = [
+      { type: 'aff', npc: 'fang', value: 5 },
+      { type: 'prod', trade: 'structure', mult: 0.9, days: 3 },
+      { type: 'delay', pkg: 'P02', days: 2 },
+    ];
+    const r = validateAiEvent(c, s);
+    assert.ok(r.ok, r.reason);
+    for (const option of r.card.options) {
+      for (const effect of option.effects) assert.doesNotThrow(() => parseEffect(effect), effect);
+    }
   });
 });

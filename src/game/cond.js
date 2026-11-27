@@ -1,5 +1,6 @@
 // src/game/cond.js — 条件表达式解析（04 §0.2，不用 eval）
 // 支持：aff.chen>=20、flags.well、Q<75、pkg.P07.EX>=0.4、!flags.x、chen_leave==granted5
+import { phaseWu } from './effects.js';
 
 export function evalCond(state, cond, derived = {}) {
   if (!cond || cond === 'default') return true;
@@ -44,7 +45,7 @@ function resolveValue(state, path, derived = {}) {
   if (/^'.*'$/.test(path) || /^".*"$/.test(path)) return path.slice(1, -1);
   if (Object.hasOwn(derived, path)) return derived[path];
   // Q = 展示质量
-  if (path === 'Q') return state.metrics.quality + (state.metrics.qualityAdj || 0);
+  if (path === 'Q') return state.metrics.quality;
   if (path === 'aff.li' || path === 'aff.chen' || path === 'aff.fang' || path === 'aff.huang' || path === 'aff.zhou' || path === 'aff.zheng') {
     return state.npcs[path.slice(4)]?.aff;
   }
@@ -78,14 +79,20 @@ function resolveValue(state, path, derived = {}) {
 
   // 特殊处理：cranes、nightDays、wagesOwed 等简写
   if (path === 'cranes') return state.cranes.n;
-  if (path === 'cranesNeed') return Object.values(state.packages).reduce((a, p) => a + (p.craneNeed || 0), 0);
+  if (path === 'nightDays') return state.stats.nightDays;
+  if (path === 'behind') return state.director?.behind || 0;
+  if (path === 'emergency.heat_break') return state.emergency.heatUntil >= state.day;
+  if (path === 'cranesNeed') return Object.entries(state.packages).reduce((sum, [id, p]) => {
+    const phase = PKG_DEFS[id].phases[p.phaseIdx];
+    return sum + (!p.doneDay && ['ST', 'TR'].includes(phase) ? PKG_DEFS[id].craneNeed || 0 : 0);
+  }, 0);
   if (path === 'weather') return state.weather.today.type;
   if (path === 'wages') return state.policies.wages;
   if (path === 'typhoonDamage') return state.stats.typhoonDamage;
   if (parts[0] === 'anyPkg' && parts.length === 2) {
     return Math.max(0, ...Object.entries(PKG_DEFS).map(([id, def]) => {
       const pkg = state.packages[id];
-      return !pkg.doneDay && def.phases[pkg.phaseIdx] === parts[1] ? pkg.prog / (def.wu[parts[1]] || 1) : 0;
+      return !pkg.doneDay && def.phases[pkg.phaseIdx] === parts[1] ? pkg.prog / (phaseWu(state, id, parts[1]) || 1) : 0;
     }));
   }
 
@@ -100,8 +107,6 @@ function resolveValue(state, path, derived = {}) {
 // 某包某阶段的进度（0–1）
 function phaseProgress(state, pkgId, phase) {
   const pkg = state.packages[pkgId];
-  const def = state.packages[pkgId] && state._pkgDefs?.[pkgId];
-  // 从 packages.js 取阶段定义
   const defs = PKG_DEFS;
   if (!defs || !defs[pkgId]) return undefined;
   const phases = defs[pkgId].phases || defs[pkgId].phaseOrder;
@@ -110,8 +115,8 @@ function phaseProgress(state, pkgId, phase) {
   if (idx < 0) return undefined;
   if (pkg.phaseIdx > idx) return 1;      // 已过该阶段
   if (pkg.phaseIdx < idx) return 0;      // 未到该阶段
-  const wu = defs[pkgId].wu?.[phase] || 1; // 当前阶段
-  return pkg.prog / wu;                   // 进行中
+  const wu = phaseWu(state, pkgId, phase) || 1;
+  return pkg.prog / wu;
 }
 
 import { PACKAGES as PKG_DEFS } from './data/packages.js';

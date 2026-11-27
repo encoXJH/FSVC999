@@ -1,0 +1,376 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readdir, readFile } from 'node:fs/promises';
+import { createState } from '../src/game/state.js';
+import { createRoster } from '../src/game/ui/roster.js';
+import { createRadio } from '../src/game/ui/radio.js';
+import { showCredits } from '../src/game/ui/credits.js';
+import { createMetricsPanel } from '../src/game/ui/metrics.js';
+import { createAudio } from '../src/game/audio.js';
+import { createModal } from '../src/game/ui/modal.js';
+
+class FakeEventTarget {
+  constructor() { this.listeners = new Map(); }
+  addEventListener(type, callback, options = {}) {
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push({ callback, once: options.once === true });
+  }
+  removeEventListener(type, callback) {
+    const entries = this.listeners.get(type) || [];
+    this.listeners.set(type, entries.filter((entry) => entry.callback !== callback));
+  }
+  dispatchEvent(event) {
+    event.target ??= this;
+    event.currentTarget = this;
+    event.preventDefault ??= () => { event.defaultPrevented = true; };
+    for (const entry of [...(this.listeners.get(event.type) || [])]) {
+      if (entry.once) this.removeEventListener(event.type, entry.callback);
+      entry.callback.call(this, event);
+    }
+    return !event.defaultPrevented;
+  }
+  listenerCount(type) { return (this.listeners.get(type) || []).length; }
+}
+
+class FakeClassList {
+  constructor(element) { this.element = element; }
+  values() { return this.element.className.split(/\s+/).filter(Boolean); }
+  write(values) { this.element.className = [...new Set(values)].join(' '); }
+  add(...names) { this.write([...this.values(), ...names]); }
+  remove(...names) { this.write(this.values().filter((name) => !names.includes(name))); }
+  contains(name) { return this.values().includes(name); }
+  toggle(name, force) {
+    const enabled = force === undefined ? !this.contains(name) : force;
+    if (enabled) this.add(name); else this.remove(name);
+    return enabled;
+  }
+}
+
+function matches(element, selector) {
+  if (selector.startsWith('#')) return element.id === selector.slice(1);
+  if (selector.startsWith('.')) return element.classList.contains(selector.slice(1));
+  const attr = selector.match(/^\[([^\]=]+)(?:=["']?([^\]"']*)["']?)?\]$/);
+  if (attr) {
+    const value = element.getAttribute(attr[1]);
+    return attr[2] === undefined ? value !== null : value === attr[2];
+  }
+  return element.tagName === selector.toUpperCase();
+}
+
+function setAttribute(element, name, value) {
+  element.attributes.set(name, String(value));
+  if (name === 'id') element.id = String(value);
+  else if (name === 'class') element.className = String(value);
+  else if (name.startsWith('data-')) {
+    const key = name.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+    element.dataset[key] = String(value);
+  } else if (name in element) element[name] = String(value);
+}
+
+function parseHtml(element, html) {
+  element.children = [];
+  element._text = '';
+  const stack = [element];
+  const tokens = html.match(/<[^>]+>|[^<]+/g) || [];
+  for (const token of tokens) {
+    if (token.startsWith('</')) { stack.pop(); continue; }
+    if (token.startsWith('<')) {
+      const match = token.match(/^<([a-zA-Z0-9]+)([\s\S]*?)\/?>$/);
+      if (!match) continue;
+      const child = new FakeElement(match[1], element.ownerDocument);
+      const attrs = match[2].replace(/\/$/, '');
+      for (const attr of attrs.matchAll(/([^\s=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
+        setAttribute(child, attr[1], attr[2] ?? attr[3] ?? attr[4] ?? '');
+      }
+      stack.at(-1).appendChild(child);
+      if (!['INPUT', 'HR', 'IMG', 'BR'].includes(child.tagName) && !token.endsWith('/>')) stack.push(child);
+    } else if (token.trim()) {
+      stack.at(-1)._text += token;
+    }
+  }
+}
+
+class FakeElement extends FakeEventTarget {
+  constructor(tagName, ownerDocument) {
+    super();
+    this.tagName = tagName.toUpperCase();
+    this.ownerDocument = ownerDocument;
+    this.children = [];
+    this.parentNode = null;
+    this.attributes = new Map();
+    this.dataset = {};
+    this.style = {};
+    this.className = '';
+    this.id = '';
+    this._text = '';
+    this.value = '';
+    this.disabled = false;
+    this.hidden = false;
+    this.open = false;
+    this.scrollTop = 0;
+    this.scrollHeight = 0;
+    this.offsetHeight = 0;
+    this.captures = new Set();
+    this.classList = new FakeClassList(this);
+  }
+  set textContent(value) { this._text = String(value); this.children = []; }
+  get textContent() { return this._text + this.children.map((child) => child.textContent).join(''); }
+  set innerHTML(value) { parseHtml(this, String(value)); }
+  get innerHTML() { return this._text; }
+  appendChild(child) {
+    child.remove();
+    child.parentNode = this;
+    this.children.push(child);
+    return child;
+  }
+  append(...children) { for (const child of children) this.appendChild(child); }
+  remove() {
+    if (!this.parentNode) return;
+    this.parentNode.children = this.parentNode.children.filter((child) => child !== this);
+    this.parentNode = null;
+  }
+  get firstChild() { return this.children[0] || null; }
+  querySelectorAll(selector) {
+    const result = [];
+    for (const child of this.children) {
+      if (matches(child, selector)) result.push(child);
+      result.push(...child.querySelectorAll(selector));
+    }
+    return result;
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  setAttribute(name, value) { setAttribute(this, name, value); }
+  getAttribute(name) {
+    if (this.attributes.has(name)) return this.attributes.get(name);
+    if (name.startsWith('data-')) {
+      const key = name.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+      return this.dataset[key] ?? null;
+    }
+    return null;
+  }
+  focus() { this.ownerDocument.activeElement = this; }
+  click() { this.dispatchEvent({ type: 'click' }); }
+  animate() { return { cancel() {} }; }
+  setPointerCapture(pointerId) { this.captures.add(pointerId); }
+  hasPointerCapture(pointerId) { return this.captures.has(pointerId); }
+  releasePointerCapture(pointerId) {
+    if (!this.captures.delete(pointerId)) return;
+    this.dispatchEvent({ type: 'lostpointercapture', pointerId });
+  }
+}
+
+class FakeDocument extends FakeEventTarget {
+  constructor() {
+    super();
+    this.body = new FakeElement('body', this);
+    this.activeElement = this.body;
+  }
+  createElement(tagName) { return new FakeElement(tagName, this); }
+  getElementById(id) { return this.body.querySelector(`#${id}`); }
+}
+
+function setGlobal(t, key, value) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+  Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, key, previous);
+    else delete globalThis[key];
+  });
+}
+
+function installDom(t, windowProps = {}) {
+  const document = new FakeDocument();
+  const window = { innerHeight: 768, ...windowProps };
+  setGlobal(t, 'document', document);
+  setGlobal(t, 'window', window);
+  return { document, window, root: document.createElement('div') };
+}
+
+test('事件缺少插画时保留 3D 现场标签而不显示人物首字', async (t) => {
+  const { root } = installDom(t);
+  setGlobal(t, 'fetch', async () => ({ ok: true, json: async () => ({ img: [], portraits: [] }) }));
+  const modal = createModal(root, () => {});
+  modal.show({ id: 'E01', title: '开工', speaker: 'zheng', text: '开工了', location: '场地准备', options: [] });
+  await Promise.resolve();
+  assert.equal(root.querySelector('#modal-card').classList.contains('no-art'), true);
+  assert.equal(root.querySelector('#modal-scene').textContent, '3D 现场 · 场地准备');
+  assert.equal(root.querySelector('#modal-scene').hidden, false);
+  assert.equal(root.querySelector('#modal-art').textContent, 'z');
+  modal.hide();
+  assert.equal(root.querySelector('#modal-card'), null);
+});
+
+test('工友档案增量更新保留 details、焦点、滚动和未变化的记忆节点', (t) => {
+  const { root } = installDom(t);
+  const state = createState(1);
+  for (const npc of Object.values(state.npcs)) npc.unlocked = 1;
+  const roster = createRoster(root, state);
+  roster.toggle(true);
+  const cards = root.querySelector('.roster-cards');
+  const firstCard = cards.querySelector('.roster-card');
+  const firstDetails = firstCard.querySelector('details');
+  const summary = firstDetails.querySelector('summary');
+  const memoryItems = firstCard.querySelectorAll('.roster-mem li');
+  firstDetails.open = true;
+  summary.focus();
+  cards.scrollTop = 48;
+  const npcId = Object.keys(state.npcs)[0];
+  for (let i = 0; i < 10; i++) roster.update();
+  assert.equal(cards.querySelector('.roster-card'), firstCard);
+  assert.equal(firstCard.querySelector('details'), firstDetails);
+  assert.equal(firstDetails.open, true);
+  assert.equal(firstCard.ownerDocument.activeElement, summary);
+  assert.equal(cards.scrollTop, 48);
+  assert.deepEqual(firstCard.querySelectorAll('.roster-mem li'), memoryItems);
+
+  state.npcs[npcId].aff = 7;
+  state.npcs[npcId].mem.push({ day: 2, text: '<img src=x onerror=alert(1)>' });
+  state.npcs[npcId].unlocked = 2;
+  roster.update();
+  assert.equal(firstDetails.open, true);
+  assert.equal(firstCard.ownerDocument.activeElement, summary);
+  assert.equal(firstCard.querySelectorAll('details')[1].hidden, false);
+  assert.match(firstCard.textContent, /好感 7/);
+  assert.match(firstCard.textContent, /<img src=x onerror=alert\(1\)>/);
+  assert.equal(firstCard.querySelectorAll('img').length, 0);
+});
+
+test('语音识别在指针外部松开、取消、丢失捕获和 onend 后完整复位', (t) => {
+  const instances = [];
+  class FakeRecognition {
+    constructor() { this.starts = 0; this.stops = 0; instances.push(this); }
+    start() { this.starts++; }
+    stop() { this.stops++; }
+  }
+  const { root } = installDom(t, { webkitSpeechRecognition: FakeRecognition });
+  const radio = createRadio(root, createState(1), () => {}, null);
+  const mic = root.querySelector('#radio-mic');
+  const rec = instances[0];
+  const event = (type, pointerId) => ({ type, pointerId });
+
+  mic.dispatchEvent(event('pointerdown', 7));
+  assert.equal(rec.starts, 1);
+  assert.equal(mic.hasPointerCapture(7), true);
+  assert.equal(mic.getAttribute('aria-pressed'), 'true');
+  // 指针捕获把按钮外发生的 pointerup 重定向到按钮。
+  mic.dispatchEvent(event('pointerup', 7));
+  assert.equal(rec.stops, 1);
+  assert.equal(mic.classList.contains('recording'), false);
+  assert.equal(mic.getAttribute('aria-pressed'), 'false');
+  rec.onend();
+  assert.equal(rec.stops, 1);
+
+  mic.dispatchEvent(event('pointerdown', 8));
+  mic.dispatchEvent(event('pointercancel', 8));
+  assert.equal(rec.stops, 2);
+  assert.equal(mic.classList.contains('recording'), false);
+
+  mic.dispatchEvent(event('pointerdown', 9));
+  rec.onend();
+  assert.equal(rec.stops, 2);
+  assert.equal(mic.hasPointerCapture(9), false);
+  assert.equal(mic.getAttribute('aria-pressed'), 'false');
+
+  mic.dispatchEvent(event('pointerdown', 10));
+  mic.releasePointerCapture(10);
+  assert.equal(rec.stops, 3);
+  assert.equal(mic.classList.contains('recording'), false);
+
+  mic.dispatchEvent(event('pointerdown', 11));
+  rec.onerror();
+  assert.equal(mic.classList.contains('recording'), false);
+  assert.equal(mic.getAttribute('aria-pressed'), 'false');
+  radio.addLine('li', '<img src=x onerror=alert(1)>');
+  assert.equal(root.querySelectorAll('img').length, 0);
+});
+
+test('片尾结束后清理所有键盘和指针监听器', async (t) => {
+  const { document, window } = installDom(t, { innerHeight: 0 });
+  const frames = [];
+  setGlobal(t, 'requestAnimationFrame', (callback) => { frames.push(callback); return frames.length; });
+  setGlobal(t, 'setTimeout', (callback) => { callback(); return 0; });
+  const promise = showCredits('字幕', { duration: 1 });
+  for (const type of ['keydown', 'keyup', 'pointerup', 'pointercancel']) {
+    assert.equal(document.listenerCount(type), 1);
+  }
+  assert.equal(frames.length, 1);
+  frames.shift()(performance.now() + 101);
+  await promise;
+  for (const type of ['keydown', 'keyup', 'pointerup', 'pointercancel']) {
+    assert.equal(document.listenerCount(type), 0);
+  }
+  assert.equal(document.getElementById('credits-screen'), null);
+  assert.equal(window.innerHeight, 0);
+});
+
+test('在途队伍和塔吊按批次 n 求和', (t) => {
+  const { root } = installDom(t);
+  const state = createState(1);
+  state.crews.earth.n = 2;
+  state.crews.earth.incoming = [{ arrive: 3, n: 2 }, { arrive: 4, n: 3 }];
+  state.cranes.n = 1;
+  state.cranes.incoming = [{ arrive: 3, n: 4 }];
+  const panel = createMetricsPanel(root, state, () => {}, () => {});
+  panel.update();
+  const rows = root.querySelectorAll('.crew-row');
+  const earth = rows.find((row) => row.querySelector('.label').textContent === '土方队');
+  const crane = rows.find((row) => row.querySelector('.label').textContent === '塔吊');
+  assert.equal(earth.querySelector('.n').textContent, '2(+5)');
+  assert.equal(crane.querySelector('.n').textContent, '1(+4)');
+});
+
+test('总音量同步当前朗读，静音和关闭朗读立即取消', (t) => {
+  const spoken = [];
+  let cancels = 0;
+  const speechSynthesis = {
+    speak(utterance) { spoken.push(utterance); },
+    cancel() { cancels++; },
+  };
+  installDom(t, { speechSynthesis });
+  class FakeUtterance {
+    constructor(text) { this.text = text; }
+  }
+  setGlobal(t, 'SpeechSynthesisUtterance', FakeUtterance);
+  const settings = { master: 0.8, music: 0.5, sfx: 0.5, speech: true };
+  const audio = createAudio(settings);
+  audio.speak('chen', '第一句');
+  audio.speak('chen', '第二句');
+  const first = spoken[0];
+  const second = spoken[1];
+  assert.equal(spoken.length, 2);
+  assert.equal(cancels, 2);
+  first.onend();
+  audio.applySettings({ ...settings, master: 0.4 });
+  assert.equal(first.volume, 0.8);
+  assert.equal(second.volume, 0.4);
+  assert.equal(cancels, 2);
+
+  audio.applySettings({ ...settings, master: 0 });
+  assert.equal(cancels, 3);
+  audio.speak('chen', '静音时不读');
+  assert.equal(spoken.length, 2);
+
+  audio.applySettings({ ...settings, master: 0.5, speech: true });
+  audio.speak('li', '第三句');
+  assert.equal(spoken.length, 3);
+  assert.equal(spoken[2].volume, 0.5);
+  audio.applySettings({ ...settings, master: 0.5, speech: false });
+  assert.equal(cancels, 5);
+  audio.speak('li', '关闭后不读');
+  assert.equal(spoken.length, 3);
+});
+
+test('UI 的 innerHTML 仅为无插值静态模板，动态文本安全写入', async () => {
+  const dir = new URL('../src/game/ui/', import.meta.url);
+  const files = (await readdir(dir)).filter((name) => name.endsWith('.js'));
+  for (const name of files) {
+    const source = await readFile(new URL(name, dir), 'utf8');
+    assert.doesNotMatch(source, /outerHTML|insertAdjacentHTML|document\.write|eval\s*\(|new\s+Function/, name);
+    const assignments = source.match(/\.innerHTML\s*=/g) || [];
+    const templates = [...source.matchAll(/\.innerHTML\s*=\s*`([^`]*)`/g)];
+    assert.equal(templates.length, assignments.length, `${name} 只能使用静态模板`);
+    for (const template of templates) {
+      assert.equal(template[1].includes('${'), false, `${name} 的模板不能插值`);
+    }
+  }
+});

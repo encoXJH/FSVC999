@@ -2,6 +2,7 @@
 // 02-TECH §5.1、§5.2
 import { PACKAGES, PHASES } from './data/packages.js';
 import { WEATHER } from './data/climate.js';
+import { phaseWu, packageWu } from './effects.js';
 
 const lerp = (a, b, k) => a + (b - a) * k;
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
@@ -22,7 +23,7 @@ export function targetVday(b, pkg, def) {
   const phaseId = def.phases[pkg.phaseIdx];
   const ph = PHASES[phaseId];
   if (!ph) return b.sched.ex0 - 1;
-  const wu = def.wu[phaseId] || 1;
+  const wu = Math.max(0, (def.wu[phaseId] || 0) + (pkg.wuDelta?.[phaseId] || 0)) || 1;
   const k = stagger(pkg.prog / wu, b);                          // 0..1
   const s = b.sched;
   if (pkg.wait > 0) {                                           // 主体验收的 15 天等待
@@ -42,18 +43,17 @@ export function targetVday(b, pkg, def) {
 // 全局场地日 siteDay
 export function siteDay(state) {
   const p01 = state.packages.P01;
-  const p01Prog = p01 ? (p01.doneDay ? 1 : p01.prog / (PACKAGES.P01.wu.SITE || 1)) : 0;
+  const p01Prog = p01 ? (p01.doneDay ? 1 : p01.prog / (phaseWu(state, 'P01', 'SITE') || 1)) : 0;
   // B = P02–P14 的已完成 WU / 总 WU
   let bDone = 0, bTotal = 0;
   for (const id of ['P02', 'P03', 'P04', 'P05', 'P06', 'P07', 'P08', 'P09', 'P10', 'P11', 'P12', 'P13', 'P14']) {
-    const def = PACKAGES[id];
     bDone += state.packages[id]?.wuDone || 0;
-    bTotal += Object.values(def.wu).reduce((a, b) => a + b, 0);
+    bTotal += packageWu(state, id);
   }
   const B = bTotal > 0 ? bDone / bTotal : 0;
   // O = P15+P16 的已完成 WU / 总 WU
   const oDone = (state.packages.P15?.wuDone || 0) + (state.packages.P16?.wuDone || 0);
-  const oTotal = Object.values(PACKAGES.P15.wu).reduce((a, b) => a + b, 0) + Object.values(PACKAGES.P16.wu).reduce((a, b) => a + b, 0);
+  const oTotal = packageWu(state, 'P15') + packageWu(state, 'P16');
   const O = oTotal > 0 ? oDone / oTotal : 0;
 
   if (!p01?.doneDay) return lerp(0, 40, p01Prog);

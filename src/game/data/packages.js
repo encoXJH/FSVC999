@@ -54,7 +54,11 @@ export const PACKAGES = Object.freeze({
     id: 'P05', name: '正门', buildings: ['tb_gate'],
     phases: ['EX', 'FD', 'ST', 'FA'], wu: { EX: 5, FD: 5, ST: 10, FA: 10 },
     cap: { EX: 1, FD: 1, ST: 1, FA: 1 }, craneNeed: 0,
-    prereq: (done, pkg) => (pkg.P02?.prog ?? 0) / (pkg.P02 ? PACKAGES.P02.wu.ST : 1) >= 0.5,
+    prereq: (done, pkg) => {
+      const p = pkg.P02;
+      const stIdx = PACKAGES.P02.phases.indexOf('ST');
+      return !!p && (p.doneDay || p.phaseIdx > stIdx || (p.phaseIdx === stIdx && p.prog / PACKAGES.P02.wu.ST >= 0.5));
+    },
   },
   P06: {
     id: 'P06', name: '西北宿舍',

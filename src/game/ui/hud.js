@@ -1,10 +1,11 @@
 // src/game/ui/hud.js — 顶栏
 import { dateOf } from '../state.js';
 import { PACKAGES } from '../data/packages.js';
+import { packageWu } from '../effects.js';
 
 const WEATHER_NAMES = { sunny: '晴', cloudy: '多云', overcast: '阴', fog: '雾', light_rain: '小雨', heavy_rain: '大雨', storm: '暴雨', typhoon: '台风', heat: '高温', cold: '寒潮', humid: '回南天' };
 
-export function createHud(root, state, onSpeed) {
+export function createHud(root, state, onSpeed, { onSettings, onHome } = {}) {
   const el = document.createElement('div');
   el.id = 'hud-top';
   el.innerHTML = `
@@ -19,6 +20,10 @@ export function createHud(root, state, onSpeed) {
       <button data-s="2" title="二倍速度（2）">2×</button>
       <button data-s="3" title="四倍速度（3）">4×</button>
     </span>
+    <span class="hud-nav">
+      <button id="hud-settings" title="游戏设置">设置</button>
+      <button id="hud-home" title="保存并返回主页">主页</button>
+    </span>
   `;
   root.appendChild(el);
   const dayEl = el.querySelector('.day');
@@ -30,6 +35,8 @@ export function createHud(root, state, onSpeed) {
   for (const b of speedBtns) {
     b.addEventListener('click', () => onSpeed(Number(b.dataset.s)));
   }
+  el.querySelector('#hud-settings').addEventListener('click', () => onSettings?.());
+  el.querySelector('#hud-home').addEventListener('click', () => onHome?.());
 
   let lastText = {};
   let lastCash = null;
@@ -61,9 +68,7 @@ export function createHud(root, state, onSpeed) {
     lastCash = cash;
     // 总进度 = 已完成 WU / 总 WU
     let done = 0, total = 0;
-    for (const def of Object.values(PACKAGES)) {
-      total += Object.values(def.wu).reduce((a, b) => a + b, 0);
-    }
+    for (const id of Object.keys(PACKAGES)) total += packageWu(state, id);
     done = state.stats.wuDone;
     setText(progressEl, 'progress', `总进度 ${Math.round(done / total * 100)}%`);
   }

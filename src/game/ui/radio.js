@@ -1,5 +1,5 @@
 // src/game/ui/radio.js — 底栏：对讲记录 + 输入框
-const NPC_NAMES = { li: '李工', chen: '老陈', fang: '阿芳', huang: '黄师傅', zhou: '小周', zheng: '郑处长', qian: '钱老板', player: '经理' };
+const NPC_NAMES = { li: '李工', chen: '老陈', fang: '阿芳', huang: '黄师傅', zhou: '小周', zheng: '郑处长', qian: '钱老板', player: '经理', system: '通知' };
 
 export function createRadio(root, state, onSend, onAvatar, audio = null) {
   const el = document.createElement('div');
@@ -46,20 +46,47 @@ export function createRadio(root, state, onSend, onAvatar, audio = null) {
       inputEl.focus();
     };
     rec.onerror = () => {
+      resetRecording();
       addLine('system', '请改用键盘输入');
     };
+    rec.onend = () => resetRecording();
     let recording = false;
-    micBtn.addEventListener('pointerdown', () => {
-      if (recording) return;
-      recording = true;
-      micBtn.style.color = 'var(--gold)';
-      try { rec.start(); } catch { /* already started */ }
-    });
-    micBtn.addEventListener('pointerup', () => {
+    let activePointerId = null;
+    function resetRecording(stop = false) {
+      const shouldStop = stop && recording;
+      const pointerId = activePointerId;
       recording = false;
-      micBtn.style.color = '';
-      try { rec.stop(); } catch { /* not started */ }
+      activePointerId = null;
+      micBtn.classList.remove('recording');
+      micBtn.setAttribute('aria-pressed', 'false');
+      if (pointerId !== null && micBtn.hasPointerCapture?.(pointerId)) {
+        try { micBtn.releasePointerCapture(pointerId); } catch { /* 捕获已释放 */ }
+      }
+      if (shouldStop) {
+        try { rec.stop(); } catch { /* 识别已结束 */ }
+      }
+    }
+    micBtn.setAttribute('aria-pressed', 'false');
+    micBtn.addEventListener('pointerdown', (e) => {
+      if (recording) return;
+      e.preventDefault();
+      recording = true;
+      activePointerId = e.pointerId;
+      micBtn.classList.add('recording');
+      micBtn.setAttribute('aria-pressed', 'true');
+      try { micBtn.setPointerCapture?.(e.pointerId); } catch { /* 不支持时仍由结束事件复位 */ }
+      try { rec.start(); } catch {
+        resetRecording();
+        addLine('system', '请改用键盘输入');
+      }
     });
+    const finishPointer = (e) => {
+      if (activePointerId !== null && e.pointerId !== activePointerId) return;
+      resetRecording(true);
+    };
+    micBtn.addEventListener('pointerup', finishPointer);
+    micBtn.addEventListener('pointercancel', finishPointer);
+    micBtn.addEventListener('lostpointercapture', finishPointer);
   }
 
   // 添加一条对讲记录

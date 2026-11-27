@@ -3,6 +3,8 @@ import { PACKAGES } from './data/packages.js';
 import { TRADES } from './data/trades.js';
 import { POLICIES } from './data/policies.js';
 import { dateOf } from './state.js';
+import { allocate, canWork, phaseTrades } from './alloc.js';
+import { packageWu, phaseWu } from './effects.js';
 
 const PRIORITY_NAMES = { high: '优先', normal: '', low: '靠后', paused: '暂停' };
 const PHASE_NAMES = { SITE: '场地', EX: '土方', FD: '基础', ST: '主体', TR: '网架', FA: '外装', OUT: '室外' };
@@ -21,8 +23,8 @@ export function digest(state) {
   const owed = state.wagesOwed ? ` 欠薪${Math.round(state.wagesOwed)}` : ' 欠薪0';
   // 总进度 = 已完成 WU / 总 WU
   let wuDone = 0, wuTotal = 0;
-  for (const [id, def] of Object.entries(PACKAGES)) {
-    wuTotal += Object.values(def.wu).reduce((a, b) => a + b, 0);
+  for (const id of Object.keys(PACKAGES)) {
+    wuTotal += packageWu(state, id);
     wuDone += state.packages[id]?.wuDone || 0;
   }
   const totalProgress = wuTotal > 0 ? Math.round((wuDone / wuTotal) * 100) : 0;
@@ -32,11 +34,15 @@ export function digest(state) {
   lines.push(`【资金${cash}万${owed}｜质量${Math.round(state.metrics.quality)} 安全${Math.round(state.metrics.safety)} 士气${Math.round(state.metrics.morale)} 信任${Math.round(state.metrics.trust)}｜总进度${totalProgress}%${behindStr}】`);
 
   // 第三行：队伍和塔吊
+  const assignments = allocate(state);
   const crews = Object.entries(state.crews).map(([k, c]) => {
     const incoming = c.incoming.reduce((a, i) => a + i.n, 0);
     return `${TRADES[k].name}${c.n}(在途${incoming})`;
   }).join(' ');
-  const craneNeed = Object.values(state.packages).reduce((a, p) => a + (p.craneNeed || 0), 0);
+  const craneNeed = Object.entries(state.packages).reduce((sum, [id, p]) => {
+    const phase = PACKAGES[id].phases[p.phaseIdx];
+    return sum + (!p.doneDay && ['ST', 'TR'].includes(phase) ? PACKAGES[id].craneNeed || 0 : 0);
+  }, 0);
   lines.push(`【队伍 ${crews}｜塔吊${state.cranes.n}/需求${craneNeed}】`);
 
   // 第四行：政策
@@ -46,36 +52,40 @@ export function digest(state) {
   }).join(' ');
   lines.push(`【政策 ${policies}】`);
 
-  // 第五行：工程（进行中的包 + 下一个将解锁的包）
+  // 第五行：工程（进行中的包 + 下一个可开工的包）
+  const isActive = ([id, p]) => !p.doneDay && (p.wuDone > 0 || p.startDay || Object.values(assignments[id] || {}).some((n) => n > 0));
+  const activeIds = new Set(Object.entries(state.packages).filter(isActive).map(([id]) => id));
   const activePkgs = Object.entries(state.packages)
-    .filter(([, p]) => p.progress > 0 && p.progress < 1)
+    .filter(isActive)
     .map(([id, p]) => {
-      const phase = PHASE_NAMES[p.phase] || p.phase;
-      const progress = Math.round(p.progress * 100);
-      const crews = Object.entries(p.assigned || {}).filter(([, n]) => n > 0).map(([t, n]) => `${TRADES[t]?.name}${n}`).join(',');
-      const cranes = p.cranesAssigned || 0;
+      const def = PACKAGES[id];
+      const phaseId = def.phases[p.phaseIdx];
+      const phase = PHASE_NAMES[phaseId] || phaseId;
+      const progress = Math.round(p.prog / (phaseWu(state, id, phaseId) || 1) * 100);
+      const crews = Object.entries(assignments[id] || {}).filter(([t, n]) => t !== 'cranes' && n > 0).map(([t, n]) => `${TRADES[t]?.name}${n}`).join(',');
+      const cranes = assignments[id]?.cranes || 0;
       const priority = PRIORITY_NAMES[p.priority] || '';
-      return `${id}${PACKAGES[id].name} ${phase}${progress}%(${crews}${crews ? ',' : ''}塔吊${cranes}${priority ? ',' + priority : ''})`;
+      return `${id}${def.name} ${phase}${progress}%(${crews}${crews ? ',' : ''}塔吊${cranes}${priority ? ',' + priority : ''})`;
     });
   const nextPkg = Object.entries(state.packages)
-    .filter(([, p]) => p.progress === 0 && !p.locked)
-    .sort(([, a], [, b]) => (a.order || 99) - (b.order || 99))[0];
+    .filter(([id, p]) => !activeIds.has(id) && !p.doneDay && p.wuDone === 0 && canWork(state, id))
+    .sort(([a], [b]) => a.localeCompare(b))[0];
   if (nextPkg) activePkgs.push(`${nextPkg[0]}${PACKAGES[nextPkg[0]].name} 待开工`);
   lines.push(`【工程】${activePkgs.join(' | ') || '无'}`);
 
   // 第六行：瓶颈
   const bottlenecks = [];
   for (const [id, p] of Object.entries(state.packages)) {
-    if (p.progress > 0 && p.progress < 1) {
-      const craneNeed = p.craneNeed || 0;
-      const craneGot = p.cranesAssigned || 0;
-      if (craneNeed > craneGot) bottlenecks.push(`${id}缺塔吊${craneNeed - craneGot}台`);
-      const crewNeed = p.crewNeed || {};
-      for (const [t, need] of Object.entries(crewNeed)) {
-        const got = (p.assigned || {})[t] || 0;
-        if (need > got) bottlenecks.push(`${id}缺${TRADES[t]?.name}${need - got}个`);
-      }
-    }
+    if (!activeIds.has(id)) continue;
+    const def = PACKAGES[id];
+    const phaseId = def.phases[p.phaseIdx];
+    const craneNeed = ['ST', 'TR'].includes(phaseId) ? def.craneNeed || 0 : 0;
+    const craneGot = assignments[id]?.cranes || 0;
+    if (craneNeed > craneGot) bottlenecks.push(`${id}缺塔吊${craneNeed - craneGot}台`);
+    const trades = phaseTrades(phaseId);
+    const need = def.cap[phaseId] || 0;
+    const got = trades.reduce((sum, trade) => sum + (assignments[id]?.[trade] || 0), 0);
+    if (trades.length && need > got) bottlenecks.push(`${id}缺${phaseId === 'OUT' ? '施工队' : TRADES[trades[0]]?.name}${need - got}个`);
   }
   if (state.crews.finish.n === 0 && state.day > 300) bottlenecks.push('装饰队为0，外装将受影响');
   if (state.cash < 0) bottlenecks.push(`资金为负${Math.round(state.cash)}万`);

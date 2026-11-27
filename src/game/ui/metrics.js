@@ -30,7 +30,20 @@ export function createMetricsPanel(root, state, onCrew, onPolicy) {
     if (id === 'crane') continue;
     const row = document.createElement('div');
     row.className = 'crew-row';
-    row.innerHTML = `<span class="label">${def.name}</span><span class="n"></span><span><button data-a="-1" title="减少${def.name}">−</button><button data-a="1" title="增加${def.name}">＋</button></span>`;
+    const label = document.createElement('span');
+    label.className = 'label';
+    label.textContent = def.name;
+    const n = document.createElement('span');
+    n.className = 'n';
+    const actions = document.createElement('span');
+    for (const delta of [-1, 1]) {
+      const button = document.createElement('button');
+      button.dataset.a = String(delta);
+      button.title = `${delta < 0 ? '减少' : '增加'}${def.name}`;
+      button.textContent = delta < 0 ? '−' : '＋';
+      actions.appendChild(button);
+    }
+    row.append(label, n, actions);
     row.querySelectorAll('button').forEach((b) => {
       b.addEventListener('click', () => onCrew(id, Number(b.dataset.a)));
     });
@@ -40,7 +53,20 @@ export function createMetricsPanel(root, state, onCrew, onPolicy) {
   // 塔吊
   const craneRow = document.createElement('div');
   craneRow.className = 'crew-row';
-  craneRow.innerHTML = `<span class="label">塔吊</span><span class="n"></span><span><button data-a="-1" title="退租塔吊">−</button><button data-a="1" title="租用塔吊">＋</button></span>`;
+  const craneLabel = document.createElement('span');
+  craneLabel.className = 'label';
+  craneLabel.textContent = '塔吊';
+  const craneN = document.createElement('span');
+  craneN.className = 'n';
+  const craneActions = document.createElement('span');
+  for (const delta of [-1, 1]) {
+    const button = document.createElement('button');
+    button.dataset.a = String(delta);
+    button.title = delta < 0 ? '退租塔吊' : '租用塔吊';
+    button.textContent = delta < 0 ? '−' : '＋';
+    craneActions.appendChild(button);
+  }
+  craneRow.append(craneLabel, craneN, craneActions);
   craneRow.querySelectorAll('button').forEach((b) => {
     b.addEventListener('click', () => onCrew('crane', Number(b.dataset.a)));
   });
@@ -62,8 +88,10 @@ export function createMetricsPanel(root, state, onCrew, onPolicy) {
     }
     sel.value = state.policies[id];
     sel.addEventListener('change', () => onPolicy(id, sel.value));
-    row.innerHTML = `<span class="label">${def.name}</span>`;
-    row.appendChild(sel);
+    const label = document.createElement('span');
+    label.className = 'label';
+    label.textContent = def.name;
+    row.append(label, sel);
     policiesEl.appendChild(row);
     policySels.set(id, sel);
   }
@@ -99,7 +127,8 @@ export function createMetricsPanel(root, state, onCrew, onPolicy) {
     }
     for (const [id, nEl] of crewRows) {
       const n = id === 'crane' ? state.cranes.n : state.crews[id].n;
-      const incoming = id === 'crane' ? state.cranes.incoming.length : state.crews[id].incoming.length;
+      const batches = id === 'crane' ? state.cranes.incoming : state.crews[id].incoming;
+      const incoming = batches.reduce((sum, batch) => sum + batch.n, 0);
       setText(nEl, 'crew' + id, incoming > 0 ? `${n}(+${incoming})` : String(n));
     }
     for (const [id, sel] of policySels) {

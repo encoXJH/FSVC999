@@ -5,15 +5,18 @@ import { callLLM, isOnline } from './llm.js';
 import { digest } from '../digest.js';
 import { ADVISOR_RULES, ADVISOR_FORMAT } from '../data/text.js';
 import { PACKAGES } from '../data/packages.js';
-import { TRADES } from '../data/trades.js';
+import { allocate } from '../alloc.js';
+import { packageProgress } from '../effects.js';
 
 // 局势分析主入口
 export async function advisor(state) {
   const bottlenecks = detectBottlenecks(state);
 
   if (isOnline()) {
-    const result = await advisorOnline(state, bottlenecks);
-    if (result) return result;
+    try {
+      const result = await advisorOnline(state, bottlenecks);
+      if (result) return result;
+    } catch { /* 在线结构或网络异常时由离线规则接管 */ }
   }
   return advisorOffline(state, bottlenecks);
 }
@@ -33,6 +36,7 @@ async function advisorOnline(state, bottlenecks) {
   const data = res.data;
   if (!data || typeof data.reply !== 'string') return null;
 
+  if (Array.isArray(data.suggestions) && data.suggestions.some((s) => !s || typeof s !== 'object' || Array.isArray(s))) return null;
   return {
     reply: data.reply,
     suggestions: Array.isArray(data.suggestions) ? data.suggestions.map((s) => ({
@@ -61,11 +65,11 @@ function detectBottlenecks(state) {
   const results = [];
 
   // 规则 1：离开学还有 d 天，宿舍和食堂才完成 p%
-  const dormProgress = ['P06', 'P07', 'P14'].reduce((a, id) => a + (state.packages[id]?.progress || 0), 0) / 3;
-  const canteenProgress = state.packages.P09?.progress || 0;
+  const dormProgress = ['P06', 'P07', 'P14'].reduce((a, id) => a + packageProgress(state, id), 0) / 3;
+  const canteenProgress = packageProgress(state, 'P09');
   const avgProgress = (dormProgress + canteenProgress) / 2;
   const daysToSchool = 916 - state.day;
-  if (daysToSchool > 0 && avgProgress < 0.8) {
+  if (daysToSchool > 0 && daysToSchool <= 200 && avgProgress < 0.7) {
     results.push({
       desc: `离开学还有 ${daysToSchool} 天，宿舍和食堂才完成 ${Math.round(avgProgress * 100)}%`,
       advice: '把宿舍和食堂提到优先',
@@ -82,18 +86,19 @@ function detectBottlenecks(state) {
     });
   }
 
-  // 规则 3：pkg 缺 k 台塔吊
+  // 规则 3：处于 ST 的包缺塔吊
+  const assignments = allocate(state);
   for (const [id, p] of Object.entries(state.packages)) {
-    if (p.progress > 0 && p.progress < 1) {
-      const need = p.craneNeed || 0;
-      const got = p.cranesAssigned || 0;
-      if (need > got) {
-        results.push({
-          desc: `${id}${PACKAGES[id].name} 缺 ${need - got} 台塔吊`,
-          advice: `再租 ${need - got} 台塔吊`,
-          actions: [{ op: 'rent_crane', n: need - got }],
-        });
-      }
+    const phase = PACKAGES[id].phases[p.phaseIdx];
+    if (p.doneDay || phase !== 'ST') continue;
+    const need = PACKAGES[id].craneNeed || 0;
+    const got = assignments[id]?.cranes || 0;
+    if (need > got) {
+      results.push({
+        desc: `${id}${PACKAGES[id].name} 缺 ${need - got} 台塔吊`,
+        advice: `再租 ${need - got} 台塔吊`,
+        actions: [{ op: 'rent_crane', n: need - got }],
+      });
     }
   }
 
@@ -107,18 +112,18 @@ function detectBottlenecks(state) {
   }
 
   // 规则 8：士气只有 m
-  if (state.morale < 50) {
+  if (state.metrics.morale < 50) {
     results.push({
-      desc: `士气只有 ${Math.round(state.morale)}`,
+      desc: `士气只有 ${Math.round(state.metrics.morale)}`,
       advice: '加餐，或者恢复正常作息',
       actions: [{ op: 'set_policy', key: 'meals', value: 'extra' }],
     });
   }
 
   // 规则 9：安全只有 s
-  if (state.safety < 50) {
+  if (state.metrics.safety < 55) {
     results.push({
-      desc: `安全只有 ${Math.round(state.safety)}`,
+      desc: `安全只有 ${Math.round(state.metrics.safety)}`,
       advice: '安全投入调到"加强"',
       actions: [{ op: 'set_policy', key: 'safety', value: 'high' }],
     });

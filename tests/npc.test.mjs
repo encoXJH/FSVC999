@@ -68,4 +68,37 @@ describe('npc & memory', () => {
     }
     assert.deepEqual(npcLine(a), npcLine(b));
   });
+
+  it('高质量闲话不重复叠加 qualityAdj', () => {
+    let high = null;
+    let seed = 1;
+    for (; seed < 200 && !high; seed++) {
+      const s = createState(seed);
+      s.day = 100;
+      s.metrics.quality = 90;
+      s.metrics.qualityAdj = 10;
+      high = npcLine(s);
+    }
+    assert.ok(high?.text.includes('评奖'));
+    const low = createState(seed - 1);
+    low.day = 100;
+    low.metrics.quality = 89;
+    low.metrics.qualityAdj = 10;
+    assert.equal(npcLine(low), null);
+  });
+
+  it('塔吊短缺闲话来自当前 ST 和实际分配', () => {
+    let line = null;
+    let seed = 1;
+    for (; seed < 200 && !line; seed++) {
+      const s = createState(seed);
+      s.day = 100;
+      s.packages.P01.doneDay = 1;
+      s.packages.P02.phaseIdx = 2;
+      s.packages.P02.startDay = 1;
+      s.crews.structure.n = 5;
+      line = npcLine(s);
+    }
+    assert.ok(line?.text.includes('塔吊不够'));
+  });
 });

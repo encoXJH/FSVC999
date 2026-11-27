@@ -1,15 +1,17 @@
 // src/game/sim.js — 每日推进 stepDay（02-TECH §4 的 14 步）
 // 纯函数约束：不碰 DOM、Three.js、Math.random、Date.now
-import { restoreRng, monthOf } from './state.js';
+import { restoreRng } from './state.js';
 import { weatherFor, forecast, typhoonWarn } from './weather.js';
 import { PACKAGES, PHASES, ACCEPT_WAIT } from './data/packages.js';
-import { TRADES } from './data/trades.js';
+import { phaseWu } from './effects.js';
 import { WEATHER } from './data/climate.js';
-import { WORK_SCALE, MORALE_BASE, MORALE_RANGE, SHIFT_MULT, EXCELLENT_MULT, MORALE_PULL, MORALE_ANCHOR, SAFETY_PULL, QUALITY_BASE, QUALITY_NOISE, ACC_BASE, ACC_CREW_DIV, ACC_SAFETY_DIV, ACC_SAFETY_MID, SEVERE_RATE, MAJOR_RATE, MAJOR_SAFE_MIN, ZHOU_BONUS, ZHOU_PENALTY, ACC_LIGHT, ACC_SEVERE, ACC_MAJOR, PRICE } from './data/config.js';
-import { allocate, craneCoeff } from './alloc.js';
+import { WORK_SCALE, MORALE_BASE, MORALE_RANGE, SHIFT_MULT, EXCELLENT_MULT, MORALE_PULL, MORALE_ANCHOR, SAFETY_PULL, QUALITY_BASE, QUALITY_NOISE, ACC_BASE, ACC_CREW_DIV, ACC_SAFETY_DIV, ACC_SAFETY_MID, SEVERE_RATE, MAJOR_RATE, MAJOR_SAFE_MIN, ZHOU_BONUS, ZHOU_PENALTY, ACC_LIGHT, ACC_SEVERE, ACC_MAJOR, PRICE, KEY_DAYS, HARD_CAP } from './data/config.js';
+import { allocate, canWork, craneCoeff, phaseTrades } from './alloc.js';
 import { dailyCost, applyDailyCost, materialCost, progressPayment, checkCashFail } from './economy.js';
 import { checkM1, checkM2, checkM3, checkM4, applyLateTrust } from './milestones.js';
-import { npcLine } from './npc.js';
+import { npcLine, changeAffinity } from './npc.js';
+import { POLICIES } from './data/policies.js';
+import { EVENTS } from './data/events.js';
 
 // 事件系统（T09）和导演（T11 替换桩函数）
 import { check as eventsCheckImpl, fireAccidentEvent } from './events.js';
@@ -20,36 +22,72 @@ function eventsCheck(state) { eventsCheckImpl(state); return []; }
 function gatherMods(state) {
   const mods = {
     moraleDrift: 0, safetyTarget: 70, qualityDelta: 0,
-    accMult: 1, prodMult: { earth: 1, structure: 1, finish: 1, crane: 1 },
+    accMult: 1, matMult: 1, heatBreak: false,
+    prodMult: { earth: 1, structure: 1, finish: 1, crane: 1 }, prodPkgMult: {},
   };
-  // 政策
+  if (state.policyRestore?.length) {
+    const pending = [];
+    for (const restore of state.policyRestore) {
+      if (restore.at <= state.day) state.policies[restore.key] = restore.value;
+      else pending.push(restore);
+    }
+    state.policyRestore = pending;
+  }
+
   const shift = state.policies.shift;
-  if (shift === 'overtime') { mods.moraleDrift -= 0.12; mods.safetyTarget -= 8; mods.qualityDelta -= 3; }
-  else if (shift === 'night') { mods.moraleDrift -= 0.2; mods.safetyTarget -= 12; mods.qualityDelta -= 5; mods.accMult *= 1.2; }
+  let shiftSafety = 0;
+  if (shift === 'overtime') { mods.moraleDrift -= 0.12; shiftSafety -= 8; mods.qualityDelta -= 3; }
+  else if (shift === 'night') { mods.moraleDrift -= 0.2; shiftSafety -= 12; mods.qualityDelta -= 5; mods.accMult *= 1.2; }
   const safetyTargets = { basic: 50, standard: 70, high: 88 };
-  mods.safetyTarget = safetyTargets[state.policies.safety] || 70;
+  mods.safetyTarget = (safetyTargets[state.policies.safety] || 70) + shiftSafety;
   if (state.policies.quality === 'excellent') mods.qualityDelta += 10;
   if (state.policies.rain === 'continue' && WEATHER[state.weather.today.type]?.env.rain > 0) {
     mods.qualityDelta -= 10; mods.safetyTarget -= 15;
   }
   if (state.policies.meals === 'extra') mods.moraleDrift += 0.06;
   if (state.policies.wages === 'delay') mods.moraleDrift -= 0.6;
-  // 角色加成
+
   if (state.npcs.zhou.aff >= 60) mods.accMult *= ZHOU_BONUS;
   else if (state.npcs.zhou.aff <= -30) mods.accMult *= ZHOU_PENALTY;
   if (state.npcs.fang.aff >= 60) mods.moraleDrift += 0.05;
   else if (state.npcs.fang.aff <= -30) mods.moraleDrift -= 0.05;
   if (state.npcs.zhou.aff >= 60) mods.safetyTarget += 5;
   else if (state.npcs.zhou.aff <= -30) mods.safetyTarget -= 5;
-  // 应急措施
-  if (state.emergency.heatUntil >= state.day && state.weather.today.type === 'heat') {
-    mods.moraleDrift += 3;
+
+  const weatherType = state.weather.today.type;
+  mods.heatBreak = state.emergency.heatUntil >= state.day;
+  if (weatherType === 'heat') {
+    if (mods.heatBreak) mods.moraleDrift += 3;
+    else {
+      mods.moraleDrift -= 0.1;
+      mods.safetyTarget -= 8;
+    }
   }
-  // mods（清除过期）
-  state.mods = state.mods.filter((m) => m.until >= state.day);
-  for (const m of state.mods) {
-    if (m.kind === 'prod') mods.prodMult[m.trade] = (mods.prodMult[m.trade] || 1) * m.mult;
+  if (weatherType !== 'humid') state.emergency.dehumid = false;
+  if (weatherType !== 'cold') state.emergency.winterCure = false;
+
+  if (state.emergency.typhoonPrepFor === state.day && state.flags._typhoonPrepStopDay !== state.day) {
+    for (const pkg of Object.values(state.packages)) pkg.pausedUntil = Math.max(pkg.pausedUntil, state.day + 1);
+    state.flags._typhoonPrepStopDay = state.day;
+  }
+
+  const applyMod = (m) => {
+    if (m.kind === 'prod') {
+      if (m.trade === 'all') {
+        for (const trade of Object.keys(mods.prodMult)) mods.prodMult[trade] *= m.mult;
+      } else if (mods.prodMult[m.trade] !== undefined) {
+        mods.prodMult[m.trade] *= m.mult;
+      }
+    } else if (m.kind === 'prodPkg') {
+      mods.prodPkgMult[m.pkg] = (mods.prodPkgMult[m.pkg] || 1) * m.mult;
+    } else if (m.kind === 'mat') mods.matMult *= m.mult;
     else if (m.kind === 'acc') mods.accMult *= m.mult;
+  };
+  state.mods = state.mods.filter((m) => m.until >= state.day);
+  for (const m of state.mods) applyMod(m);
+  for (const [key, kind] of [['prodModifiers', 'prod'], ['prodPkgModifiers', 'prodPkg'], ['matModifiers', 'mat'], ['accModifiers', 'acc']]) {
+    state[key] = (state[key] || []).filter((m) => m.until >= state.day);
+    for (const m of state[key]) applyMod({ ...m, kind });
   }
   return mods;
 }
@@ -66,8 +104,8 @@ function produce(state, assignments, mods, rng) {
     const phase = def.phases[pkg.phaseIdx];
     const phaseDef = PHASES[phase];
     if (!phaseDef) continue;
-    const trade = phaseDef.trade;
-    const crews = assign[trade] || 0;
+    const trades = phaseTrades(phase);
+    const crews = trades.reduce((sum, trade) => sum + (assign[trade] || 0), 0);
     if (crews === 0) continue;
 
     // 基础进度 = 队伍数 × 1.0
@@ -75,34 +113,43 @@ function produce(state, assignments, mods, rng) {
     // 天气系数
     const group = phaseDef.id === 'FA' ? 'FINISH' : (phaseDef.id === 'FD' || phaseDef.id === 'ST' || phaseDef.id === 'TR') ? 'STRUCT' : 'EARTH';
     let w = weather.W[group] ?? 1;
+    if (state.weather.today.type === 'heat' && mods.heatBreak) w = weather.heatCoeff;
     if (state.policies.rain === 'continue' && weather.env.rain > 0) w = Math.min(0.9, w + 0.25);
     prod *= w;
     // 士气系数
     prod *= MORALE_BASE + MORALE_RANGE * state.metrics.morale / 100;
-    // 作息系数
-    if (shift === 'overtime') prod *= SHIFT_MULT.overtime;
-    else if (shift === 'night') prod *= (SHIFT_MULT.night[trade] || 1.35);
+    // 作息和工种事件修正按混编队伍人数加权；非 OUT 阶段与原公式一致。
+    let tradeMult = 0;
+    for (const trade of trades) {
+      let mult = mods.prodMult[trade] || 1;
+      if (shift === 'overtime') mult *= SHIFT_MULT.overtime;
+      else if (shift === 'night') mult *= SHIFT_MULT.night[trade] || 1.35;
+      tradeMult += (assign[trade] || 0) * mult;
+    }
+    prod *= tradeMult / crews;
     // 质量政策
     if (state.policies.quality === 'excellent') prod *= EXCELLENT_MULT;
     // 塔吊系数（ST 阶段）
     if (phaseDef.crane) {
       prod *= craneCoeff(state, pkgId, assign.cranes || 0);
+      prod *= mods.prodMult.crane;
     }
-    // 事件修正
-    prod *= mods.prodMult[trade] || 1;
+    // 工程包事件修正
+    prod *= mods.prodPkgMult[pkgId] || 1;
+    if (phase === 'FA' && state.weather.today.type === 'humid' && state.emergency.dehumid) prod *= 0.7;
 
     // 累计进度
-    const wu = def.wu[phase] || 0;
+    const wu = phaseWu(state, pkgId, phase);
     const before = pkg.prog;
     pkg.prog = Math.min(wu, pkg.prog + prod);
-    const actualProd = pkg.prog - before;
+    const actualProd = Math.max(0, pkg.prog - before);
     if (actualProd > 0 && !pkg.startDay) pkg.startDay = state.day;
     pkg.wuDone += actualProd;
     state.stats.wuDone += actualProd;
     state.flags._unpaidValue = (state.flags._unpaidValue || 0) + actualProd * (PRICE[phase] || 0);
 
     // 材料费
-    const matCost = materialCost(phase, actualProd);
+    const matCost = materialCost(phase, actualProd, mods.matMult);
     state.cash -= matCost;
     state.spent.material += matCost;
 
@@ -112,6 +159,8 @@ function produce(state, assignments, mods, rng) {
     if (phase === 'FA' && state.npcs.huang.aff >= 60) q += 3;
     if (phase === 'FA' && state.flags.apprentice) q += 4;
     if (state.flags.bribe_taken && ['P02', 'P03', 'P04', 'P05', 'P06', 'P07'].includes(pkgId) && phase === 'ST') q -= 6;
+    if (phase === 'FA' && state.weather.today.type === 'humid' && !state.emergency.dehumid) q -= 10;
+    if (phase === 'ST' && state.weather.today.type === 'cold' && !state.emergency.winterCure) q -= 4;
     q += rng.gauss(0, QUALITY_NOISE);
     pkg.qSum += q * actualProd;
 
@@ -130,7 +179,83 @@ function produce(state, assignments, mods, rng) {
       pkg.doneDay = state.day;
       outputs.push({ type: 'pkgDone', pkg: pkgId });
       state.facts.push({ day: state.day, text: `${def.name}完工`, weight: 2 });
+      if (pkgId === 'P16' && state.flags.well && !state.flags._wellFollowup) {
+        const text = EVENTS.E03.followup[`well=${state.flags.well}`];
+        if (text) {
+          state.npcLines ||= [];
+          state.npcLines.push({ speaker: state.flags.well === 'buried' ? 'huang' : 'system', text });
+        }
+        state.flags._wellFollowup = true;
+      }
     }
+  }
+  return outputs;
+}
+
+function applyAccident(state, level, pkgId = null) {
+  const effect = level === 'light' ? ACC_LIGHT : level === 'severe' ? ACC_SEVERE : ACC_MAJOR;
+  state.cash += effect.cash;
+  if (effect.cash < 0) state.spent.event -= effect.cash;
+  state.metrics.morale = Math.max(0, Math.min(100, state.metrics.morale + effect.morale));
+  if (effect.safety) state.metrics.safety = Math.max(0, Math.min(100, state.metrics.safety + effect.safety));
+  if (effect.trust) state.metrics.trust = Math.max(0, Math.min(100, state.metrics.trust + effect.trust));
+  state.accidents[level]++;
+  state.accidents.log.push({ day: state.day, level });
+  if (level === 'severe' && pkgId && state.packages[pkgId]) {
+    const pkg = state.packages[pkgId];
+    pkg.pausedUntil = Math.max(pkg.pausedUntil, state.day + effect.stopDays);
+  } else if (level === 'major') {
+    state.flags.major_accident = true;
+    for (const pkg of Object.values(state.packages)) pkg.pausedUntil = Math.max(pkg.pausedUntil, state.day + effect.stopDays);
+  }
+  if (state.policies.shift === 'night') state.stats.nightAccidentFree = false;
+  if (level === 'severe') fireAccidentEvent(state, 'severe', pkgId);
+  else if (level === 'major') fireAccidentEvent(state, 'major', pkgId);
+  return effect;
+}
+
+// 天气灾害：台风登陆只结算一次；抽排有效的基坑不做塌方判定。
+function weatherHazards(state, rng, assignments) {
+  const outputs = [];
+  const typhoonKey = state.day === KEY_DAYS.typhoon1 ? 'typhoon1' : state.day === KEY_DAYS.typhoon2 ? 'typhoon2' : null;
+  if (typhoonKey && !state.flags[`_${typhoonKey}Settled`]) {
+    state.flags[`_${typhoonKey}Settled`] = true;
+    if (!state.flags[typhoonKey] && state.emergency.typhoonPrepFor != null) state.flags[typhoonKey] = 'full';
+    const level = state.flags[typhoonKey] || 'none';
+    const factor = level === 'full' ? 0 : level === 'partial' ? 0.5 : 1;
+    const def = WEATHER.typhoon;
+    const loss = factor > 0 ? rng.int(def.loss[0], def.loss[1]) * factor : 0;
+    state.cash -= loss;
+    state.spent.event += loss;
+    state.stats.typhoonDamage += loss;
+    state.metrics.morale = Math.max(0, Math.min(100, state.metrics.morale + def.morale * factor));
+    state.facts.push({ day: state.day, text: typhoonKey === 'typhoon1' ? '台风"杜苏芮"' : '台风"格美"', weight: 3 });
+    outputs.push({ type: 'typhoon', id: typhoonKey, level, loss });
+    if (typhoonKey === 'typhoon1' && level === 'full') {
+      outputs.push({ type: 'notice', text: '杜苏芮过境。工地无人员受伤，2 台临时围挡倒伏，已修复。' });
+    }
+    if (factor > 0 && rng.chance(def.severeP * factor)) {
+      const pkgId = Object.keys(assignments).find((id) => ['earth', 'structure', 'finish'].some((trade) => (assignments[id][trade] || 0) > 0));
+      const effect = applyAccident(state, 'severe', pkgId);
+      outputs.push({ type: 'accident', level: 'severe', effect, cause: 'typhoon' });
+    }
+    state.emergency.typhoonPrepFor = null;
+  }
+
+  const weather = WEATHER[state.weather.today.type];
+  const activeEX = Object.entries(state.packages).filter(([id, p]) => !p.doneDay && PACKAGES[id].phases[p.phaseIdx] === 'EX' && canWork(state, id));
+  if (weather?.collapse && activeEX.length && state.emergency.pumpUntil < state.day && rng.chance(weather.collapse)) {
+    const [pkgId] = rng.pick(activeEX);
+    const pkg = state.packages[pkgId];
+    const actual = Math.min(pkg.prog, 5);
+    const averageQ = pkg.wuDone > 0 ? pkg.qSum / pkg.wuDone : 0;
+    pkg.prog -= actual;
+    pkg.wuDone = Math.max(0, pkg.wuDone - actual);
+    pkg.qSum = Math.max(0, pkg.qSum - averageQ * actual);
+    state.stats.wuDone = Math.max(0, state.stats.wuDone - actual);
+    state.flags._unpaidValue = (state.flags._unpaidValue || 0) - actual * PRICE.EX;
+    const effect = applyAccident(state, 'light', pkgId);
+    outputs.push({ type: 'collapse', pkg: pkgId, effect });
   }
   return outputs;
 }
@@ -150,18 +275,8 @@ function accidentCheck(state, assignments, mods, rng) {
   if (roll < MAJOR_RATE && state.metrics.safety < MAJOR_SAFE_MIN) level = 'major';
   else if (roll < MAJOR_RATE + SEVERE_RATE) level = 'severe';
 
-  const effect = level === 'light' ? ACC_LIGHT : level === 'severe' ? ACC_SEVERE : ACC_MAJOR;
-  state.cash += effect.cash;
-  state.metrics.morale = Math.max(0, Math.min(100, state.metrics.morale + effect.morale));
-  if (effect.safety) state.metrics.safety = Math.max(0, Math.min(100, state.metrics.safety + effect.safety));
-  if (effect.trust) state.metrics.trust = Math.max(0, Math.min(100, state.metrics.trust + effect.trust));
-  state.accidents[level]++;
-  state.accidents.log.push({ day: state.day, level });
-  if (level === 'major') state.flags.major_accident = true;
-  if (level !== 'light') state.stats.nightAccidentFree = false;
-  // 事故触发事件（E14 重伤、E14M 重大）
-  if (level === 'severe') fireAccidentEvent(state, 'severe');
-  else if (level === 'major') fireAccidentEvent(state, 'major');
+  const pkgId = Object.keys(assignments).find((id) => ['earth', 'structure', 'finish'].some((trade) => (assignments[id][trade] || 0) > 0));
+  const effect = applyAccident(state, level, pkgId);
   outputs.push({ type: 'accident', level, effect });
   return outputs;
 }
@@ -212,10 +327,11 @@ export function stepDay(state) {
   const outputs = [];
 
   // 1. 天气
-  state.weather.today = weatherFor(state.seed, state.day);
-  state.weather.forecast = forecast(state.seed, state.day, 3);
+  state.weatherOverride = (state.weatherOverride || []).filter((w) => w.until >= state.day);
+  state.weather.today = weatherFor(state.seed, state.day, state.weatherOverride);
+  state.weather.forecast = forecast(state.seed, state.day, 3, state.weatherOverride);
   if (WEATHER[state.weather.today.type]?.env.rain > 0) state.stats.rainDays++;
-  const warn = typhoonWarn(state.seed, state.day);
+  const warn = typhoonWarn(state.seed, state.day, state.weatherOverride);
   if (warn) outputs.push(warn);
 
   // 2. 队伍和塔吊到达
@@ -223,6 +339,7 @@ export function stepDay(state) {
 
   // 3. 剧本事件（T09 实现）
   outputs.push(...eventsCheck(state));
+  rng.state = state.rng;
 
   // 4. 汇总修正
   const mods = gatherMods(state);
@@ -233,7 +350,8 @@ export function stepDay(state) {
   // 6. 生产
   outputs.push(...produce(state, assignments, mods, rng));
 
-  // 7. 事故
+  // 7. 天气灾害与事故
+  outputs.push(...weatherHazards(state, rng, assignments));
   outputs.push(...accidentCheck(state, assignments, mods, rng));
 
   // 8. 成本
@@ -245,8 +363,10 @@ export function stepDay(state) {
 
   // 10. 进度款（每 30 天）
   if (state.day % 30 === 0) {
-    const amount = progressPayment(state, state.flags._unpaidValue || 0);
-    state.flags._unpaidValue = 0;
+    if (state.policies.meals === 'extra') changeAffinity(state, 'fang', POLICIES.meals.options.extra.fangAffPer30d || 0);
+    const unpaid = state.flags._unpaidValue || 0;
+    const amount = unpaid > 0 ? progressPayment(state, unpaid) : 0;
+    if (unpaid > 0) state.flags._unpaidValue = 0;
     outputs.push({ type: 'payment', amount });
   }
 
@@ -255,6 +375,7 @@ export function stepDay(state) {
     const m = check(state);
     if (m) {
       state.cash += m.reward || 0;
+      state.otherIncome = (state.otherIncome || 0) + (m.reward || 0);
       state.metrics.trust = Math.max(0, Math.min(100, state.metrics.trust + (m.trust || 0)));
       if (m.morale) state.metrics.morale = Math.max(0, Math.min(100, state.metrics.morale + m.morale));
       outputs.push({ type: 'milestone', ...m });
@@ -262,6 +383,8 @@ export function stepDay(state) {
   }
   applyLateTrust(state);
 
+  // 导演和闲话各自从持久游标继续，日末不能再被日初的局部游标覆盖。
+  state.rng = rng.state;
   // 12. 导演（T11 实现）与工友闲话
   const dirOutput = directorTick(state);
   if (dirOutput) outputs.push(dirOutput);
@@ -275,7 +398,6 @@ export function stepDay(state) {
   // 13. 等待期递减、统计
   tickWaits(state);
   if (state.policies.shift === 'night') state.stats.nightDays++;
-  state.rng = rng.state;
 
   // 14. 失败判定
   if (checkCashFail(state)) {
@@ -286,11 +408,12 @@ export function stepDay(state) {
     state.phase = 'failed';
     outputs.push({ type: 'failed', cause: 'accidents' });
   }
-  if (state.day > 1199 && !state.milestones.M4.done) {
+  if (state.day >= HARD_CAP && !state.milestones.M4.done) {
     state.phase = 'failed';
     outputs.push({ type: 'failed', cause: 'overday' });
   }
 
-  state.day++;
+  // state.day 是下一天；失败则保留实际失败日供统计与结局使用。
+  if (state.phase !== 'failed') state.day++;
   return outputs;
 }

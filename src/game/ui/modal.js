@@ -29,6 +29,7 @@ export function createModal(root, onChoice) {
     art.id = 'modal-art';
     const hasArt = event.art && assetManifest.img.includes(event.art);
     const hasPortrait = event.speaker && assetManifest.portraits.includes(event.speaker);
+    card.classList.toggle('no-art', !hasArt && !hasPortrait);
     if (hasArt || hasPortrait) {
       const img = document.createElement('img');
       img.src = hasArt ? `/assets/game/img/${event.art}.webp` : `/assets/game/portraits/${event.speaker}.webp`;
@@ -55,6 +56,10 @@ export function createModal(root, onChoice) {
       ai.style.cssText = 'float:right;font-size:11px;border:1px solid var(--gold);padding:1px 5px;color:var(--gold);';
       title.appendChild(ai);
     }
+    const scene = document.createElement('div');
+    scene.id = 'modal-scene';
+    scene.textContent = event.location ? `3D 现场 · ${event.location}` : '';
+    scene.hidden = !event.location;
     const text = document.createElement('div');
     text.id = 'modal-text';
     text.textContent = event.text || '';
@@ -72,7 +77,7 @@ export function createModal(root, onChoice) {
       speechInput.maxLength = event.speech.maxLen || 50;
       speechInput.rows = 2;
       prompt.appendChild(speechInput);
-      body.append(title, text, dressBadge, prompt);
+      body.append(title, scene, text, dressBadge, prompt);
     }
     const options = document.createElement('div');
     options.id = 'modal-options';
@@ -101,7 +106,7 @@ export function createModal(root, onChoice) {
       options.appendChild(btn);
     }
 
-    if (!event.speech) body.append(title, text, dressBadge);
+    if (!event.speech) body.append(title, scene, text, dressBadge);
     body.appendChild(options);
     card.appendChild(art);
     card.appendChild(body);

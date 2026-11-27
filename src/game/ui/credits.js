@@ -21,10 +21,21 @@ export function showCredits(text, { duration = 90000 } = {}) {
       if (e.code === 'Space') { e.preventDefault(); setFast(true); }
     };
     const keyUp = (e) => { if (e.code === 'Space') setFast(false); };
+    const pointerDown = () => setFast(true);
+    const pointerUp = () => setFast(false);
     document.addEventListener('keydown', keyDown);
     document.addEventListener('keyup', keyUp);
-    hint.addEventListener('pointerdown', () => setFast(true));
-    document.addEventListener('pointerup', () => setFast(false));
+    hint.addEventListener('pointerdown', pointerDown);
+    document.addEventListener('pointerup', pointerUp);
+    document.addEventListener('pointercancel', pointerUp);
+    function cleanup() {
+      document.removeEventListener('keydown', keyDown);
+      document.removeEventListener('keyup', keyUp);
+      document.removeEventListener('pointerup', pointerUp);
+      document.removeEventListener('pointercancel', pointerUp);
+      hint.removeEventListener('pointerdown', pointerDown);
+      overlay.remove();
+    }
 
     function frame(now) {
       if (done) return;
@@ -37,9 +48,7 @@ export function showCredits(text, { duration = 90000 } = {}) {
         done = true;
         overlay.classList.add('credits-finished');
         setTimeout(() => {
-          document.removeEventListener('keydown', keyDown);
-          document.removeEventListener('keyup', keyUp);
-          overlay.remove();
+          cleanup();
           resolve();
         }, 3000);
         return;

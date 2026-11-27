@@ -23,7 +23,7 @@ export function computeScore(state) {
   const safety = Math.max(0, SCORE.safetyMax + SCORE.light * state.accidents.light + SCORE.severe * state.accidents.severe + SCORE.major * state.accidents.major);
 
   // 成本 150
-  const totalIncome = state.received;
+  const totalIncome = state.received + (state.otherIncome || 0);
   const totalSpent = Object.values(state.spent).reduce((a, b) => a + b, 0);
   const profit = state.contract > 0 ? (totalIncome - totalSpent) / state.contract : 0;
   let cost;
@@ -80,11 +80,11 @@ export function earlyLateBonus(state) {
   return 0;
 }
 
-// 竣工结算：补到合同额的 97%
+// 竣工结算：累计合同收款调整到合同额的 97%
 export function finalSettlement(state) {
   const target = state.contract * FINAL_RATE;
   const delta = target - state.received;
-  if (delta > 0) {
+  if (delta !== 0) {
     state.cash += delta;
     state.received += delta;
   }
@@ -95,7 +95,7 @@ export function finalSettlement(state) {
 export function achievements(state, { stones = [] } = {}) {
   const score = computeScore(state);
   const derived = {
-    quality: state.metrics.quality + (state.metrics.qualityAdj || 0),
+    quality: state.metrics.quality,
     grade: grade(score.total),
     profit: score.profit,
     finishDay: state.milestones.M4.day || state.day,

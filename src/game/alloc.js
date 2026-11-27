@@ -28,6 +28,10 @@ export function phaseTrade(pkgId, phaseIdx) {
   return PHASES[phase]?.trade;
 }
 
+export function phaseTrades(phase) {
+  return phase === 'OUT' ? ['earth', 'finish'] : [PHASES[phase]?.trade].filter(Boolean);
+}
+
 // 分配队伍和塔吊
 // 返回 { assignments: { pkgId: { earth: n, structure: n, finish: n, cranes: n } } }
 export function allocate(state) {
@@ -50,13 +54,16 @@ export function allocate(state) {
     const pkg = state.packages[id];
     const def = PACKAGES[id];
     const phase = def.phases[pkg.phaseIdx];
-    const trade = PHASES[phase]?.trade;
-    if (!trade) continue;
-    const locked = Math.min(pkg.locks[trade] || 0, available[trade] || 0);
-    if (locked > 0) {
-      assignments[id] = assignments[id] || { earth: 0, structure: 0, finish: 0, cranes: 0 };
-      assignments[id][trade] = locked;
-      available[trade] -= locked;
+    const trades = phaseTrades(phase);
+    let capLeft = def.cap[phase] || 0;
+    for (const trade of trades) {
+      const locked = Math.min(pkg.locks[trade] || 0, available[trade] || 0, capLeft);
+      if (locked > 0) {
+        assignments[id] = assignments[id] || { earth: 0, structure: 0, finish: 0, cranes: 0 };
+        assignments[id][trade] += locked;
+        available[trade] -= locked;
+        capLeft -= locked;
+      }
     }
   }
 
@@ -65,15 +72,17 @@ export function allocate(state) {
     const pkg = state.packages[id];
     const def = PACKAGES[id];
     const phase = def.phases[pkg.phaseIdx];
-    const trade = PHASES[phase]?.trade;
-    if (!trade) continue;
+    const trades = phaseTrades(phase);
     const cap = def.cap[phase] || 0;
-    const cur = assignments[id]?.[trade] || 0;
-    const want = Math.min(cap - cur, available[trade] || 0);
-    if (want > 0) {
-      assignments[id] = assignments[id] || { earth: 0, structure: 0, finish: 0, cranes: 0 };
-      assignments[id][trade] += want;
-      available[trade] -= want;
+    let capLeft = cap - trades.reduce((sum, trade) => sum + (assignments[id]?.[trade] || 0), 0);
+    for (const trade of trades) {
+      const want = Math.min(capLeft, available[trade] || 0);
+      if (want > 0) {
+        assignments[id] = assignments[id] || { earth: 0, structure: 0, finish: 0, cranes: 0 };
+        assignments[id][trade] += want;
+        available[trade] -= want;
+        capLeft -= want;
+      }
     }
   }
 

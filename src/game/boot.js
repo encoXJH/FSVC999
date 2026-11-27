@@ -22,7 +22,7 @@ import { advisor as aiAdvisor } from './ai/advisor.js';
 import { checkStatus, isOnline, setAiMode } from './ai/llm.js';
 import { dressEvent } from './ai/dress.js';
 import { generateAiEvent } from './ai/director-gen.js';
-import { getActiveEvent, applyChoice, check as checkEvents } from './events.js';
+import { getActiveEvent, applyChoice, check as checkEvents, eventById, enqueue } from './events.js';
 import { showTitle } from './ui/title.js';
 import { playIntro } from './intro.js';
 import { tutorialCheck } from './tutorial.js';
@@ -36,9 +36,12 @@ import { waitForChronicle } from './ui/chronicle.js';
 import { createSettings } from './ui/settings.js';
 import { readStones, readSave, writeSave, clearSave, loadSettings, saveSettings, deserializeState } from './save.js';
 import { createAudio } from './audio.js';
-import { ERROR_TEXT } from './data/text.js';
+import { ERROR_TEXT, FILM_TEXT } from './data/text.js';
 import { createDemo, DEMO_CHAPTERS } from './demo.js';
 import { createDebugPanel } from './ui/debug.js';
+import { phaseWu, packageWu } from './effects.js';
+import { canWork, phaseTrades } from './alloc.js';
+import { SITE_GUIDANCE } from './data/text.js';
 
 // 注入游戏 CSS（原生 ESM 不支持 import css）
 const cssLink = document.createElement('link');
@@ -49,17 +52,19 @@ document.head.appendChild(cssLink);
 const q = new URLSearchParams(location.search);
 const mode = q.get('mode') || 'game';
 const demoMode = q.get('demo') === '1';
-const seed = demoMode ? 20230301 : Number(q.get('seed') || 20230301);
+const requestedSeed = Number(q.get('seed') || 20230301);
+const seed = demoMode || !Number.isFinite(requestedSeed) ? 20230301 : Math.trunc(requestedSeed) >>> 0;
 const debug = q.get('debug') === '1';
 
 let activeState = null;
+let saveGuard = () => true;
 let errorVisible = false;
 window.__gameErrors = [];
 function showGameError(error) {
   const message = error instanceof Error ? error.message : String(error || '未知错误');
   window.__gameErrors.push({ day: activeState?.day || 0, message });
   if (window.__gameErrors.length > 20) window.__gameErrors.shift();
-  try { if (activeState?.phase === 'play') writeSave(activeState); } catch { /* 存档失败时仍保留恢复入口 */ }
+  try { if (activeState?.phase === 'play' && saveGuard()) writeSave(activeState); } catch { /* 存档失败时仍保留恢复入口 */ }
   if (document.getElementById('error-mask')) { errorVisible = true; return; }
   errorVisible = true;
   const mask = document.createElement('div');
@@ -93,6 +98,55 @@ new MutationObserver((records) => {
   for (const record of records) for (const node of record.addedNodes) addButtonTitles(node);
 }).observe(document.body, { childList: true, subtree: true });
 
+function titleChoiceUrl(choice) {
+  const params = new URLSearchParams({ mode: ['film', 'viewer'].includes(choice.action) ? choice.action : 'game' });
+  if (choice.action === 'start') params.set('new', '1');
+  else if (choice.action === 'continue') params.set('continue', '1');
+  else if (choice.action === 'chapter') params.set('chapter', choice.chapter);
+  if (choice.skipTutorial) params.set('skipTutorial', '1');
+  return `?${params}`;
+}
+
+let standaloneSettings = null;
+function getStandaloneSettings() {
+  if (standaloneSettings) return standaloneSettings;
+  const settings = loadSettings();
+  standaloneSettings = createSettings(settings, {
+    onChange(current) {
+      saveSettings(current);
+      setAiMode(current.aiMode);
+      const ratio = current.quality === 'low' ? 0.75 : 1;
+      core.renderer.setPixelRatio(ratio);
+      core.composer.setPixelRatio(ratio);
+      core.bloom.enabled = current.quality !== 'low';
+    },
+    onClear: clearSave,
+  });
+  return standaloneSettings;
+}
+
+async function showStandaloneHome(stopMode) {
+  stopMode?.();
+  document.getElementById('page-home')?.remove();
+  const saved = readSave();
+  const choice = await showTitle(core, {
+    hasSave: saved.ok,
+    stones: readStones(),
+    chapters: DEMO_CHAPTERS,
+    onSettings: () => getStandaloneSettings().open(),
+  });
+  location.href = titleChoiceUrl(choice);
+}
+
+function addHomeButton(onHome) {
+  const button = document.createElement('button');
+  button.id = 'page-home';
+  button.className = 'page-home';
+  button.textContent = '← 返回主页';
+  button.addEventListener('click', () => { if (onHome) void onHome(); else location.href = '?mode=game'; });
+  document.body.appendChild(button);
+}
+
 function finishLoading() {
   const loading = document.getElementById('loading');
   if (!loading) return;
@@ -103,32 +157,105 @@ function finishLoading() {
   setTimeout(() => loading.remove(), 500);
 }
 
-// 影片实时播放循环
+// 影片实时播放循环；暂停和播完后只在尺寸变化时重绘。
 async function startFilm() {
   await core.init();
+  await core.initSurroundings();
   finishLoading();
 
   const TL = window.TL;
-  const startT = Number(q.get('t') || 0);
-  let t = startT;
+  const requestedT = Number(q.get('t') || 0);
+  let t = Number.isFinite(requestedT) ? Math.max(0, Math.min(TL.DURATION, requestedT)) : 0;
   let playing = true;
+  let running = true;
+  let raf = 0;
   let last = performance.now();
+  let renderedT = -1;
+  let needsRender = true;
+  let playPending = false;
+
+  const soundtrack = document.createElement('audio');
+  soundtrack.id = 'film-soundtrack';
+  soundtrack.src = '/assets/game/video/home.mp4';
+  soundtrack.preload = 'auto';
+  soundtrack.muted = true;
+  soundtrack.hidden = true;
+  const soundButton = document.createElement('button');
+  soundButton.id = 'film-sound';
+  function updateSoundButton() {
+    soundButton.textContent = soundtrack.muted ? FILM_TEXT.soundOn : FILM_TEXT.soundOff;
+    soundButton.setAttribute('aria-pressed', String(!soundtrack.muted));
+  }
+  updateSoundButton();
+  document.body.append(soundtrack, soundButton);
+
+  function seekSoundtrack() {
+    if (soundtrack.readyState < 1 || Math.abs(soundtrack.currentTime - t) <= 0.35) return;
+    try { soundtrack.currentTime = t; } catch { /* 元数据就绪后再同步 */ }
+  }
+  function playSoundtrack(fromGesture = false) {
+    if (!running || !playing || !soundtrack.paused || (playPending && !fromGesture)) return;
+    playPending = true;
+    soundtrack.play().catch(() => {
+      if (!soundtrack.muted) {
+        soundtrack.muted = true;
+        updateSoundButton();
+      }
+    }).finally(() => { playPending = false; });
+  }
+  function syncSoundtrack() {
+    if (!playing || t >= TL.DURATION) { soundtrack.pause(); return; }
+    seekSoundtrack();
+    playSoundtrack();
+  }
+  const onSound = () => {
+    soundtrack.muted = !soundtrack.muted;
+    updateSoundButton();
+    if (!soundtrack.muted) {
+      seekSoundtrack();
+      playSoundtrack(true);
+    }
+  };
+  soundButton.addEventListener('click', onSound);
 
   document.getElementById('ui').style.display = '';
-
-  window.addEventListener('keydown', (e) => {
-    if (e.code === 'Space') { playing = !playing; e.preventDefault(); }
-  });
+  const onResize = () => { core.resize(); needsRender = true; };
+  const onKeydown = (e) => {
+    if (e.code !== 'Space' || e.target.closest?.('input,textarea,select,button,[contenteditable="true"]')) return;
+    playing = !playing;
+    e.preventDefault();
+  };
+  window.addEventListener('resize', onResize);
+  window.addEventListener('keydown', onKeydown);
 
   function frame(now) {
+    if (!running) return;
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
     if (playing && t < TL.DURATION) t += dt;
     if (t >= TL.DURATION) { t = TL.DURATION; playing = false; }
-    window.renderAt(t, true, true, true);
-    requestAnimationFrame(frame);
+    syncSoundtrack();
+    if (needsRender || t !== renderedT) {
+      window.renderAt(t, true, true, true);
+      renderedT = t;
+      needsRender = false;
+    }
+    raf = requestAnimationFrame(frame);
   }
-  requestAnimationFrame(frame);
+  raf = requestAnimationFrame(frame);
+  return () => {
+    running = false;
+    cancelAnimationFrame(raf);
+    window.removeEventListener('resize', onResize);
+    window.removeEventListener('keydown', onKeydown);
+    soundButton.removeEventListener('click', onSound);
+    soundtrack.pause();
+    soundtrack.removeAttribute('src');
+    soundtrack.load();
+    soundtrack.remove();
+    soundButton.remove();
+    document.getElementById('ui').style.display = 'none';
+  };
 }
 
 // 竣工演出：先用 6 秒完成场地，再复用原片 100–127 秒镜头。
@@ -172,10 +299,26 @@ function playCompletion(core, state, rate = 1) {
 // 游戏模式
 async function startGame() {
   await core.init();
+  await core.initSurroundings();
+  window.addEventListener('resize', () => {
+    core.resize();
+    core.renderer.shadowMap.needsUpdate = true;
+  });
+  // 先在加载页预热倒带会经过的施工阶段，避免播放中首次编译造成数秒停顿。
+  document.getElementById('loadText').textContent = '预热施工画面…';
+  document.getElementById('loadBar').style.width = '94%';
+  for (const t of [15, 40]) {
+    window.renderAt(t, true, true, true, true);
+    await core.renderer.compileAsync(core.scene, core.camera, core.scene);
+  }
+  core.renderer.shadowMap.autoUpdate = false;
+  window.renderAt(0, true, true, false, false);
   finishLoading();
 
   let state = null;
   let resume = false;
+  let saveEnabled = !debug && !demoMode && !q.has('jump');
+  saveGuard = () => saveEnabled;
   let tutorialEnabled = !debug && !demoMode;
   const settings = loadSettings();
   setAiMode(settings.aiMode);
@@ -190,22 +333,33 @@ async function startGame() {
       if (state) void updateAiStatus();
       if (state?.tutorial) state.tutorial.enabled = !current.skipTutorial;
     },
-    onClear() { clearSave(); },
+    onClear() { saveEnabled = false; clearSave(); },
   });
   setQuality(settings.quality);
 
-  // 正常模式先标题和开场；debug/jump 直通，便于自动化验收
+  // 正常模式先标题和开场；其他页面带来的明确选择可直接进入，避免重复点一次。
   if (!debug && !q.has('jump') && !demoMode) {
     const saved = readSave();
-    const saveError = saved.reason === 'version' ? '存档来自旧版本，请重新开始' : saved.reason === 'corrupt' ? '存档损坏，请重新开始' : '';
-    const choice = await showTitle(core, {
-      hasSave: saved.ok,
-      stones: readStones(),
-      saveError,
-      chapters: DEMO_CHAPTERS,
-      onSettings: settingsPanel.open,
-    });
-    resume = choice.action === 'continue' && saved.ok;
+    let choice;
+    if (q.has('new')) choice = { action: 'start', skipTutorial: q.has('skipTutorial') };
+    else if (q.has('continue')) choice = { action: 'continue', skipTutorial: q.has('skipTutorial') };
+    else if (q.has('chapter')) choice = { action: 'chapter', chapter: q.get('chapter'), skipTutorial: true };
+    else {
+      const saveError = saved.reason === 'version' ? '存档来自旧版本，请重新开始' : saved.reason === 'corrupt' ? '存档损坏，请重新开始' : '';
+      choice = await showTitle(core, {
+        hasSave: saved.ok,
+        stones: readStones(),
+        saveError,
+        chapters: DEMO_CHAPTERS,
+        onSettings: settingsPanel.open,
+      });
+    }
+    if (['film', 'viewer'].includes(choice.action)) {
+      location.href = titleChoiceUrl(choice);
+      return;
+    }
+    const continued = choice.action === 'continue' ? readSave() : saved;
+    resume = choice.action === 'continue' && continued.ok;
     tutorialEnabled = !choice.skipTutorial && !settings.skipTutorial;
     let chapterState = null;
     if (choice.action === 'chapter') {
@@ -213,11 +367,13 @@ async function startGame() {
       if (!response.ok) throw new Error(`章节存档不存在: ${choice.chapter}`);
       chapterState = deserializeState(await response.text());
       resume = true;
+      saveEnabled = false;
       tutorialEnabled = false;
     }
+    if (!resume && choice.action !== 'chapter') saveEnabled = true;
     if (!resume) await playIntro(core);
     document.getElementById('ui').style.display = 'none';
-    state = resume ? (chapterState || saved.state) : createState(seed);
+    state = resume ? (chapterState || continued.state) : createState(seed);
   } else {
     document.getElementById('ui').style.display = 'none';
     state = createState(seed);
@@ -228,33 +384,88 @@ async function startGame() {
   audio.setScene('build');
   const cameraRig = core.setupControls(core.camera, core.renderer.domElement);
   core.renderer.shadowMap.autoUpdate = false;
-  // 初始相机位置：和 viewer 一样，俯瞰整个校园
-  core.camera.position.set(300, 215, 480);
-  core.camera.lookAt(0, 24, 80);
-  if (cameraRig.target) cameraRig.target.set(0, 24, 80);
+  // 游戏默认比查看器更近，让早期场平和机械也能看清。
+  core.camera.position.set(240, 170, 380);
+  core.camera.lookAt(0, 18, 60);
+  core.camera.fov = 50; core.camera.updateProjectionMatrix();
+  if (cameraRig.target) cameraRig.target.set(0, 18, 60);
 
   // 拾取
   const pickBoxes = createPickBoxes(core.scene);
   const tooltip = document.createElement('div');
-  tooltip.style.cssText = 'position:fixed;pointer-events:none;background:rgba(8,12,18,.85);color:#f3c873;padding:6px 12px;border-radius:4px;font:14px/1.5 "Noto Serif SC",serif;display:none;z-index:99';
+  tooltip.style.cssText = 'position:fixed;pointer-events:none;background:rgba(8,12,18,.85);color:#f3c873;padding:6px 12px;border-radius:4px;font:14px/1.5 "Noto Serif SC",serif;display:none;z-index:12';
   document.body.appendChild(tooltip);
   const picker = createPicker(core.camera, pickBoxes, (hit) => {
     if (!hit) { tooltip.style.display = 'none'; return; }
     const pkg = hit.pkg ? state.packages[hit.pkg] : null;
     const def = hit.pkg ? PACKAGES[hit.pkg] : null;
     const phase = pkg && def ? def.phases[pkg.phaseIdx] : null;
-    const pct = pkg && def ? Math.round((pkg.wuDone / Object.values(def.wu).reduce((a, b) => a + b, 0)) * 100) : 0;
+    const pct = pkg && def && phase ? Math.round((pkg.prog / (phaseWu(state, hit.pkg, phase) || 1)) * 100) : 0;
     tooltip.textContent = pkg ? `${hit.name} · ${def.name} · ${phase || '未开工'} ${pct}%` : `${hit.name} · 未开工`;
     tooltip.style.display = 'block';
-  });
+  }, { target: core.renderer.domElement });
   document.addEventListener('mousemove', (e) => {
     tooltip.style.left = (e.clientX + 12) + 'px';
     tooltip.style.top = (e.clientY + 12) + 'px';
   });
 
-  // 镜头飞行
+  // 镜头飞行与工地即时反馈；光圈只表达指挥目标，不改变施工数值。
   const camFly = createCameraRig(core.camera, cameraRig.controls || cameraRig);
+  const focusMarker = new THREE.Group();
+  focusMarker.name = 'command-focus-marker';
+  const markerMat = new THREE.MeshBasicMaterial({ color: 0xf3c873, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthTest: false });
+  const markerRing = new THREE.Mesh(new THREE.RingGeometry(8, 10, 48), markerMat);
+  markerRing.rotation.x = -Math.PI / 2; markerRing.renderOrder = 20; focusMarker.add(markerRing);
+  const markerBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 32, 8), markerMat);
+  markerBeam.position.y = 16; markerBeam.renderOrder = 20; focusMarker.add(markerBeam);
+  focusMarker.visible = false; core.scene.add(focusMarker);
+  let markerStart = 0, markerScale = 1;
+  const commandBadge = document.createElement('div');
+  commandBadge.id = 'command-badge'; document.body.appendChild(commandBadge);
+  let badgeTimer = null;
+  function focusPackage(pkgId, radius = 160) {
+    const def = PACKAGES[pkgId];
+    if (!def) return;
+    const b = def.buildings.map((id) => BUILDINGS.find((item) => item.id === id)).find(Boolean);
+    const center = b ? new THREE.Vector3(b.parts[0].cx, Math.min(18, b.height * 0.45), b.parts[0].cz) : new THREE.Vector3(0, 8, 80);
+    camFly.flyTo(center, b ? radius : radius * 2.2);
+    focusMarker.position.set(center.x, 0.25, center.z);
+    markerScale = b ? Math.max(1, Math.max(b.parts[0].w, b.parts[0].d) / 24) : 6;
+    markerStart = performance.now(); focusMarker.visible = true;
+    const pkg = state.packages[pkgId], phase = def.phases[pkg.phaseIdx];
+    const status = pkg.doneDay ? '已完工' : pkg.startDay ? `${phase} ${Math.round((pkg.prog / (phaseWu(state, pkgId, phase) || 1)) * 100)}%` : '等待开工';
+    commandBadge.textContent = `${def.name} · ${status}`;
+    commandBadge.classList.add('show');
+    clearTimeout(badgeTimer); badgeTimer = setTimeout(() => commandBadge.classList.remove('show'), 2600);
+  }
+  function relatedPackage(action) {
+    if (action.pkg && PACKAGES[action.pkg]) return action.pkg;
+    const requestedTrade = action.trade || (['rent_crane', 'return_crane'].includes(action.op) ? 'structure' : null);
+    const trade = requestedTrade === 'crane' ? 'structure' : requestedTrade;
+    if (!trade) return null;
+    const phases = { earth: ['SITE', 'EX', 'OUT'], structure: ['FD', 'ST', 'TR'], finish: ['FA', 'OUT'] }[trade];
+    const candidates = Object.values(PACKAGES).filter((def) => {
+      const pkg = state.packages[def.id];
+      return pkg?.startDay && !pkg.doneDay && phases.includes(def.phases[pkg.phaseIdx]);
+    });
+    candidates.sort((a, b) => Number(state.packages[b.id].priority === 'high') - Number(state.packages[a.id].priority === 'high') || a.id.localeCompare(b.id));
+    return candidates[0]?.id || (trade === 'earth' && !state.packages.P01.doneDay ? 'P01' : 'P02');
+  }
+  const EVENT_SCENE_PACKAGES = Object.freeze({ E01: 'P01', E02: 'P02', E18: 'P12', E20: 'P02', E21: 'P16', E22: 'P06', E26: 'P02' });
+  function eventScenePackage(event) {
+    if (EVENT_SCENE_PACKAGES[event.id]) return EVENT_SCENE_PACKAGES[event.id];
+    if (event.pkg && PACKAGES[event.pkg]) return event.pkg;
+    const active = Object.keys(PACKAGES).filter((id) => state.packages[id].startDay && !state.packages[id].doneDay);
+    active.sort((a, b) => Number(state.packages[b].priority === 'high') - Number(state.packages[a].priority === 'high') || a.localeCompare(b));
+    return active[0] || (state.packages.P01.doneDay ? 'P02' : 'P01');
+  }
+  let canvasPointerDown = null;
+  core.renderer.domElement.addEventListener('pointerdown', (e) => {
+    canvasPointerDown = { x: e.clientX, y: e.clientY, button: e.button };
+  });
   document.addEventListener('click', (e) => {
+    if (e.target !== core.renderer.domElement || e.button !== 0 || !canvasPointerDown) return;
+    if (canvasPointerDown.button !== 0 || Math.hypot(e.clientX - canvasPointerDown.x, e.clientY - canvasPointerDown.y) > 6) return;
     const hit = picker.lastHit;
     if (!hit || !hit.pkg) return;
     const b = BUILDINGS.find((x) => x.id === hit.bid);
@@ -290,21 +501,26 @@ async function startGame() {
   const toast = createToast(gameUi);
   let speed = demoMode ? 3 : 1;
   let lastNonZeroSpeed = speed;
-  const hud = createHud(gameUi, state, (s) => changeSpeed(s));
+  let speedRevision = 0;
+  let homeVisible = false;
+  let homeCamera = null;
+  const hud = createHud(gameUi, state, (s) => { commandResumeAt = 0; changeSpeed(s); }, {
+    onSettings: settingsPanel.open,
+    onHome() {
+      if (!confirm('返回主页？当前进度会自动保存。')) return;
+      void openGameHome();
+    },
+  });
   hud.setSpeed(speed);
   function changeSpeed(value) {
+    speedRevision++;
     speed = value;
     if (value > 0) lastNonZeroSpeed = value;
     hud.setSpeed(value);
   }
 
   const packagesPanel = createPackagesPanel(hudMain, state, (pkgId) => {
-    // 选中工程包，镜头飞过去
-    const def = PACKAGES[pkgId];
-    if (def.buildings.length > 0) {
-      const b = BUILDINGS.find((x) => x.id === def.buildings[0]);
-      if (b) camFly.flyTo(new THREE.Vector3(b.parts[0].cx, 10, b.parts[0].cz), 180);
-    }
+    focusPackage(pkgId);
   }, (pkgId, level) => {
     const r = execute(state, { op: 'set_priority', pkg: pkgId, level });
     if (r.ok) toast.show(r.summary);
@@ -329,7 +545,7 @@ async function startGame() {
       if (r.reply) radio.addLine(r.reply.npc, r.reply.text, { typewriter: true });
       // 显示事件结算效果（toast 摘要）
       toast.show('已记录你的选择');
-      if (state.phase === 'play') writeSave(state);
+      saveNow();
     } else {
       toast.show(r.error || '选择失败');
     }
@@ -338,18 +554,38 @@ async function startGame() {
   const modal = createModal(gameUi, chooseEvent);
 
   const roster = createRoster(gameUi, state);
+  let commandResumeAt = 0, commandResumeSpeed = 1;
   const radio = createRadio(gameUi, state, async (text) => {
     radio.addLine('player', text);
     state.stats.radioTotal++;
-    // 发送时自动暂停
+    // 发送时自动暂停；连续对讲时先结束上一段施工推进。
+    if (commandResumeAt) { changeSpeed(commandResumeSpeed); commandResumeAt = 0; }
     const prevSpeed = speed;
+    let requestedSpeed = null, advanceAfterCommand = false;
+    const requestRevision = speedRevision + 1;
     changeSpeed(0);
     radio.setBusy(true);
     try {
       const result = await aiRadio(state, text);
+      const speedAction = result.actions.find((action) => action.op === 'speed');
+      if (speedAction) requestedSpeed = Math.max(0, Math.min(3, Math.round(Number(speedAction.value) || 0)));
+      advanceAfterCommand = requestedSpeed === null && prevSpeed > 0 && result.actions.some((action) =>
+        ['hire', 'dismiss', 'set_count', 'rent_crane', 'return_crane', 'set_priority', 'lock', 'resume', 'set_policy', 'emergency'].includes(action.op));
+      const cameraAction = result.actions.find((action) => action.op === 'camera');
+      const packageAction = result.actions.find((action) => ['set_priority', 'lock', 'unlock'].includes(action.op) && action.pkg);
+      if (cameraAction) {
+        if (PACKAGES[cameraAction.target]) focusPackage(cameraAction.target, 150);
+        else if (cameraAction.target === 'stone') camFly.flyTo(new THREE.Vector3(0, 4, 195), 100);
+        else camFly.flyTo(new THREE.Vector3(0, 24, 80), 620);
+      } else if (packageAction) focusPackage(packageAction.pkg);
+      else {
+        const resourceAction = result.actions.find((action) => ['hire', 'dismiss', 'set_count', 'rent_crane', 'return_crane'].includes(action.op));
+        const pkgId = resourceAction ? relatedPackage(resourceAction) : null;
+        if (pkgId) focusPackage(pkgId);
+      }
       radio.addLine(result.speaker, result.text, { typewriter: true });
       if (result.actions.some((action) => action.op === 'answer_event') && !state.events.active) modal.hide();
-      if (result.actions.length > 0) state.stats.radioValid++;
+      if (result.valid) state.stats.radioValid++;
       // 处理 ask_advice
       if (result.actions.some((a) => a.op === 'ask_advice')) {
         const adv = await aiAdvisor(state);
@@ -367,7 +603,16 @@ async function startGame() {
       }
     } finally {
       radio.setBusy(false);
-      changeSpeed(prevSpeed);
+      // 请求期间的手动切速优先，迟到的 AI 回复不能把它覆盖。
+      if (speedRevision === requestRevision) {
+        changeSpeed(requestedSpeed ?? prevSpeed);
+        if (advanceAfterCommand) {
+          commandResumeSpeed = prevSpeed;
+          commandResumeAt = performance.now() + 2400;
+          changeSpeed(3);
+          if (commandBadge.classList.contains('show')) commandBadge.textContent += ' · 施工推进中';
+        }
+      }
     }
   }, () => roster.toggle(), audio);
   const demo = demoMode ? createDemo({
@@ -380,29 +625,146 @@ async function startGame() {
     },
   }) : null;
 
-  // AI 状态显示
-  const aiStatus = document.createElement('div');
-  aiStatus.id = 'ai-status';
-  aiStatus.style.cssText = 'position:fixed;top:8px;right:8px;z-index:100;font:12px/1.5 sans-serif;color:#aaa;';
-  document.body.appendChild(aiStatus);
+  // 没有对应工种时给出可执行的现场引导，避免玩家只看剧情让空地空转数百天。
+  const siteGuidance = document.createElement('div');
+  siteGuidance.id = 'site-guidance';
+  siteGuidance.setAttribute('role', 'status');
+  siteGuidance.innerHTML = '<strong></strong><span class="site-guidance-text"></span><div class="site-guidance-actions"><button data-mobilize></button><button data-later></button></div>';
+  gameUi.appendChild(siteGuidance);
+  const guidanceText = siteGuidance.querySelector('.site-guidance-text');
+  const mobilizeButton = siteGuidance.querySelector('[data-mobilize]');
+  const laterButton = siteGuidance.querySelector('[data-later]');
+  siteGuidance.querySelector('strong').textContent = SITE_GUIDANCE.title;
+  laterButton.textContent = SITE_GUIDANCE.later;
+  let guidanceSnooze = { key: '', until: 0 };
+  let guidancePause = { key: '', day: -Infinity };
+
+  function missingSiteCrew() {
+    for (const trade of ['earth', 'structure', 'finish']) {
+      const needed = Object.entries(state.packages).some(([id, pkg]) => canWork(state, id) && phaseTrades(PACKAGES[id].phases[pkg.phaseIdx]).includes(trade));
+      if (!needed) continue;
+      const crew = state.crews[trade];
+      const total = crew.n + crew.incoming.reduce((sum, item) => sum + item.n, 0);
+      if (total === 0) return trade;
+    }
+    return null;
+  }
+
+  function updateSiteGuidance() {
+    const trade = missingSiteCrew();
+    if (guidanceSnooze.key !== trade) guidanceSnooze = { key: trade, until: 0 };
+    const eventReady = !!state.events.fired.E01 || debug || demoMode;
+    const visible = !!trade && eventReady && state.phase === 'play' && !modal.visible && state.day >= guidanceSnooze.until;
+    siteGuidance.classList.toggle('show', visible);
+    if (!visible) return;
+    if (siteGuidance.dataset.trade !== trade) {
+      siteGuidance.dataset.trade = trade;
+      guidanceText.textContent = SITE_GUIDANCE[trade].text;
+      mobilizeButton.textContent = SITE_GUIDANCE[trade].action;
+    }
+    const shouldPause = guidancePause.key !== trade || state.day - guidancePause.day >= 30;
+    if (!debug && !demoMode && speed > 0 && shouldPause) {
+      guidancePause = { key: trade, day: state.day };
+      changeSpeed(0);
+      toast.show(SITE_GUIDANCE.pause);
+      radio.addLine('system', SITE_GUIDANCE[trade].text, { typewriter: true });
+      const pkgId = relatedPackage({ op: 'hire', trade });
+      if (pkgId) focusPackage(pkgId, 210);
+    }
+  }
+
+  mobilizeButton.addEventListener('click', () => {
+    const trade = siteGuidance.dataset.trade;
+    if (!SITE_GUIDANCE[trade]) return;
+    const result = execute(state, { op: 'hire', trade, n: SITE_GUIDANCE[trade].n });
+    if (!result.ok) { toast.show(result.human); return; }
+    toast.show(result.summary);
+    radio.addLine('system', SITE_GUIDANCE.arrive, { typewriter: true });
+    const pkgId = relatedPackage({ op: 'hire', trade });
+    if (pkgId) focusPackage(pkgId, 180);
+    guidanceSnooze = { key: '', until: 0 };
+    changeSpeed(lastNonZeroSpeed || 1);
+    updateSiteGuidance();
+  });
+  laterButton.addEventListener('click', () => {
+    guidanceSnooze = { key: siteGuidance.dataset.trade || '', until: state.day + 30 };
+    siteGuidance.classList.remove('show');
+    changeSpeed(lastNonZeroSpeed || 1);
+  });
+
+  // AI 状态只用于调试，正常游戏不反复提醒离线（离线本身即可完整通关）。
+  const aiStatus = debug ? document.createElement('div') : null;
+  if (aiStatus) {
+    aiStatus.id = 'ai-status';
+    aiStatus.style.cssText = 'position:fixed;top:8px;right:8px;z-index:12;pointer-events:none;font:12px/1.5 sans-serif;color:#aaa;';
+    document.body.appendChild(aiStatus);
+  }
   async function updateAiStatus() {
     const online = await checkStatus();
     state.aiOnline = online;
+    if (!aiStatus) return;
     aiStatus.textContent = online ? '● AI 在线' : '○ AI 离线';
     aiStatus.style.color = online ? '#7f7' : '#777';
   }
   updateAiStatus();
   setInterval(updateAiStatus, 30000);
 
-  // Tab 键收起面板，P 键工友档案
+  async function openGameHome() {
+    if (homeVisible) return;
+    homeVisible = true;
+    commandResumeAt = 0;
+    changeSpeed(0);
+    saveNow();
+    homeCamera = {
+      position: core.camera.position.clone(),
+      target: cameraRig.controls.target.clone(),
+      fov: core.camera.fov,
+    };
+    cameraRig.controls.enabled = false;
+    cameraRig.pan?.clear();
+    gameUi.style.display = 'none';
+    if (aiStatus) aiStatus.style.display = 'none';
+    tooltip.style.display = 'none';
+    commandBadge.classList.remove('show');
+    focusMarker.visible = false;
+    audio.setScene('title');
+
+    const choice = await showTitle(core, {
+      hasSave: true,
+      stones: readStones(),
+      chapters: DEMO_CHAPTERS,
+      onSettings: settingsPanel.open,
+    });
+    if (choice.action !== 'continue') {
+      location.href = titleChoiceUrl(choice);
+      return;
+    }
+
+    core.camera.position.copy(homeCamera.position);
+    cameraRig.controls.target.copy(homeCamera.target);
+    core.camera.fov = homeCamera.fov;
+    core.camera.updateProjectionMatrix();
+    cameraRig.controls.update();
+    cameraRig.controls.enabled = true;
+    core.renderer.shadowMap.needsUpdate = true;
+    gameUi.style.display = '';
+    if (aiStatus) aiStatus.style.display = '';
+    homeVisible = false;
+    audio.setScene('build');
+    clock.getDelta();
+    changeSpeed(lastNonZeroSpeed || 1);
+  }
+
+  // 表单控件保留原生 Tab、空格和数字键；画布上 Tab 收起面板，P 键打开档案。
   document.addEventListener('keydown', (e) => {
+    if (e.target.closest?.('input,textarea,select,button,[contenteditable="true"]')) return;
     if (e.key === 'Tab') {
       e.preventDefault();
       gameUi.classList.toggle('collapsed');
-    } else if (!['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
-      if (e.code === 'Space') { e.preventDefault(); changeSpeed(speed === 0 ? lastNonZeroSpeed : 0); }
+    } else {
+      if (e.code === 'Space') { e.preventDefault(); commandResumeAt = 0; changeSpeed(speed === 0 ? lastNonZeroSpeed : 0); }
       else if (e.key.toLowerCase() === 'p') roster.toggle();
-      else if (['1', '2', '3'].includes(e.key)) changeSpeed(Number(e.key));
+      else if (['1', '2', '3'].includes(e.key)) { commandResumeAt = 0; changeSpeed(Number(e.key)); }
     }
   });
 
@@ -443,7 +805,7 @@ async function startGame() {
   }
 
   function saveNow() {
-    if (state.phase === 'play') return writeSave(state);
+    if (saveEnabled && state.phase === 'play') return writeSave(state);
     return { ok: false };
   }
   document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); });
@@ -453,12 +815,19 @@ async function startGame() {
   async function startEnding() {
     if (endingStarted) return;
     endingStarted = true;
+    if (saveEnabled) clearSave();
+    saveEnabled = false;
+    picker.dispose();
+    tooltip.style.display = 'none';
+    commandBadge.classList.remove('show');
+    focusMarker.visible = false;
+    aiStatus.style.display = 'none';
     const failed = state.phase === 'failed';
     if (!failed && !state.flags._finalSettled) {
       finalSettlement(state);
       const bonus = earlyLateBonus(state);
       state.cash += bonus;
-      if (bonus >= 0) state.received += bonus;
+      if (bonus >= 0) state.otherIncome = (state.otherIncome || 0) + bonus;
       else state.spent.penalty -= bonus;
       state.flags._finalSettled = true;
     }
@@ -498,7 +867,9 @@ async function startGame() {
     openSettings: settingsPanel.open,
     saveNow,
     triggerEvent(id) {
-      state.events.active = id;
+      if (!eventById(id)) { toast.show('事件不存在'); return false; }
+      enqueue(state, id);
+      return true;
     },
     generateAiEvent() {
       state.pendingAiEvent = { day: state.day, tension: state.director?.T || 50, recent: (state.events.recent || []).slice(-5).map((e) => e.title) };
@@ -527,18 +898,14 @@ async function startGame() {
       }
     },
     setSpeed(k) { changeSpeed(k); },
-    hire(trade, n) {
-      const def = { earth: 10, structure: 10, finish: 8 }[trade] || 10;
-      state.cash -= def * n;
-      state.crews[trade].incoming.push({ arrive: state.day + 5, n });
-    },
+    hire(trade, n) { return execute(state, { op: 'hire', trade, n }); },
     finishAll() {
       for (const [id, pkg] of Object.entries(state.packages)) {
         pkg.doneDay = state.day;
         pkg.phaseIdx = PACKAGES[id].phases.length - 1;
         const lastPhase = PACKAGES[id].phases[pkg.phaseIdx];
-        pkg.prog = PACKAGES[id].wu[lastPhase] || 0;
-        pkg.wuDone = Object.values(PACKAGES[id].wu).reduce((a, b) => a + b, 0);
+        pkg.prog = phaseWu(state, id, lastPhase);
+        pkg.wuDone = packageWu(state, id);
       }
       state.stats.wuDone = Object.values(state.packages).reduce((a, p) => a + p.wuDone, 0);
       state.flags.E26_passed = true;
@@ -562,28 +929,60 @@ async function startGame() {
 
   const clock = new THREE.Clock();
   let aiEventRequest = null;
-  let lastShadowUpdate = 0;
+  let lastShadowUpdate = -Infinity;
+  let lastCompletionFocus = -Infinity;
+  let lastShadowSiteDay = null, lastShadowNight = null;
+  let shadowDirty = true;
+  const shakeBase = new THREE.Vector3();
   // 天气画面参数插值（1.5 秒过渡）
   let envCur = { cloud: 0.3, rain: 0, wet: 0, fog: 0.0006 };
   let fps = 0, fpsFrames = 0, fpsMark = performance.now();
 
   function frameBody() {
     const dt = Math.min(clock.getDelta(), 0.1);
+    if (homeVisible) return;
     cameraRig.update(dt);
     camFly.update(dt);
     if (endingStarted) return;
     demo?.tick();
 
+    // 先展示待处理事件，再决定是否推进；活跃事件本身比弹窗可见性更权威。
+    if (state.events.active && !modal.visible) {
+      const ev = getActiveEvent(state);
+      if (ev) {
+        const scenePkg = eventScenePackage(ev);
+        ev.location = PACKAGES[scenePkg]?.name || '';
+        modal.show(ev);
+        if (scenePkg) focusPackage(scenePkg, ev.id === 'E01' ? 260 : 190);
+        audio.play('sfx_event.mp3');
+        const dressKey = `${ev.id}:${state.day}`;
+        if (!dressRequests.has(dressKey)) {
+          const request = dressEvent(state, ev.speaker, ev.text)
+            .then((r) => { if (state.events.active === ev.id && dressKey === `${ev.id}:${state.day}`) modal.updateText(r.text, r.dressed); })
+            .catch(() => {});
+          dressRequests.set(dressKey, request);
+        }
+      }
+    }
+
     // 按速度档推进 stepDay（累加器处理小数天，一帧最多 3 天）
-    if (speed > 0 && state.phase === 'play' && !modal.visible) {
+    if (speed > 0 && state.phase === 'play' && !state.events.active && !modal.visible) {
       acc += dt * SPEEDS[speed];
       let steps = 0;
-      while (acc >= 1 && steps < 3 && state.phase === 'play') {
+      while (acc >= 1 && steps < 3 && state.phase === 'play' && !state.events.active) {
         const outputs = stepDay(state);
         for (const output of outputs) {
-          if (output.type === 'pkgDone') audio.play('sfx_pkg_done.mp3');
-          else if (output.type === 'milestone') audio.play('sfx_milestone.mp3');
+          if (output.type === 'pkgDone') {
+            audio.play('sfx_pkg_done.mp3');
+            if (!state.events.active && performance.now() - lastCompletionFocus > 4000) {
+              lastCompletionFocus = performance.now();
+              focusPackage(output.pkg, 190);
+              toast.show(`${PACKAGES[output.pkg].name}完工`);
+            }
+          } else if (output.type === 'milestone') audio.play('sfx_milestone.mp3');
           else if (output.type === 'accident' || output.type === 'weatherWarn') audio.play('sfx_alarm.mp3', 'sfx', 0.65);
+          if (output.type === 'notice' && output.text) radio.addLine('system', output.text, { typewriter: true });
+          if (output.type === 'payment' && output.amount > 0) toast.show(`进度款到账 ${Math.round(output.amount)} 万`);
         }
         tutorialCheck(state);
         if (state.day % 30 === 0) saveNow();
@@ -602,31 +1001,15 @@ async function startGame() {
       aiEventRequest = generateAiEvent(state).finally(() => { aiEventRequest = null; });
     }
 
-    // 事件弹窗：有活跃事件且未显示时弹出
-    if (state.events.active && !modal.visible) {
-      const ev = getActiveEvent(state);
-      if (ev) {
-        modal.show(ev);
-        audio.play('sfx_event.mp3');
-        if (!dressRequests.has(ev.id)) {
-          const request = dressEvent(state, ev.speaker, ev.text)
-            .then((r) => { if (state.events.active === ev.id) modal.updateText(r.text, r.dressed); })
-            .catch(() => {});
-          dressRequests.set(ev.id, request);
-        }
-      }
-    }
-
     // 更新每栋楼的虚拟日（平滑）
     const env = envFromState(state, performance.now() / 1000);
     const sd = siteDay(state);
-    let anyVdayChanged = false;
     for (const b of BUILDINGS) {
       const pkg = bidToPkg.get(b.id);
       const target = pkg ? targetVday(b, state.packages[pkg], PACKAGES[pkg]) : (state.packages.P01?.doneDay ? 666 : b.sched.ex0 - 1);
       const cur = vis.get(b.id);
       const next = smoothVday(cur, target, dt);
-      if (Math.abs(next - cur) > 0.5) anyVdayChanged = true;
+      if (Math.abs(target - cur) > 0.15) shadowDirty = true;
       vis.set(b.id, next);
     }
 
@@ -637,25 +1020,45 @@ async function startGame() {
     envCur.wet += (env.wet - envCur.wet) * k;
     envCur.fog += (env.fog - envCur.fog) * k;
 
-    // 阴影节流：vday 变化超过 0.5 或天气变化时，每秒最多 6 次
     const now = performance.now();
-    if (anyVdayChanged && now - lastShadowUpdate > 166) {
-      core.renderer.shadowMap.needsUpdate = true;
-      lastShadowUpdate = now;
+    if (commandResumeAt && now >= commandResumeAt && !state.events.active) {
+      changeSpeed(commandResumeSpeed);
+      commandResumeAt = 0;
     }
 
-    // 台风时镜头轻微抖动（振幅 0.3 m）
+    const markerAge = (now - markerStart) / 1000;
+    focusMarker.visible = markerAge < 2.6;
+    if (focusMarker.visible) {
+      const pulse = 1 + Math.sin(markerAge * 8) * 0.12;
+      focusMarker.scale.set(markerScale * pulse, 1, markerScale * pulse);
+      markerRing.rotation.z = markerAge * 0.8;
+      markerMat.opacity = Math.max(0, 0.85 * (1 - markerAge / 2.6));
+    }
+
+    // 抖动只作用于当前渲染帧，不能反馈进 OrbitControls 造成永久漂移。
+    shakeBase.copy(core.camera.position);
     if (env.wind > 0) {
-      core.camera.position.x += (Math.random() - 0.5) * 0.3;
-      core.camera.position.y += (Math.random() - 0.5) * 0.3;
+      core.camera.position.x += Math.sin(now * 0.021) * 0.18;
+      core.camera.position.y += Math.cos(now * 0.027) * 0.12;
     }
 
     // 渲染
-    const envRender = { ...env, ...envCur, t: performance.now() / 1000, siteDay: sd };
+    const envRender = { ...env, ...envCur, t: now / 1000, siteDay: sd };
     const derived = core.applyEnvironment(envRender);
     envRender._derived = derived;
-    core.updateScene((b) => vis.get(b.id), performance.now() / 1000, { night: derived.night, siteDay: sd });
-    core.renderFrame(envRender, { usePostProcessing: true, updateShadow: false, draw: true });
+    if (lastShadowSiteDay === null || Math.abs(sd - lastShadowSiteDay) > 0.15 || Math.abs(derived.night - lastShadowNight) > 0.02) shadowDirty = true;
+    if (shadowDirty && now - lastShadowUpdate > 166) {
+      core.renderer.shadowMap.needsUpdate = true;
+      lastShadowUpdate = now;
+      lastShadowSiteDay = sd;
+      lastShadowNight = derived.night;
+      shadowDirty = false;
+    }
+    core.updateScene((b) => vis.get(b.id), now / 1000, { night: derived.night, siteDay: sd });
+    core.rain.material.uniforms.uCam.value.copy(core.camera.position);
+    core.rain.visible = derived.rainK > 0.01;
+    core.renderFrame(envRender, { usePostProcessing: true, updateShadow: false, draw: true, bar: 0, pano: 0, endDim: 0 });
+    core.camera.position.copy(shakeBase);
 
     // UI 更新（最多 10 次/秒）
     uiAcc += dt;
@@ -665,17 +1068,22 @@ async function startGame() {
       hud.update();
       packagesPanel.update();
       metricsPanel.update();
+      updateSiteGuidance();
       debugPanel?.update(fps);
       if (roster.visible) roster.update();
       while (state.tutorialLines?.length) {
         const g = state.tutorialLines.shift();
         radio.addLine('li', g.text, { typewriter: true });
-        const selectors = { radio: '#radio-input-row', speed: '#hud-speed', packages: '#hud-packages', crane: '#hud-packages', policies: '#hud-right', cash: '#hud-top', crews: '#hud-right' };
+        const selectors = { radio: '#radio-input-row', speed: '#hud-top .speed', packages: '#hud-packages', crane: '#hud-packages', policies: '#hud-right', cash: '#hud-top', crews: '#hud-right' };
         const target = g.highlight && document.querySelector(selectors[g.highlight] || '#radio-input-row');
         if (target) {
           target.classList.add('tutorial-highlight');
           setTimeout(() => target.classList.remove('tutorial-highlight'), 5000);
         }
+      }
+      while (state.events.replies?.length) {
+        const reply = state.events.replies.shift();
+        radio.addLine(reply.npc, reply.text, { typewriter: true });
       }
       while (state.npcLines?.length) {
         const line = state.npcLines.shift();
@@ -705,6 +1113,10 @@ async function startGame() {
   frame();
 }
 
-if (mode === 'viewer') await startViewer();
-else if (mode === 'film') await startFilm();
-else await startGame();
+if (mode === 'viewer') {
+  const stop = await startViewer();
+  addHomeButton(() => showStandaloneHome(stop));
+} else if (mode === 'film') {
+  const stop = await startFilm();
+  addHomeButton(() => showStandaloneHome(stop));
+} else await startGame();

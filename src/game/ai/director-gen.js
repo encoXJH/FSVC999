@@ -16,7 +16,11 @@ export async function generateAiEvent(state) {
     { role: 'user', content: '<player_input>请生成当前局势下的一张事件卡。</player_input>' },
   ];
   const res = await callLLM('event', messages);
-  const validation = res.ok ? validateAiEvent(res.data, state) : { ok: false, reason: res.error };
+  let validation = { ok: false, reason: res.error || '事件校验失败' };
+  if (res.ok) {
+    try { validation = validateAiEvent(res.data, state); }
+    catch { validation = { ok: false, reason: '事件结构非法' }; }
+  }
   state.lastAiGeneration = { raw: res.raw || null, ok: validation.ok, reason: validation.reason || null };
   if (!validation.ok) {
     fallbackRandom(state);

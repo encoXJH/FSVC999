@@ -3,6 +3,7 @@ import { CHATTER } from './data/text.js';
 import { NPCS } from './data/npcs.js';
 import { PACKAGES } from './data/packages.js';
 import { restoreRng } from './state.js';
+import { allocate } from './alloc.js';
 
 const ORAL_THRESHOLDS = [20, 50, 80];
 
@@ -54,10 +55,16 @@ export function npcLine(state) {
 function matches(state, cond) {
   const m = state.metrics;
   const w = state.weather.today.type;
-  const rain = state.weather.today.rain > 0 || ['light_rain', 'rain', 'storm', 'typhoon'].includes(w);
+  const rain = ['light_rain', 'heavy_rain', 'storm', 'typhoon'].includes(w);
   switch (cond) {
     case 'rain_continue': return rain && state.policies.rain === 'continue';
-    case 'crane_short': return Object.values(state.packages).some((p) => (p.craneNeed || 0) > (p.cranesAssigned || 0));
+    case 'crane_short': {
+      const assignments = allocate(state);
+      return Object.entries(state.packages).some(([id, p]) => {
+        const phase = PACKAGES[id].phases[p.phaseIdx];
+        return !p.doneDay && ['ST', 'TR'].includes(phase) && (PACKAGES[id].craneNeed || 0) > (assignments[id]?.cranes || 0);
+      });
+    }
     case 'crane_idle': return state.npcChatter.craneIdleDays >= 5;
     case 'morale_low': return m.morale < 40;
     case 'morale_high': return m.morale > 85;
@@ -73,7 +80,7 @@ function matches(state, cond) {
     case 'day_365': return state.day === 365;
     case 'day_600': return state.day >= 595 && state.day <= 605;
     case 'spring_back': return state.day === 351 || state.day === 706;
-    case 'quality_high': return m.quality + (m.qualityAdj || 0) >= 90;
+    case 'quality_high': return m.quality >= 90;
     case 'chen_sunny': return state.npcs.chen.aff >= 60 && w === 'sunny';
     case 'excellent_30d': return state.npcChatter.excellentDays >= 30;
     default: return false;
@@ -90,8 +97,9 @@ function phaseJustDone(state, phase) {
 
 function updateWatch(state) {
   const c = state.npcChatter;
-  const craneNeed = Object.values(state.packages).reduce((a, p) => a + (p.craneNeed || 0), 0);
-  c.craneIdleDays = state.cranes.n - craneNeed >= 3 ? c.craneIdleDays + 1 : 0;
+  const assignments = allocate(state);
+  const craneUsed = Object.values(assignments).reduce((sum, a) => sum + (a.cranes || 0), 0);
+  c.craneIdleDays = state.cranes.n - craneUsed >= 3 ? c.craneIdleDays + 1 : 0;
   c.excellentDays = state.policies.quality === 'excellent' ? c.excellentDays + 1 : 0;
   for (const [id, p] of Object.entries(state.packages)) c.pkgPhase[id] = p.phaseIdx;
 }

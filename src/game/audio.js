@@ -1,10 +1,7 @@
 import { PACKAGES } from './data/packages.js';
+import { speechProfile, pickVoice } from './data/voice.js';
 
 const MUSIC = Object.freeze({ title: 'bgm_title.mp3', build: 'bgm_build.mp3', tension: 'bgm_tension.mp3', ending: 'song_ending.mp3' });
-const VOICE = Object.freeze({
-  li: [0.9, 0.8], chen: [1.1, 1.0], fang: [1.05, 1.2],
-  huang: [0.85, 0.7], zhou: [1.0, 1.3], zheng: [0.95, 0.9],
-});
 
 export function createAudio(settings) {
   let ctx = null;
@@ -20,6 +17,34 @@ export function createAudio(settings) {
   const musicNodes = new Map();
   const ambientNodes = new Map();
   const lastPlay = new Map();
+  let activeUtterance = null;
+  let speechSource = null;
+  let speechGain = null;
+  let speechRequest = 0;
+  let serverTtsAvailable = null;
+  let voiceList = [];
+  let voicesWatched = false;
+  let lastSpeech = null;
+
+  function stopGeneratedSpeech() {
+    if (speechSource) {
+      try { speechSource.stop(); } catch { /* 已结束 */ }
+      speechSource.disconnect();
+      speechGain?.disconnect();
+      speechSource = null;
+      speechGain = null;
+    }
+  }
+
+  function refreshVoices() {
+    if (!window.speechSynthesis) return;
+    voiceList = window.speechSynthesis.getVoices?.() || [];
+    if (voicesWatched) return;
+    voicesWatched = true;
+    window.speechSynthesis.addEventListener?.('voiceschanged', () => {
+      voiceList = window.speechSynthesis.getVoices?.() || [];
+    });
+  }
 
   function warn() {
     if (warnCount > 0) return;
@@ -44,6 +69,15 @@ export function createAudio(settings) {
   }
   function applySettings(next) {
     settings = next;
+    if (!settings.speech || settings.master <= 0) {
+      speechRequest++;
+      activeUtterance = null;
+      stopGeneratedSpeech();
+      window.speechSynthesis?.cancel();
+    } else {
+      if (activeUtterance) activeUtterance.volume = settings.master;
+      if (speechGain) speechGain.gain.setTargetAtTime(settings.master, ctx.currentTime, 0.03);
+    }
     if (!ctx) return;
     master.gain.setTargetAtTime(settings.master, ctx.currentTime, 0.03);
     buses.music.gain.setTargetAtTime(settings.music, ctx.currentTime, 0.03);
@@ -130,7 +164,7 @@ export function createAudio(settings) {
       setTimeout(() => {
         try { old.source?.stop(); } catch { /* 已停止 */ }
         old.source?.disconnect(); old.gain?.disconnect();
-        musicNodes.delete(previous);
+        if (musicNodes.get(previous) === old) musicNodes.delete(previous);
       }, 2100);
     }
   }
@@ -162,16 +196,72 @@ export function createAudio(settings) {
     const scene = tense ? 'tension' : 'build';
     if (desiredMusic !== scene) { desiredMusic = scene; void updateMusic(); }
   }
-  function speak(speaker, text) {
-    if (!settings.speech || !window.speechSynthesis || !VOICE[speaker] || !text) return;
+  function speakBrowser(speaker, text, profile) {
+    if (!window.speechSynthesis) return;
+    refreshVoices();
+    stopGeneratedSpeech();
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = 'zh-CN';
-    [utter.rate, utter.pitch] = VOICE[speaker];
+    utter.rate = profile.rate;
+    utter.pitch = profile.pitch;
+    const voice = pickVoice(voiceList, speaker);
+    if (voice) utter.voice = voice;
     utter.volume = settings.master;
+    lastSpeech = { speaker, engine: 'browser', voice: voice?.name || '', rate: profile.rate, pitch: profile.pitch };
+    const finish = () => { if (activeUtterance === utter) activeUtterance = null; };
+    utter.onend = finish;
+    utter.onerror = finish;
     window.speechSynthesis.cancel();
+    activeUtterance = utter;
     window.speechSynthesis.speak(utter);
   }
 
+  async function speakOffline(speaker, text, profile, request) {
+    try {
+      const response = await window.fetch('/api/tts', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ speaker, text }),
+      });
+      if (!response.ok || String(response.headers.get('content-type')).includes('json')) throw new Error('tts_unavailable');
+      const data = await response.arrayBuffer();
+      if (request !== speechRequest || !ensure()) return;
+      const buffer = await ctx.decodeAudioData(data);
+      if (request !== speechRequest) return;
+      stopGeneratedSpeech();
+      window.speechSynthesis?.cancel();
+      const source = ctx.createBufferSource();
+      const gain = ctx.createGain();
+      source.buffer = buffer;
+      gain.gain.value = settings.master;
+      source.connect(gain).connect(buses.sfx);
+      speechSource = source;
+      speechGain = gain;
+      source.onended = () => {
+        if (speechSource === source) { source.disconnect(); gain.disconnect(); speechSource = null; speechGain = null; }
+      };
+      source.start();
+      serverTtsAvailable = true;
+      lastSpeech = { speaker, engine: 'piper-offline', voice: '参考音高与频谱匹配', rate: profile.rate, pitch: profile.pitch };
+    } catch {
+      serverTtsAvailable = false;
+      if (request === speechRequest) speakBrowser(speaker, text, profile);
+    }
+  }
+
+  function speak(speaker, text) {
+    const profile = speechProfile(speaker);
+    if (!settings.speech || settings.master <= 0 || !profile || !text) return;
+    const canOffline = serverTtsAvailable !== false && typeof window.fetch === 'function' && /^https?:$/.test(window.location?.protocol || '');
+    if (canOffline) {
+      const request = ++speechRequest;
+      void speakOffline(speaker, text, profile, request);
+    } else {
+      speechRequest++;
+      speakBrowser(speaker, text, profile);
+    }
+  }
+
+  refreshVoices();
   document.addEventListener('pointerdown', () => {
     if (!ensure()) return;
     void updateMusic();
@@ -184,7 +274,7 @@ export function createAudio(settings) {
         unlocked: !!ctx, state: ctx?.state || 'uninitialized', desiredMusic, currentMusic,
         musicNodes: musicNodes.size, ambientNodes: ambientNodes.size,
         music: [...musicNodes.keys()], ambient: [...ambientNodes.keys()],
-        loaded: [...buffers.keys()], warnCount,
+        loaded: [...buffers.keys()], warnCount, speech: lastSpeech,
         gains: ctx ? { master: master.gain.value, music: buses.music.gain.value, sfx: buses.sfx.gain.value } : null,
       };
     },

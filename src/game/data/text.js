@@ -12,6 +12,16 @@ export const TUTORIAL = Object.freeze([
   { id: 'G10', trigger: 'first_FA_wait', text: '主体验收要等 15 天，然后才轮到外装。装饰队要提前招，别让楼空等着。', highlight: 'crews' },
 ]);
 
+export const SITE_GUIDANCE = Object.freeze({
+  title: '工地正在等施工队伍',
+  pause: '已暂停时间：先让对应工种进场，校园才会真正开始生长。',
+  later: '暂不招募',
+  arrive: '队伍将在 5 天后进场，施工画面会随实际进度变化。',
+  earth: { text: '场地和基坑还空着。先招 2 个土方队，场平、开挖和室外工程才有施工力量。', action: '招 2 个土方队并继续', n: 2 },
+  structure: { text: '已有工作面可以施工，但结构队是 0。招募结构队后，基础、主体和网架才会逐步出现。', action: '招 4 个结构队并继续', n: 4 },
+  finish: { text: '已有楼宇进入外装阶段，但装饰队是 0。装饰队进场后，立面和室外收尾才会继续变化。', action: '招 4 个装饰队并继续', n: 4 },
+});
+
 export const CHATTER = Object.freeze([
   { cond: 'rain_continue', speaker: 'zhou', text: '雨天脚手架滑，大家慢一点！' },
   { cond: 'crane_short', speaker: 'chen', text: '经理，塔吊不够分啊，排队吊料都排到下午了。' },
@@ -150,6 +160,11 @@ export const ERROR_TEXT = Object.freeze({
   title: '出了点小问题',
   description: '本局进度已尝试自动保存。点击继续游戏，可以从当前画面接着玩。',
   button: '继续游戏',
+});
+
+export const FILM_TEXT = Object.freeze({
+  soundOn: '开启原声',
+  soundOff: '静音',
 });
 
 export const BANNED = Object.freeze(['傻逼', '草泥马', '妈的', '他妈的']);

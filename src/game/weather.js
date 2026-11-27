@@ -13,8 +13,18 @@ function scriptOverride(day) {
   return null;
 }
 
-// 根据 (seed, day) 生成天气
-export function weatherFor(seed, day) {
+function eventOverride(overrides, day) {
+  for (let i = (overrides?.length || 0) - 1; i >= 0; i--) {
+    const item = overrides[i];
+    if (item.until >= day && WEATHER[item.type]) return item;
+  }
+  return null;
+}
+
+// 根据 (seed, day) 生成天气；事件覆盖优先于气候和剧本天气。
+export function weatherFor(seed, day, overrides = []) {
+  const override = eventOverride(overrides, day);
+  if (override) return { type: override.type, temp: tempFor(seed, day, override.type) };
   const script = scriptOverride(day);
   if (script?.type) {
     return { type: script.type, temp: tempFor(seed, day, script.type) };
@@ -81,13 +91,13 @@ function tempFor(seed, day, type) {
 }
 
 // 3 天预报：每天 20% 概率显示成相邻天气类型；台风永远准确
-export function forecast(seed, day, n = 3) {
+export function forecast(seed, day, n = 3, overrides = []) {
   const result = [];
   for (let i = 1; i <= n; i++) {
-    const actual = weatherFor(seed, day + i);
+    const actual = weatherFor(seed, day + i, overrides);
     const script = scriptOverride(day + i);
     // 台风预警：剧本里 forecast=typhoon 的日子，预报必须是 typhoon
-    if (script?.forecast === 'typhoon') {
+    if (script?.forecast === 'typhoon' && !eventOverride(overrides, day + i)) {
       result.push({ type: 'typhoon', temp: actual.temp });
       continue;
     }
@@ -122,10 +132,10 @@ function neighborTypes(type) {
 }
 
 // 台风预警：未来 3 天内有台风（实际天气，不含 forecast 日）时，产出 weatherWarn
-export function typhoonWarn(seed, day) {
+export function typhoonWarn(seed, day, overrides = []) {
   for (let i = 1; i <= 3; i++) {
     const script = scriptOverride(day + i);
-    if (script?.type === 'typhoon') {
+    if (script?.type === 'typhoon' && weatherFor(seed, day + i, overrides).type === 'typhoon') {
       return { type: 'weatherWarn', weather: 'typhoon', day: day + i };
     }
   }

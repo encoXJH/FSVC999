@@ -45,7 +45,7 @@ export function createState(seed = 20230301, playerName = '林经理') {
     version: 1, seed, rng: { s: seed >>> 0 },
     day: 1, playerName,
     phase: 'play',              // play | event | ending | failed
-    cash, wagesOwed: 0, wagesOwedDays: 0, contract, received: prepay,
+    cash, wagesOwed: 0, wagesOwedDays: 0, contract, received: prepay, otherIncome: 0,
     spent: { material: 0, labor: 0, equip: 0, overhead: 0, policy: 0, event: 0, penalty: 0, interest: 0 },
     crews, cranes: { n: 0, incoming: [] },
     policies,
@@ -63,7 +63,12 @@ export function createState(seed = 20230301, playerName = '林经理') {
     npcs,
     flags: {},
     mods: [],
-    events: { queue: [], active: null, fired: {}, lastDay: 0, lastRandomDay: 0, lastAiDay: 0, cooldown: {} },
+    events: {
+      queue: [], queueContexts: {}, active: null, activeText: null, activeSpeaker: null,
+      activeOptions: null, activeEffects: null, activeReply: null, activePkg: null,
+      fired: {}, fireCounts: {}, lastChoices: {}, customEvents: {},
+      lastDay: 0, lastRandomDay: 0, lastAiDay: 0, cooldown: {}, rainStreak: 0, weatherDay: 0,
+    },
     accidents: { light: 0, severe: 0, major: 0, log: [] },
     stats: { radioTotal: 0, radioValid: 0, nightDays: 0, nightAccidentFree: true, minCash: cash, typhoonDamage: 0, rainDays: 0, crewPeak: 0, cranePeak: 0, wuDone: 0 },
     facts: [],
