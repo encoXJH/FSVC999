@@ -13,6 +13,7 @@ const PROFILES = Object.freeze({
   fang:  { rate: 0.95, pitch: 1.05, gender: 'female' }, // 阿芳：唯一女性角色
   huang: { rate: 0.76, pitch: 0.62, gender: 'male' },   // 黄师傅：最低最缓
   zhou:  { rate: 0.92, pitch: 0.86, gender: 'male' },   // 小周：年轻、急促一点
+  qian:  { rate: 0.98, pitch: 0.91, gender: 'male' },
   zheng: { rate: 0.84, pitch: 0.74, gender: 'male' },   // 郑处长：克制、压得住
 });
 

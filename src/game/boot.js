@@ -364,7 +364,8 @@ async function startGame() {
   saveGuard = () => saveEnabled;
   let tutorialEnabled = !debug && !demoMode;
   const settings = loadSettings();
-  let scenePrepared = false;
+  let scenePrepared = false, appliedQuality;
+  let aiSetting = settings.aiMode;
   const scene = prepareGameScene().then(() => { scenePrepared = true; setQuality(settings.quality); });
   void scene.catch(() => {}); // 标题的视频与按钮仍可使用；进游戏时再显示加载错误。
   setAiMode(settings.aiMode);
@@ -374,9 +375,12 @@ async function startGame() {
     onChange(current) {
       saveSettings(current);
       audio.applySettings(current);
-      if (scenePrepared) setQuality(current.quality);
-      setAiMode(current.aiMode);
-      if (state) void updateAiStatus();
+      if (scenePrepared && current.quality !== appliedQuality) setQuality(current.quality);
+      if (current.aiMode !== aiSetting) {
+        aiSetting = current.aiMode;
+        setAiMode(current.aiMode);
+        if (state) void updateAiStatus();
+      }
       if (state?.tutorial) state.tutorial.enabled = !current.skipTutorial;
     },
     onClear() { saveEnabled = false; clearSave(); },
@@ -400,6 +404,7 @@ async function startGame() {
         saveError,
         chapters: DEMO_CHAPTERS,
         onSettings: settingsPanel.open,
+        onFilmChange: audio.setFilmActive,
       });
     }
     if (['film', 'viewer'].includes(choice.action)) {
@@ -528,6 +533,7 @@ async function startGame() {
 
   // 画质档位
   function setQuality(q) {
+    appliedQuality = q;
     const sizes = { high: 4096, mid: 2048, low: 1024 };
     const size = sizes[q] || 2048;
     core.sun.shadow.mapSize.set(size, size);
@@ -596,6 +602,7 @@ async function startGame() {
   function chooseEvent(eventId, key, speech = '') {
     const r = applyChoice(state, eventId, key, speech);
     if (r.ok) {
+      audio.stopSpeech('event');
       // 弹出角色回话
       if (r.reply) radio.addLine(r.reply.npc, r.reply.text, { typewriter: true });
       // 显示事件结算效果（toast 摘要）
@@ -616,6 +623,7 @@ async function startGame() {
     // 发送时自动暂停；连续对讲时先结束上一段施工推进。
     if (commandResumeAt) { changeSpeed(commandResumeSpeed); commandResumeAt = 0; }
     const prevSpeed = speed;
+    const prevEvent = state.events.active;
     const waitingTrade = prevSpeed === 0 && siteGuidance.classList.contains('show') ? siteGuidance.dataset.trade : null;
     let arrivalDay = null;
     let requestedSpeed = null, advanceAfterCommand = false;
@@ -640,8 +648,11 @@ async function startGame() {
         const pkgId = resourceAction ? relatedPackage(resourceAction) : null;
         if (pkgId) focusPackage(pkgId);
       }
+      if (prevEvent && state.events.active !== prevEvent && result.actions.some((action) => action.op === 'answer_event')) {
+        audio.stopSpeech('event');
+        modal.hide();
+      }
       radio.addLine(result.speaker, result.text, { typewriter: true });
-      if (result.actions.some((action) => action.op === 'answer_event') && !state.events.active) modal.hide();
       if (result.valid) state.stats.radioValid++;
       if (waitingTrade && state.crews[waitingTrade].incoming.length) {
         arrivalDay = Math.min(...state.crews[waitingTrade].incoming.map((team) => team.arrive));
@@ -785,6 +796,7 @@ async function startGame() {
     tooltip.style.display = 'none';
     commandBadge.classList.remove('show');
     focusMarker.visible = false;
+    audio.stopSpeech();
     audio.setScene('title');
 
     const choice = await showTitle({
@@ -793,6 +805,7 @@ async function startGame() {
       stones: readStones(),
       chapters: DEMO_CHAPTERS,
       onSettings: settingsPanel.open,
+      onFilmChange: audio.setFilmActive,
     });
     if (choice.action !== 'continue') {
       location.href = titleChoiceUrl(choice);
@@ -1013,6 +1026,7 @@ async function startGame() {
         const scenePkg = eventScenePackage(ev);
         ev.location = PACKAGES[scenePkg]?.name || '';
         modal.show(ev);
+        audio.speak(ev.speaker, ev.text, { queue: true, channel: 'event' });
         if (scenePkg) focusPackage(scenePkg, ev.id === 'E01' ? 260 : 190);
         audio.play('sfx_event.mp3');
         const dressKey = `${ev.id}:${state.day}`;

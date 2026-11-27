@@ -40,7 +40,7 @@ const REFERENCE_DIR = resolve(ROOT, ENV.TTS_REFERENCE_DIR ?? 'voice-local');
 const REFERENCE_SCRIPT = join(ROOT, 'scripts/tts-reference.py');
 const REFERENCE_MODEL = join(REFERENCE_DIR, 'sherpa-onnx-zipvoice-distill-int8-zh-en-emilia');
 const REFERENCE_FILES = ['encoder.int8.onnx', 'decoder.int8.onnx', 'tokens.txt', 'lexicon.txt', 'espeak-ng-data', 'vocos_24khz.onnx'];
-const REFERENCE_SPEED = { li: 0.96, chen: 1.02, fang: 0.96, huang: 0.91, zhou: 1.07, zheng: 0.94 };
+const REFERENCE_SPEED = { li: 0.96, chen: 1.02, fang: 0.96, huang: 0.91, zhou: 1.07, zheng: 0.94, qian: 1.03 };
 const TTS_PROFILES = Object.freeze({
   li: { pitch: 1.175, length: 1.10 },
   chen: { pitch: 1.22, length: 1.02 },
@@ -48,6 +48,7 @@ const TTS_PROFILES = Object.freeze({
   huang: { pitch: 1.10, length: 1.18 },
   zhou: { pitch: 1.24, length: 1.02 },
   zheng: { pitch: 1.17, length: 1.10 },
+  qian: { pitch: 1.21, length: 1.00 },
 });
 const TTS_EQ = 'entry(100,5.3);entry(250,2.4);entry(500,-4.2);entry(1000,4.7);entry(2000,3.7);entry(4000,-4.7);entry(8000,6.0)';
 let ttsQueue = Promise.resolve();

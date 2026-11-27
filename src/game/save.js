@@ -7,7 +7,7 @@ export const SETTINGS_KEY = 'campus999.settings';
 export const STONES_KEY = 'campus999.stones';
 export const SAVE_VERSION = 1;
 export const DEFAULT_SETTINGS = Object.freeze({
-  quality: 'mid', master: 1, music: 0.7, sfx: 0.8,
+  quality: 'mid', master: 1, music: 0.7, sfx: 0.8, voice: 0.8,
   aiMode: 'auto', speech: false, skipTutorial: false,
 });
 
@@ -108,7 +108,7 @@ export function loadSettings(storage = globalThis.localStorage) {
   const settings = { ...DEFAULT_SETTINGS, ...(saved && typeof saved === 'object' ? saved : {}) };
   if (!['high', 'mid', 'low'].includes(settings.quality)) settings.quality = DEFAULT_SETTINGS.quality;
   if (!['auto', 'offline'].includes(settings.aiMode)) settings.aiMode = DEFAULT_SETTINGS.aiMode;
-  for (const key of ['master', 'music', 'sfx']) {
+  for (const key of ['master', 'music', 'sfx', 'voice']) {
     settings[key] = Number.isFinite(settings[key]) ? Math.max(0, Math.min(1, settings[key])) : DEFAULT_SETTINGS[key];
   }
   settings.speech = settings.speech === true;

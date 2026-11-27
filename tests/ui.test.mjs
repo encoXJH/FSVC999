@@ -8,6 +8,7 @@ import { showCredits } from '../src/game/ui/credits.js';
 import { createMetricsPanel } from '../src/game/ui/metrics.js';
 import { createAudio } from '../src/game/audio.js';
 import { createModal } from '../src/game/ui/modal.js';
+import { attachTitleFilm } from '../src/game/ui/title-film.js';
 
 class FakeEventTarget {
   constructor() { this.listeners = new Map(); }
@@ -140,6 +141,7 @@ class FakeElement extends FakeEventTarget {
   }
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
   setAttribute(name, value) { setAttribute(this, name, value); }
+  removeAttribute(name) { this.attributes.delete(name); }
   getAttribute(name) {
     if (this.attributes.has(name)) return this.attributes.get(name);
     if (name.startsWith('data-')) {
@@ -358,6 +360,66 @@ test('总音量同步当前朗读，静音和关闭朗读立即取消', (t) => {
   assert.equal(cancels, 5);
   audio.speak('li', '关闭后不读');
   assert.equal(spoken.length, 3);
+});
+
+test('角色语音有独立音量、串行播放，关闭事件时不会丢掉待播回话', (t) => {
+  const spoken = [];
+  let canceled = 0;
+  installDom(t, { speechSynthesis: { speak: (utter) => spoken.push(utter), cancel: () => { canceled++; } } });
+  setGlobal(t, 'SpeechSynthesisUtterance', class { constructor(text) { this.text = text; } });
+  const settings = { master: 0.8, voice: 0.5, music: 0, sfx: 0, speech: true };
+  const audio = createAudio(settings);
+  audio.speak('zheng', '开工事件', { queue: true, channel: 'event' });
+  audio.speak('li', '第一条回话', { queue: true });
+  audio.speak('fang', '第二条回话', { queue: true });
+  assert.deepEqual(spoken.map((utter) => utter.text), ['开工事件']);
+  assert.equal(spoken[0].volume, 0.4);
+  assert.equal(audio.getDebug().speechPending, 2);
+  audio.applySettings({ ...settings, voice: 0.25, sfx: 1 });
+  assert.equal(spoken[0].volume, 0.2);
+  audio.stopSpeech('event');
+  assert.equal(canceled, 1);
+  assert.equal(spoken[1].text, '第一条回话');
+  spoken[0].onend(); // 被取消的旧语音回调不能提前推进队列。
+  assert.equal(spoken.length, 2);
+  spoken[1].onend();
+  assert.equal(spoken[2].text, '第二条回话');
+  assert.equal(spoken[2].volume, 0.2);
+  audio.speak('li', '不该播放的排队语音', { queue: true });
+  audio.applySettings({ ...settings, voice: 0 });
+  assert.equal(canceled, 2);
+  assert.equal(audio.getDebug().speechPending, 0);
+  spoken[2].onend();
+  assert.equal(spoken.length, 3);
+});
+
+test('标题原片共用视频，从头有声播放，退出后静音并恢复菜单', async (t) => {
+  const { root } = installDom(t);
+  const content = document.createElement('section');
+  const video = document.createElement('video');
+  const trigger = document.createElement('button');
+  root.append(content, video);
+  let focused = false, paused = false, resumed = false;
+  trigger.focus = () => { focused = true; };
+  video.currentTime = 14;
+  video.loop = video.muted = true;
+  video.pause = () => { paused = true; };
+  let played;
+  video.play = () => { played = { muted: video.muted, time: video.currentTime, loop: video.loop }; return Promise.resolve(); };
+  const changes = [];
+  const film = attachTitleFilm({ overlay: root, content, video, onChange: (active) => changes.push(active), resumeBackground: () => { resumed = true; } });
+  film.open(trigger);
+  assert.deepEqual(played, { muted: false, time: 0, loop: false });
+  assert.equal(video.controls, true);
+  assert.equal(content.inert, true);
+  assert.equal(root.getAttribute('role'), 'dialog');
+  document.dispatchEvent({ type: 'keydown', key: 'Escape', stopImmediatePropagation() {} });
+  assert.equal(document.listenerCount('keydown'), 0);
+  assert.equal(video.muted, true);
+  assert.equal(video.controls, false);
+  assert.equal(content.inert, false);
+  assert.ok(paused && resumed && focused);
+  assert.deepEqual(changes, [true, false]);
 });
 
 test('UI 的 innerHTML 仅为无插值静态模板，动态文本安全写入', async () => {

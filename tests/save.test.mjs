@@ -47,6 +47,7 @@ test('设置立即序列化，损坏或越界值回退', () => {
   const settings = loadSettings(storage);
   settings.quality = 'low';
   settings.master = 0.35;
+  settings.voice = 0.25;
   settings.aiMode = 'offline';
   settings.skipTutorial = true;
   assert.equal(saveSettings(settings, storage).ok, true);
@@ -58,5 +59,8 @@ test('设置立即序列化，损坏或越界值回退', () => {
   assert.equal(safe.quality, 'mid');
   assert.equal(safe.master, 1);
   assert.equal(safe.music, 0);
+  assert.equal(safe.voice, 0.8); // 没有语音音量字段的旧设置。
+  storage.setItem(SETTINGS_KEY, JSON.stringify({ voice: -1 }));
+  assert.equal(loadSettings(storage).voice, 0);
   assert.equal(safe.aiMode, 'auto');
 });

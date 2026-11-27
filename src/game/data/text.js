@@ -176,7 +176,16 @@ export const ERROR_TEXT = Object.freeze({
   button: '继续游戏',
 });
 
+export const VOICE_SETTINGS_TEXT = Object.freeze({ level: '角色语音', enabled: '自动朗读角色回话及事件' });
+
 export const FILM_TEXT = Object.freeze({
+  watch: '观看原片',
+  back: '← 返回主页',
+  loading: '正在缓冲原片…',
+  play: '播放原声',
+  playPrompt: '点一下继续播放。',
+  unavailable: '视频暂时无法播放。',
+  liveFallback: '改用实时影片',
   soundOn: '开启原声',
   soundOff: '静音',
 });

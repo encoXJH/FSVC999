@@ -119,7 +119,6 @@ export function createRadio(root, state, onSend, onAvatar, audio = null) {
         audio?.play('sfx_type.mp3', 'sfx', 0.25);
         if (i >= text.length) clearInterval(timer);
       }, 30);
-      audio?.speak(speaker, text);
     } else {
       const contentEl = document.createElement('span');
       contentEl.textContent = text;
@@ -128,6 +127,7 @@ export function createRadio(root, state, onSend, onAvatar, audio = null) {
     line.appendChild(avatar);
     line.appendChild(textEl);
     logEl.appendChild(line);
+    audio?.speak(speaker, text, { queue: true });
     logEl.scrollTop = logEl.scrollHeight;
     // 最多保留 50 条
     while (logEl.children.length > 50) logEl.firstChild.remove();

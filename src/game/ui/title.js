@@ -1,8 +1,9 @@
 // src/game/ui/title.js — 标题画面（本地视频背景，失败时回退实时 3D）
-import { START_TEXT } from '../data/text.js';
+import { FILM_TEXT, START_TEXT } from '../data/text.js';
+import { attachTitleFilm } from './title-film.js';
 const TITLE_VIDEO = '/assets/game/video/home.mp4';
 
-export function showTitle({ hasSave = false, shouldConfirmNew = () => hasSave, stones = [], saveError = '', chapters = [], onSettings, whenSceneReady } = {}) {
+export function showTitle({ hasSave = false, shouldConfirmNew = () => hasSave, stones = [], saveError = '', chapters = [], onSettings, onFilmChange, whenSceneReady } = {}) {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.id = 'title-screen';
@@ -72,7 +73,14 @@ export function showTitle({ hasSave = false, shouldConfirmNew = () => hasSave, s
       button.style.padding = '8px 16px';
       chapterList.appendChild(button);
     }
-    addButton('观看原片', () => finish({ action: 'film' }));
+    const film = attachTitleFilm({ overlay, content, video, onChange: onFilmChange,
+      onFallback: () => finish({ action: 'film' }),
+      resumeBackground: () => { video.play().then(useVideo).catch(startFallback); },
+    });
+    addButton(FILM_TEXT.watch, (event) => {
+      running = false;
+      film.open(event.currentTarget);
+    });
     addButton('探探学校', () => finish({ action: 'viewer' }));
 
     document.body.appendChild(overlay);
@@ -92,11 +100,11 @@ export function showTitle({ hasSave = false, shouldConfirmNew = () => hasSave, s
       requestAnimationFrame(frame);
     }
     function startFallback() {
-      if (closed || running || videoPlaying || fallbackRequested) return;
+      if (closed || running || videoPlaying || fallbackRequested || film.active) return;
       fallbackRequested = true;
       Promise.resolve(whenSceneReady).then(() => {
         fallbackRequested = false;
-        if (closed || videoPlaying) return;
+        if (closed || videoPlaying || film.active) return;
         overlay.classList.remove('title-poster');
         running = true;
         start = performance.now();

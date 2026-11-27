@@ -1,3 +1,5 @@
+import { VOICE_SETTINGS_TEXT } from '../data/text.js';
+
 export function createSettings(settings, { onChange, onClear } = {}) {
   const mask = document.createElement('div');
   mask.id = 'settings-mask';
@@ -73,8 +75,9 @@ export function createSettings(settings, { onChange, onClear } = {}) {
   range('总音量', 'master');
   range('音乐', 'music');
   range('音效', 'sfx');
+  range(VOICE_SETTINGS_TEXT.level, 'voice');
   select('AI 模式', 'aiMode', [['auto', '自动'], ['offline', '强制离线']]);
-  toggle('朗读角色回话', 'speech');
+  toggle(VOICE_SETTINGS_TEXT.enabled, 'speech');
   toggle('跳过教程', 'skipTutorial');
 
   const clear = document.createElement('button');
