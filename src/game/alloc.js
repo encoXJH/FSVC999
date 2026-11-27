@@ -32,6 +32,19 @@ export function phaseTrades(phase) {
   return phase === 'OUT' ? ['earth', 'finish'] : [PHASES[phase]?.trade].filter(Boolean);
 }
 
+// 室外阶段是任选工种，不是要求两种队伍同时到场。
+export function missingWorkTrade(state) {
+  for (const [id, pkg] of Object.entries(state.packages)) {
+    if (!canWork(state, id)) continue;
+    const trades = phaseTrades(PACKAGES[id].phases[pkg.phaseIdx]);
+    if (trades.length && !trades.some((trade) => {
+      const crew = state.crews[trade];
+      return crew.n > 0 || crew.incoming.some((team) => team.n > 0);
+    })) return trades[0];
+  }
+  return null;
+}
+
 // 分配队伍和塔吊
 // 返回 { assignments: { pkgId: { earth: n, structure: n, finish: n, cranes: n } } }
 export function allocate(state) {

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { createState } from '../src/game/state.js';
+import { createHud } from '../src/game/ui/hud.js';
+import { packageWu } from '../src/game/effects.js';
 import { createRoster } from '../src/game/ui/roster.js';
 import { createRadio } from '../src/game/ui/radio.js';
 import { showCredits } from '../src/game/ui/credits.js';
@@ -366,6 +368,21 @@ test('剧情对讲的调度定位按钮保留在台词旁并可重复点击', (t
   button.click();
   button.click();
   assert.equal(calls, 2);
+});
+
+test('顶栏不把未完工的整体进度提前显示成 100%', (t) => {
+  const { root } = installDom(t);
+  const state = createState(1);
+  const ids = Object.keys(state.packages);
+  for (const id of ids) state.packages[id].doneDay = id === 'P16' ? null : 917;
+  state.stats.wuDone = ids.reduce((sum, id) => sum + packageWu(state, id), 0) - 1;
+  const hud = createHud(root, state, () => {});
+  hud.update();
+  assert.equal(root.querySelector('.progress').textContent, '总进度 99%');
+  state.packages.P16.doneDay = 918;
+  state.stats.wuDone++;
+  hud.update();
+  assert.equal(root.querySelector('.progress').textContent, '总进度 100%');
 });
 
 test('总音量同步当前朗读，静音和关闭朗读立即取消', (t) => {

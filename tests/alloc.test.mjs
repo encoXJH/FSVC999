@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createState } from '../src/game/state.js';
 import { PACKAGES } from '../src/game/data/packages.js';
-import { allocate, canWork, craneCoeff } from '../src/game/alloc.js';
+import { allocate, canWork, craneCoeff, missingWorkTrade } from '../src/game/alloc.js';
 
 test('respects work face cap', () => {
   const state = createState(1);
@@ -61,6 +61,33 @@ test('OUT uses finish crews when no earth crew is available', () => {
   const a = allocate(state);
   assert.equal(a.P15?.earth || 0, 0);
   assert.equal(a.P15?.finish, 3);
+});
+
+test('室外收尾已有土方或装饰队时不提示必须再招另一种工种', () => {
+  const state = createState(1);
+  state.day = 918;
+  for (const [id, pkg] of Object.entries(state.packages)) pkg.doneDay = id === 'P16' ? null : 917;
+  state.flags.E21_done = true;
+  assert.ok(canWork(state, 'P16'));
+  assert.equal(missingWorkTrade(state), 'earth');
+  state.crews.earth.n = 4;
+  assert.equal(missingWorkTrade(state), null);
+  state.crews.earth.n = 0;
+  state.crews.finish.incoming.push({ n: 4, arrive: 922 });
+  assert.equal(missingWorkTrade(state), null);
+  state.crews.finish.incoming.length = 0;
+  state.crews.finish.n = 4;
+  assert.equal(missingWorkTrade(state), null);
+});
+
+test('外装真正缺装饰队时仍保留招募提示', () => {
+  const state = createState(2);
+  state.day = 918;
+  for (const [id, pkg] of Object.entries(state.packages)) pkg.doneDay = id === 'P02' ? null : 917;
+  state.packages.P02.phaseIdx = PACKAGES.P02.phases.indexOf('FA');
+  state.crews.earth.n = 4;
+  assert.ok(canWork(state, 'P02'));
+  assert.equal(missingWorkTrade(state), 'finish');
 });
 
 test('cranes allocated to ST phase by need', () => {

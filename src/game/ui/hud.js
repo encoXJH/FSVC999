@@ -67,10 +67,11 @@ export function createHud(root, state, onSpeed, { onSettings, onHome } = {}) {
     if (lastCash !== null && cash !== lastCash) flashCash(cash - lastCash);
     lastCash = cash;
     // 总进度 = 已完成 WU / 总 WU
-    let done = 0, total = 0;
-    for (const id of Object.keys(PACKAGES)) total += packageWu(state, id);
-    done = state.stats.wuDone;
-    setText(progressEl, 'progress', `总进度 ${Math.round(done / total * 100)}%`);
+    const ids = Object.keys(PACKAGES);
+    const total = ids.reduce((sum, id) => sum + packageWu(state, id), 0);
+    const complete = ids.every((id) => state.packages[id].doneDay);
+    const percent = complete ? 100 : Math.min(99, Math.round(state.stats.wuDone / total * 100));
+    setText(progressEl, 'progress', `总进度 ${percent}%`);
   }
 
   return { update, setSpeed };

@@ -39,7 +39,7 @@ import { ERROR_TEXT, FILM_TEXT } from './data/text.js';
 import { createDemo, DEMO_CHAPTERS } from './demo.js';
 import { createDebugPanel } from './ui/debug.js';
 import { phaseWu, packageWu } from './effects.js';
-import { canWork, phaseTrades } from './alloc.js';
+import { missingWorkTrade } from './alloc.js';
 import { COMPACT_PANEL_TEXT, DISPATCH_TEXT, SITE_GUIDANCE, START_TEXT } from './data/text.js';
 
 const q = new URLSearchParams(location.search);
@@ -239,6 +239,7 @@ async function startFilm() {
     e.preventDefault();
   };
   window.addEventListener('resize', onResize);
+  onResize();
   window.addEventListener('keydown', onKeydown);
 
   function frame(now) {
@@ -340,10 +341,12 @@ async function prepareGameScene() {
   await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
   await core.init();
   await core.initSurroundings();
-  window.addEventListener('resize', () => {
+  const onResize = () => {
     core.resize();
     core.renderer.shadowMap.needsUpdate = true;
-  });
+  };
+  window.addEventListener('resize', onResize);
+  onResize(); // 加载资源期间可能已经有过一次窗口缩放。
   // 先在加载页预热倒带会经过的施工阶段，避免播放中首次编译造成数秒停顿。
   document.getElementById('loadText').textContent = '预热施工画面…';
   document.getElementById('loadBar').style.width = '94%';
@@ -723,20 +726,9 @@ async function startGame() {
   let guidanceSnooze = { key: '', until: 0 };
   let guidancePause = { key: '', day: -Infinity };
 
-  function missingSiteCrew() {
-    for (const trade of ['earth', 'structure', 'finish']) {
-      const needed = Object.entries(state.packages).some(([id, pkg]) => canWork(state, id) && phaseTrades(PACKAGES[id].phases[pkg.phaseIdx]).includes(trade));
-      if (!needed) continue;
-      const crew = state.crews[trade];
-      const total = crew.n + crew.incoming.reduce((sum, item) => sum + item.n, 0);
-      if (total === 0) return trade;
-    }
-    return null;
-  }
-
   function updateSiteGuidance() {
     if (state.tutorial.fastStart === true) return;
-    const trade = missingSiteCrew();
+    const trade = missingWorkTrade(state);
     if (guidanceSnooze.key !== trade) guidanceSnooze = { key: trade, until: 0 };
     const eventReady = !!state.events.fired.E01 || debug || demoMode;
     const visible = !!trade && eventReady && state.phase === 'play' && !modal.visible && state.day >= guidanceSnooze.until;

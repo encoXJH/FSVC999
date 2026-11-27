@@ -390,7 +390,11 @@ window.renderAt = renderAt;
 window.TL = TL;
 window.sceneReady = () => viewerReady || (ready && !!trees);
 
+let viewWidth = W, viewHeight = H;
 function resize(w = window.innerWidth, h = window.innerHeight) {
+  if (w <= 0 || h <= 0 || (w === viewWidth && h === viewHeight)) return;
+  viewWidth = w;
+  viewHeight = h;
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   renderer.setSize(w, h);
@@ -438,6 +442,7 @@ async function startViewer() {
     needsRender = true;
   };
   window.addEventListener('resize', onResize);
+  onResize();
   function animate() {
     if (!running) return;
     const dt = Math.min(clock.getDelta(), 0.1);
