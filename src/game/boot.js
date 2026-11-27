@@ -17,6 +17,7 @@ import { createRadio } from './ui/radio.js';
 import { createRoster } from './ui/roster.js';
 import { createModal } from './ui/modal.js';
 import { createToast } from './ui/toast.js';
+import { createViewerTools } from './ui/viewer.js';
 import { radio as aiRadio } from './ai/radio.js';
 import { checkStatus, isOnline, setAiMode } from './ai/llm.js';
 import { dressEvent } from './ai/dress.js';
@@ -1192,8 +1193,9 @@ async function startGame() {
 }
 
 if (mode === 'viewer') {
-  const stop = await startViewer();
-  addHomeButton(() => showStandaloneHome(stop));
+  const viewer = await startViewer();
+  const removeTools = createViewerTools(viewer.setWeather);
+  addHomeButton(() => showStandaloneHome(() => { removeTools(); viewer.stop(); }));
 } else if (mode === 'film') {
   const stop = await startFilm();
   addHomeButton(() => showStandaloneHome(stop));

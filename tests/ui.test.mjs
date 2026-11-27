@@ -8,6 +8,7 @@ import { createRoster } from '../src/game/ui/roster.js';
 import { createRadio } from '../src/game/ui/radio.js';
 import { showCredits } from '../src/game/ui/credits.js';
 import { createMetricsPanel } from '../src/game/ui/metrics.js';
+import { createViewerTools } from '../src/game/ui/viewer.js';
 import { createAudio } from '../src/game/audio.js';
 import { createModal } from '../src/game/ui/modal.js';
 import { attachTitleFilm } from '../src/game/ui/title-film.js';
@@ -324,6 +325,23 @@ test('片尾结束后清理所有键盘和指针监听器', async (t) => {
   }
   assert.equal(document.getElementById('credits-screen'), null);
   assert.equal(window.innerHeight, 0);
+});
+
+test('探探学校标注移动、俯视，天气选择走独立的查看器回调', (t) => {
+  const { document } = installDom(t);
+  const changed = [];
+  const remove = createViewerTools((key) => changed.push(key));
+  const panel = document.getElementById('viewer-tools');
+  assert.deepEqual(panel.querySelectorAll('kbd').map((node) => node.textContent), ['W', 'A', 'S', 'D', 'T', 'R']);
+  assert.match(panel.textContent, /切换俯视/);
+  const weather = panel.querySelector('select');
+  assert.equal(weather.value, 'sunny');
+  assert.ok(weather.querySelectorAll('option').some((option) => option.value === 'storm'));
+  weather.value = 'storm';
+  weather.dispatchEvent({ type: 'change' });
+  assert.deepEqual(changed, ['storm']);
+  remove();
+  assert.equal(document.getElementById('viewer-tools'), null);
 });
 
 test('现场调度分别展示在场、在途合计和最早进场日', (t) => {

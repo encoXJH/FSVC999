@@ -62,6 +62,27 @@
 .page-home { position: fixed; top: 16px; left: 16px; z-index: 100; padding: 9px 14px; font-size: 15px; }
 #film-sound { position: fixed; top: 16px; right: 16px; z-index: 100; padding: 9px 14px; font-size: 15px; }
 
+
+#viewer-tools {
+  position: fixed; top: 16px; right: 16px; z-index: 100;
+  width: min(220px, calc(100vw - 170px)); box-sizing: border-box;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 7px;
+  background: rgba(8, 12, 18, .88); color: var(--text); font: 13px/1.5 var(--serif);
+  color-scheme: dark;
+}
+#viewer-tools h2 { margin: 0 0 7px; color: var(--gold); font-size: 15px; }
+.viewer-keys { display: grid; gap: 4px; }
+.viewer-keys > div { display: flex; align-items: center; gap: 7px; }
+.viewer-keycaps { display: flex; min-width: 75px; gap: 2px; }
+.viewer-keycaps kbd { min-width: 15px; text-align: center; border: 1px solid var(--border); border-radius: 3px; font: 12px/1.35 var(--mono); color: var(--gold); }
+.viewer-weather { display: flex; align-items: center; gap: 8px; margin-top: 9px; }
+.viewer-weather select { flex: 1; min-width: 0; min-height: 30px; padding: 2px 5px; border: 1px solid var(--border); border-radius: 4px; background: #19202a; color: var(--text); font: inherit; }
+.viewer-weather select:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+#viewer-weather-hint { margin: 4px 0 0; color: rgba(232, 228, 216, .76); font-size: 11px; }
+@media (max-width: 480px) {
+  #viewer-tools { top: 68px; right: 8px; width: min(195px, calc(100vw - 16px)); }
+}
+
 /* 主区域 */
 .compact-panels { display: none; }
 #hud-main {

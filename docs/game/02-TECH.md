@@ -248,7 +248,7 @@ function update(day, t, env) {
                 → 控制器负责镜头
                 → renderFrame({ bar: 0 })
   ```
-- **viewer**：原静态查看器。
+- **viewer**：保持校园为完工状态。可用 WASD 平移、T 切换俯视、R 复位；右上工具栏提供天气预设，复用 `03-DATA` §12.1 的画面参数并渐变切换，只在下雨或相机、天气、视口变化时重绘，不修改游戏状态。
 
 **阴影**：保持 `shadowMap.autoUpdate = false`。任意一栋楼的 vday 变化超过 0.5，或天气、时刻变化时，设置 `needsUpdate = true`，每秒最多 6 次。
 

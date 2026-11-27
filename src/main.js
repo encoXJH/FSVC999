@@ -5,6 +5,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { setupControls } from './controls.js';
+import { WEATHER } from './game/data/climate.js';
 import { BUILDINGS } from './layout.js';
 import { buildSiteCanvases, createGround, createSky, createSea, createHills, createTown, createTrees, createRain, MAX_PITS } from './world.js';
 import { createConstruction } from './construction.js';
@@ -421,7 +422,8 @@ const core = {
 };
 
 async function startViewer() {
-  window.envOverride = { day: 666, tod: 10, cloud: 0.3, rain: 0, wet: 0, fog: 0.0006 };
+  const env = { day: 666, tod: 10, ...WEATHER.sunny.env };
+  window.envOverride = env;
   window.camOverride = { pos: [300, 215, 480], tgt: [0, 24, 80], fov: 50 };
   $('ui').style.display = 'none';
   window.__viewer = { renderer, scene, camera };
@@ -438,16 +440,30 @@ async function startViewer() {
   const clock = new THREE.Clock();
 
   let needsRender = true;
+  let weatherTransition = null;
   let running = true;
   let raf = 0;
   const previousPosition = camera.position.clone();
   const previousQuaternion = camera.quaternion.clone();
-  function animate() {
+  function animate(now = performance.now()) {
     if (!running) return;
-    const dt = Math.min(clock.getDelta(), 0.1);
-    cameraRig.update(dt);
-    if (resize() || needsRender || previousPosition.distanceToSquared(camera.position) > 1e-8 || previousQuaternion.angleTo(camera.quaternion) > 1e-6) {
-      renderAt(MODEL_TIME, false, false, true);
+    cameraRig.update(Math.min(clock.getDelta(), 0.1));
+    const transitioning = !!weatherTransition;
+    if (weatherTransition) {
+      const { from, to, start } = weatherTransition;
+      const progress = THREE.MathUtils.clamp((now - start) / 1500, 0, 1);
+      for (const key of ['cloud', 'rain', 'wet', 'fog']) env[key] = lerp(from[key], to[key], progress);
+      if (progress === 1) weatherTransition = null;
+    }
+    const resized = resize();
+    const moved = previousPosition.distanceToSquared(camera.position) > 1e-8 || previousQuaternion.angleTo(camera.quaternion) > 1e-6;
+    if (resized || needsRender || moved || transitioning || env.rain > 0.01) {
+      const frame = { ...env, t: now / 1000 };
+      frame._derived = applyEnvironment(frame);
+      camera.updateMatrixWorld();
+      rain.material.uniforms.uCam.value.copy(camera.position);
+      rain.visible = frame._derived.rainK > 0.01;
+      renderFrame(frame, { usePostProcessing: true, updateShadow: resized || needsRender, bar: 0, pano: 0, fade: 0, endDim: 0 });
       previousPosition.copy(camera.position);
       previousQuaternion.copy(camera.quaternion);
       needsRender = false;
@@ -464,12 +480,18 @@ async function startViewer() {
   await step(100, '完成');
   loading.classList.add('done');
   setTimeout(() => loading.remove(), 800);
-  return () => {
-    running = false;
-    cancelAnimationFrame(raf);
-    cameraRig.dispose();
-    window.envOverride = null;
-    window.camOverride = null;
+  return {
+    setWeather(key) {
+      if (!running || !Object.hasOwn(WEATHER, key)) return;
+      weatherTransition = { from: { ...env }, to: WEATHER[key].env, start: performance.now() };
+    },
+    stop() {
+      running = false;
+      cancelAnimationFrame(raf);
+      cameraRig.dispose();
+      window.envOverride = null;
+      window.camOverride = null;
+    },
   };
 }
 

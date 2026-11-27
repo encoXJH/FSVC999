@@ -158,6 +158,15 @@ export const START_TEXT = Object.freeze({
   loading: '正在准备工地…',
 });
 
+export const VIEWER_TEXT = Object.freeze({
+  title: '游览操作',
+  move: '移动（非俯视时）',
+  top: '切换俯视',
+  reset: '重置视角',
+  weather: '天气',
+  weatherHint: '手动切换，只改变游览画面。',
+});
+
 export const DISPATCH_TEXT = Object.freeze({
   title: '现场调度',
   help: '使用说明',
