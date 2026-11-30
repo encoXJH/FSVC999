@@ -6,9 +6,11 @@ import { applyEffects, phaseWu } from './effects.js';
 import { PACKAGES as PACKAGES_FOR_EVENTS } from './data/packages.js';
 import { WEATHER } from './data/climate.js';
 import { restoreRng, monthOf } from './state.js';
+import { QUIZ_EVENTS, recordQuiz } from './term-cards.js';
 
 // 剧本事件只读；AI 自定义事件同时写入 state，避免读档后注册表丢失
-const REGISTRY = { ...EVENTS };
+// 节气卡和寻迹线索（10-JIEQI）也是事件，走同一套触发、排队和结算
+const REGISTRY = { ...EVENTS, ...QUIZ_EVENTS };
 export function eventById(id) { return REGISTRY[id]; }
 
 function ensureEventState(state) {
@@ -210,6 +212,8 @@ function markFired(state, event) {
   events.fired[event.id] = state.day;
   events.fireCounts[event.id] = previousCount + 1;
   events.lastDay = state.day;
+  // quiet 事件（节气卡、寻迹）不算进“近期事件”，否则会把导演的随机事件挤掉
+  if (event.quiet) return;
   events.recent ||= [];
   events.recent.push({ id: event.id, title: event.title, day: state.day });
   if (events.recent.length > 5) events.recent.shift();
@@ -406,13 +410,14 @@ export function applyChoice(state, eventId, key, speechText = '') {
     }
   }
 
+  const quiz = event.kind ? recordQuiz(state, event, option) : null;
   const reply = option.reply ?? eventReply;
   events.lastChoices[eventId] = key;
   state.flags[`${eventId}_choice`] = key;
   if (!wasPrepared && events.fired[eventId] !== state.day) markFired(state, event);
   events.lastDay = state.day;
   clearActive(state);
-  return { ok: true, reply };
+  return quiz ? { ok: true, reply, quiz } : { ok: true, reply };
 }
 
 // 事故触发事件（E14 重伤、E14M 重大、R_COLLAPSE 坍塌）
@@ -477,12 +482,15 @@ export function getActiveEvent(state) {
     art: event.art,
     pkg: events.activePkg || null,
     custom: event.custom === true,
+    kind: event.kind || null,
+    card: event.card || null,
     speech: event.speech || null,
     options: options.map((option) => ({
       key: option.key,
       label: option.label,
       hint: option.hint,
       tag: option.tag,
+      range: option.range,
       locked: option.lockCond ? evalCond(state, option.lockCond, variantContext(state, event.id)) : false,
       lockHint: option.lockHint,
     })),

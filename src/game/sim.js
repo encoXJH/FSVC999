@@ -16,6 +16,7 @@ import { EVENTS } from './data/events.js';
 // 事件系统（T09）和导演（T11 替换桩函数）
 import { check as eventsCheckImpl, fireAccidentEvent } from './events.js';
 import { directorTick } from './director.js';
+import { passiveTermLine } from './term-cards.js';
 function eventsCheck(state) { eventsCheckImpl(state); return []; }
 
 // 汇总当日修正：政策、角色加成、应急措施、mods
@@ -340,6 +341,9 @@ export function stepDay(state) {
   // 3. 剧本事件（T09 实现）
   outputs.push(...eventsCheck(state));
   rng.state = state.rng;
+  // 非互动节气只播报一句物候和工地提示，不暂停、不改数值（10-JIEQI §3）
+  const termLine = passiveTermLine(state.day);
+  if (termLine) outputs.push({ type: 'term', ...termLine });
 
   // 4. 汇总修正
   const mods = gatherMods(state);

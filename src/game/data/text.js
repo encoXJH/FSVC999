@@ -12,6 +12,23 @@ export const TUTORIAL = Object.freeze([
   { id: 'G10', trigger: 'first_FA_wait', text: '主体完了，验收要等 15 天。趁这几天，在「现场调度」给装饰队点 ＋，等他们先进场；验收一过，外装就能接上。', dispatch: 'finish' },
 ]);
 
+// 10-JIEQI §6：托管开着时的教学。排工由李工代管，所以不教招人，改教节气卡和节气册。
+export const TUTORIAL_STEWARD = Object.freeze([
+  { id: 'S1', trigger: 'E01_end', text: '经理，招人、租塔吊这些排工的事，我先替你盯着，想自己来随时把顶栏的「托管」关掉。你把心思放在天时上：每到一个节气，工地上会有一件事要你拿主意，顺着节气做，活就干得快。', highlight: 'steward' },
+  { id: 'S2', trigger: 'first_term', text: '刚才那张是节气卡。答对叫“顺时”，全场工效涨半个月；答错叫“逆时”，会慢一些。答过的节气都收在顶栏的「节气册」里，按 J 也能打开。', highlight: 'term' },
+  { id: 'S3', trigger: 'earth_arrive', text: '挖机到了。你看左边，每个工程包都有进度条，鼠标放到楼上也能看。时间可以按空格暂停，按 1、2、3 调速度。', highlight: 'packages' },
+  { id: 'S4', trigger: 'first_rain', text: '下雨了。雨天干不干由你定：「现场调度 → 施工政策 → 雨天」，选“停工避雨”会慢一点，选“冒雨施工”能抢进度，但更伤安全和质量。', dispatch: 'rain' },
+  { id: 'S5', trigger: 'day_30', text: '第一笔进度款到了。甲方每 30 天按完成量付 90%，材料钱是当场就花出去的，账要算细。', highlight: 'cash' },
+  { id: 'S6', trigger: 'first_memory_event', text: '你的每个选择，大家都记着。想聊天，就直接喊名字，比如"阿芳，立夏吃什么"。', highlight: 'radio' },
+  { id: 'S7', trigger: 'first_trail', text: '井底那块石头的来历，黄师傅还会接着查。找到的线索都记在「节气册」最下面的寻迹手记里。', highlight: 'term' },
+]);
+
+export const STEWARD_TEXT = Object.freeze({
+  on: '行，排工交给我。招人、租塔吊、退场我按计划来，动了什么会在对讲里跟你说。',
+  off: '好，排工交还给你。要招人、租塔吊，到「现场调度」点 ＋，或者直接在对讲里说。',
+  report: '排工：{list}。',
+});
+
 export const SITE_GUIDANCE = Object.freeze({
   title: '工地正在等施工队伍',
   pause: '已暂停时间：先让对应工种进场，校园才会真正开始生长。',
@@ -154,6 +171,7 @@ export const ADVISOR_CREW = Object.freeze({
 
 export const START_TEXT = Object.freeze({
   standard: '开始建设',
+  tagline: '跟着二十四节气，把一片空地建成校园',
   confirmReplace: '开始新局？新局保存时会覆盖目前的存档。',
   loading: '正在准备工地…',
 });

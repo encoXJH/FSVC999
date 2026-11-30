@@ -3,6 +3,7 @@ import { PACKAGES } from './data/packages.js';
 import { TRADES } from './data/trades.js';
 import { POLICIES } from './data/policies.js';
 import { dateOf } from './state.js';
+import { termStatus } from './term-cards.js';
 import { allocate, canWork, phaseTrades } from './alloc.js';
 import { packageWu, phaseWu } from './effects.js';
 
@@ -90,6 +91,10 @@ export function digest(state) {
   if (state.crews.finish.n === 0 && state.day > 300) bottlenecks.push('装饰队为0，外装将受影响');
   if (state.cash < 0) bottlenecks.push(`资金为负${Math.round(state.cash)}万`);
   lines.push(`【瓶颈】${bottlenecks.slice(0, 3).map((b, i) => `${i + 1}.${b}`).join(' ') || '无'}`);
+
+  // 节气：让工友的回话和导演事件能贴着当前节气说（10-JIEQI §7）
+  const term = termStatus(state.day);
+  lines.push(`【节气】${term.name}${term.next ? `，${term.next.days}天后${term.next.name}` : ''}`);
 
   // 第七行：待处理事件
   const activeEvent = state.events.active;

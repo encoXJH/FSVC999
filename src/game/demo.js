@@ -1,6 +1,6 @@
 // ?demo=1 的离线可运行演示脚本。改这个数组即可调整录像节奏和对白。
 import { execute } from './commands.js';
-import { getActiveEvent } from './events.js';
+import { getActiveEvent, eventById } from './events.js';
 import { PACKAGES } from './data/packages.js';
 import { TRADES } from './data/trades.js';
 
@@ -101,7 +101,9 @@ export function createDemo({ state, radio, chooseEvent }) {
     if (entry) return;
     const active = getActiveEvent(state);
     const options = active?.options?.filter((option) => !option.locked) || [];
-    const option = options.find((item) => item.tag === 'safe') || options[0];
+    // 演示里节气卡和寻迹线索按正确做法作答
+    const rightKey = active?.kind ? eventById(eventId)?.options.find((item) => item.correct)?.key : null;
+    const option = options.find((item) => item.key === rightKey) || options.find((item) => item.tag === 'safe') || options[0];
     if (option) pendingChoice = { id: eventId, choice: option.key, at: now + 600 };
   }
 

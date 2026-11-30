@@ -5,7 +5,7 @@ import { PACKAGES } from '../../src/game/data/packages.js';
 import { TRADES } from '../../src/game/data/trades.js';
 import { POLICIES } from '../../src/game/data/policies.js';
 import { execute } from '../../src/game/commands.js';
-import { getActiveEvent, applyChoice } from '../../src/game/events.js';
+import { getActiveEvent, applyChoice, eventById } from '../../src/game/events.js';
 import { computeScore, ending, finalSettlement, earlyLateBonus } from '../../src/game/scoring.js';
 
 function crewTotal(state, trade) {
@@ -36,6 +36,8 @@ function answerEvents(state, strategy) {
       const rng = restoreRng(state);
       option = rng.pick(unlocked);
       state.rng = rng.state;
+    } else if (event.kind) {
+      option = quizOption(state, event, unlocked);
     } else {
       const tag = strategy === 'rush' ? 'fast' : 'safe';
       option = unlocked.find((o) => o.tag === tag) || unlocked[0];
@@ -43,6 +45,12 @@ function answerEvents(state, strategy) {
     const result = applyChoice(state, event.id, option.key);
     if (!result.ok) throw new Error(`${event.id}/${option.key}: ${result.error}`);
   }
+}
+// 节气卡按“每三题错一题”作答，代表普通玩家约三分之二的正确率；寻迹线索一次答对。
+function quizOption(state, event, unlocked) {
+  const wantCorrect = event.kind !== 'term' || (state.terms?.answered || 0) % 3 !== 2;
+  const keys = eventById(event.id).options.filter((o) => !!o.correct === wantCorrect).map((o) => o.key);
+  return unlocked.find((o) => keys.includes(o.key)) || unlocked[0];
 }
 function hasActivePhase(state, ids) {
   return Object.entries(state.packages).some(([id, p]) => !p.doneDay && ids.includes(PACKAGES[id].phases[p.phaseIdx]));

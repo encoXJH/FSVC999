@@ -4,6 +4,7 @@ import { computeScore, grade, ending, achievements } from './scoring.js';
 import { dateOf } from './state.js';
 import { evalCond } from './cond.js';
 import { DEADLINE } from './data/config.js';
+import { termSummary, termBadges } from './term-cards.js';
 
 const DIMENSION_MAX = Object.freeze({ duration: 300, quality: 250, safety: 200, cost: 150, heart: 100 });
 const NPC_IDS = ['li', 'chen', 'fang', 'huang', 'zhou', 'zheng'];
@@ -156,5 +157,6 @@ export function buildEnding(state, { stones = [], production = {} } = {}) {
     chronicle: buildChronicle(state, result, facts),
     credits: buildCredits(state, result, epilogues, production),
     achievements: achievements(state, { stones }),
+    terms: { ...termSummary(state), badges: termBadges(state) },
   };
 }
