@@ -1,5 +1,6 @@
 import { generateStoneCandidates } from '../ai/chronicle.js';
 import { saveStone } from '../save.js';
+import { TERM_SCORE_TEXT } from '../data/solar-terms.js';
 
 const DIMENSIONS = Object.freeze([
   ['duration', '工期', 300], ['quality', '质量', 250], ['safety', '安全', 200],
@@ -64,6 +65,24 @@ export function showScore(content, state) {
     list.appendChild(item);
   }
   page.append(achievementTitle, list);
+
+  // 节气小结：顺时次数、连对和寻迹进度（旧存档没有这项就不显示）
+  if (content.terms) {
+    const termTitle = document.createElement('h2');
+    termTitle.textContent = TERM_SCORE_TEXT.title;
+    const termLine = document.createElement('div');
+    termLine.className = 'score-terms';
+    termLine.textContent = TERM_SCORE_TEXT.line.replace(/\{(\w+)\}/g, (_, key) => content.terms[key] ?? 0);
+    const badges = document.createElement('div');
+    badges.className = 'achievement-list';
+    for (const badge of content.terms.badges || []) {
+      const item = document.createElement('span');
+      item.className = 'achievement-item';
+      item.textContent = badge.name;
+      badges.appendChild(item);
+    }
+    page.append(termTitle, termLine, badges);
+  }
 
   const stoneTitle = document.createElement('h2');
   stoneTitle.textContent = '在校石上留一句话';

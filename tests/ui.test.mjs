@@ -15,6 +15,10 @@ import { createModal } from '../src/game/ui/modal.js';
 import { attachTitleFilm } from '../src/game/ui/title-film.js';
 import { createChapterPicker } from '../src/game/ui/title-chapters.js';
 import { DEMO_CHAPTERS } from '../src/game/demo.js';
+import { createTermCard } from '../src/game/ui/term-card.js';
+import { createAlmanac } from '../src/game/ui/almanac.js';
+import { setSteward } from '../src/game/steward.js';
+import { enqueue, getActiveEvent, applyChoice } from '../src/game/events.js';
 
 class FakeEventTarget {
   constructor() { this.listeners = new Map(); }
@@ -607,4 +611,92 @@ test('UI 的 innerHTML 仅为无插值静态模板，动态文本安全写入', 
       assert.equal(template[1].includes('${'), false, `${name} 的模板不能插值`);
     }
   }
+});
+
+test('顶栏显示当前节气、序号和距下个节气的天数，托管按钮反映开关', (t) => {
+  const { root } = installDom(t);
+  const state = createState(1);
+  let almanacOpened = 0;
+  const hud = createHud(root, state, () => {}, { onAlmanac: () => { almanacOpened++; } });
+  hud.update();
+  assert.equal(root.querySelector('.term').textContent, '雨水 · 距惊蛰 5 天');
+  assert.equal(root.querySelector('#hud-steward').textContent, '托管：关');
+  state.day = 300;
+  setSteward(state, true);
+  hud.update();
+  assert.equal(root.querySelector('.term').textContent, '冬至 · 第 20/66 节气 · 距小寒 12 天');
+  assert.equal(root.querySelector('#hud-steward').textContent, '托管：开');
+  assert.equal(root.querySelector('#hud-steward').classList.contains('on'), true);
+  root.querySelector('.term').click();
+  root.querySelector('#hud-almanac').click();
+  assert.equal(almanacOpened, 2);
+});
+
+test('节气卡：选项不带答案，作答后在卡上显示顺时/逆时与讲解，点继续才关闭', (t) => {
+  const { root } = installDom(t);
+  const state = createState(1);
+  state.day = 6;
+  enqueue(state, 'J_jingzhe');
+  let closed = 0;
+  const card = createTermCard(root, (id, key) => applyChoice(state, id, key), { onClose: () => { closed++; } });
+  card.show(getActiveEvent(state));
+  assert.equal(card.visible, true);
+  assert.equal(root.querySelector('.term-name').textContent, '惊蛰');
+  assert.equal(root.querySelector('.term-no').textContent, '第 1 / 66 个节气');
+  assert.equal(root.querySelector('.term-subject').textContent, '物理');
+  const options = root.querySelectorAll('.term-option');
+  assert.equal(options.length, 3);
+  options.find((button) => button.textContent.includes('漏电保护')).click();
+  assert.equal(root.querySelector('.term-verdict').textContent, '顺时');
+  assert.match(root.querySelector('.term-explain').textContent, /接地/);
+  assert.equal(root.querySelectorAll('.term-option').length, 0, '作答后不能再选');
+  assert.equal(state.terms.correct, 1);
+  assert.equal(card.visible, true, '讲解期间仍然暂停');
+  root.querySelector('.term-next').click();
+  assert.equal(card.visible, false);
+  assert.equal(closed, 1);
+});
+
+test('滑块题：读数随滑块变化，按读数落入的区间结算', (t) => {
+  const { root } = installDom(t);
+  const state = createState(1);
+  state.day = 98;
+  enqueue(state, 'J_mangzhong');
+  const card = createTermCard(root, (id, key) => applyChoice(state, id, key));
+  card.show(getActiveEvent(state));
+  const slider = root.querySelector('.term-slider');
+  assert.equal(root.querySelector('.term-readout').textContent, '1 台泵 × 30 = 每小时排水 30 立方米');
+  slider.value = '2';
+  slider.dispatchEvent({ type: 'input' });
+  assert.equal(root.querySelector('.term-readout').textContent, '2 台泵 × 30 = 每小时排水 60 立方米');
+  root.querySelector('.term-next').click();
+  assert.equal(root.querySelector('.term-verdict').textContent, '逆时');
+  assert.match(root.querySelector('.term-answer').textContent, /4–5 台/);
+  assert.equal(state.terms.log.mangzhong.ok, false);
+});
+
+test('节气册：未答的卡只显示出现日期，答过的能回看讲解；寻迹手记随进度解锁', (t) => {
+  const { root } = installDom(t);
+  const state = createState(1);
+  state.day = 40;
+  const almanac = createAlmanac(root, state);
+  almanac.open();
+  assert.equal(root.querySelectorAll('.almanac-cell').length, 24);
+  assert.match(root.querySelector('.almanac-detail').textContent, /这张节气卡将在/);
+  assert.doesNotMatch(root.querySelector('.almanac-detail').textContent, /压在舱底|接地能把/);
+  assert.match(root.querySelector('.almanac-trail').textContent, /挖出古井之后/);
+  almanac.close();
+  state.terms = { answered: 1, correct: 1, streak: 1, best: 1, log: { jingzhe: { day: 6, ok: true } } };
+  state.flags.well = 'protected';
+  state.trail = { found: ['X1'], tries: 1 };
+  almanac.open();
+  root.querySelectorAll('.almanac-cell').find((cell) => cell.textContent.includes('惊蛰')).click();
+  assert.match(root.querySelector('.almanac-detail').textContent, /接地能把雷电流/);
+  assert.equal(root.querySelector('.almanac-score').textContent, '顺时 1 / 已答 1 · 最长连对 1');
+  const clues = root.querySelector('.almanac-clues').querySelectorAll('li');
+  assert.equal(clues.length, 5);
+  assert.match(clues[0].textContent, /压舱石/);
+  assert.equal(clues[1].textContent, '？？？');
+  almanac.toggle();
+  assert.equal(almanac.visible, false);
 });

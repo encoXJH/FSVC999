@@ -16,6 +16,10 @@ import { createMetricsPanel } from './ui/metrics.js';
 import { createRadio } from './ui/radio.js';
 import { createRoster } from './ui/roster.js';
 import { createModal } from './ui/modal.js';
+import { createTermCard } from './ui/term-card.js';
+import { createAlmanac } from './ui/almanac.js';
+import { stewardTick, stewardOn, setSteward } from './steward.js';
+import { TERM_CARD_TEXT } from './data/solar-terms.js';
 import { createToast } from './ui/toast.js';
 import { createViewerTools } from './ui/viewer.js';
 import { createDispatchReminder } from './ui/dispatch-reminder.js';
@@ -43,7 +47,7 @@ import { createDemo, DEMO_CHAPTERS } from './demo.js';
 import { createDebugPanel } from './ui/debug.js';
 import { phaseWu, packageWu } from './effects.js';
 import { missingWorkTrade } from './alloc.js';
-import { COMPACT_PANEL_TEXT, DISPATCH_TEXT, SITE_GUIDANCE, START_TEXT } from './data/text.js';
+import { COMPACT_PANEL_TEXT, DISPATCH_TEXT, SITE_GUIDANCE, START_TEXT, STEWARD_TEXT } from './data/text.js';
 
 const entry = resolveEntry(location.search, performance.getEntriesByType('navigation')[0]?.type);
 const q = entry.params;
@@ -569,6 +573,8 @@ async function startGame() {
     onHome() {
       void openGameHome();
     },
+    onAlmanac() { almanac.toggle(); },
+    onSteward() { toggleSteward(); },
   });
   hud.setSpeed(speed);
   function changeSpeed(value) {
@@ -625,7 +631,7 @@ async function startGame() {
   hudMain.before(dispatchReminder.el);
 
   function updateDispatchReminder() {
-    const reminder = !chapterTrial && !modal.visible && !siteGuidance.classList.contains('show')
+    const reminder = !chapterTrial && !stewardOn(state) && !modal.visible && !siteGuidance.classList.contains('show')
       ? nextDispatchReminder(state) : null;
     dispatchReminder.update(reminder);
     metricsPanel.setGuide(reminder?.trade ?? null);
@@ -638,16 +644,33 @@ async function startGame() {
       audio.stopSpeech('event');
       // 弹出角色回话
       if (r.reply) radio.addLine(r.reply.npc, r.reply.text, { typewriter: true });
-      // 显示事件结算效果（toast 摘要）
-      toast.show('已记录你的选择');
-      if (eventId === 'E01' || eventId === 'E02') tutorialCheck(state);
+      // 显示事件结算效果（toast 摘要）；节气卡在卡片上直接讲解，这里只留一条对讲记录
+      if (r.quiz) radio.addLine('system', [r.quiz.verdict, r.quiz.effect || r.quiz.explain].filter(Boolean).join('：'));
+      else toast.show('已记录你的选择');
+      if (eventId === 'E01' || eventId === 'E02' || r.quiz) tutorialCheck(state);
       saveNow();
     } else {
       toast.show(r.error || '选择失败');
     }
     return r;
   }
-  const modal = createModal(gameUi, chooseEvent);
+  // 剧本事件用原弹窗，节气卡和寻迹线索用节气卡；对外仍是一个 modal
+  const eventModal = createModal(gameUi, chooseEvent);
+  const termCard = createTermCard(gameUi, chooseEvent);
+  const almanac = createAlmanac(gameUi, state);
+  const modal = {
+    show(event) { (event.kind ? termCard : eventModal).show(event); },
+    hide() { eventModal.hide(); termCard.hide(); },
+    updateText: eventModal.updateText,
+    get visible() { return eventModal.visible || termCard.visible || almanac.visible; },
+  };
+  // 托管：新开的正式对局默认交给李工排工，玩家把注意力放在节气卡上
+  if (state.steward === undefined && !debug && !demoMode && !chapterTrial) setSteward(state, true);
+  function toggleSteward() {
+    const on = setSteward(state, !stewardOn(state));
+    radio.addLine('li', on ? STEWARD_TEXT.on : STEWARD_TEXT.off, { typewriter: true });
+    saveNow();
+  }
 
   const roster = createRoster(gameUi, state);
   let commandResumeAt = 0, commandResumeSpeed = 1;
@@ -744,7 +767,8 @@ async function startGame() {
 
   function updateSiteGuidance() {
     if (state.tutorial.fastStart === true) return;
-    const trade = missingWorkTrade(state);
+    // 托管开着时李工会自己补队伍，不再弹“等施工队伍”
+    const trade = stewardOn(state) ? null : missingWorkTrade(state);
     if (guidanceSnooze.key !== trade) guidanceSnooze = { key: trade, until: 0 };
     const eventReady = !!state.events.fired.E01 || debug || demoMode;
     const visible = !!trade && eventReady && state.phase === 'play' && !modal.visible && state.day >= guidanceSnooze.until;
@@ -861,6 +885,7 @@ async function startGame() {
     } else {
       if (e.code === 'Space') { e.preventDefault(); commandResumeAt = 0; changeSpeed(speed === 0 ? lastNonZeroSpeed : 0); }
       else if (e.key.toLowerCase() === 'p') roster.toggle();
+      else if (e.key.toLowerCase() === 'j') almanac.toggle();
       else if (['1', '2', '3'].includes(e.key)) { commandResumeAt = 0; changeSpeed(Number(e.key)); }
     }
   });
@@ -1059,7 +1084,8 @@ async function startGame() {
         if (scenePkg) focusPackage(scenePkg, ev.id === 'E01' ? 260 : 190);
         audio.play('sfx_event.mp3');
         const dressKey = `${ev.id}:${state.day}`;
-        if (!dressRequests.has(dressKey)) {
+        // 节气卡的题面是知识点原文，不交给 AI 润色
+        if (!ev.kind && !dressRequests.has(dressKey)) {
           const request = dressEvent(state, ev.speaker, ev.text)
             .then((r) => { if (state.events.active === ev.id && dressKey === `${ev.id}:${state.day}`) modal.updateText(r.text, r.dressed); })
             .catch(() => {});
@@ -1073,8 +1099,14 @@ async function startGame() {
       acc += dt * SPEEDS[speed];
       let steps = 0;
       while (acc >= 1 && steps < 3 && !endingReady() && state.phase === 'play' && !state.events.active) {
+        const stewardDone = stewardTick(state);
+        if (stewardDone.length) radio.addLine('li', STEWARD_TEXT.report.replace('{list}', stewardDone.join('；')));
         const outputs = stepDay(state);
         for (const output of outputs) {
+          if (output.type === 'term') {
+            toast.show(TERM_CARD_TEXT.passive.replace('{name}', output.name).replace('{hou}', output.hou));
+            radio.addLine(output.speaker, output.text, { typewriter: true });
+          }
           if (output.type === 'pkgDone') {
             audio.play('sfx_pkg_done.mp3');
             if (!state.events.active && performance.now() - lastCompletionFocus > 4000) {
@@ -1184,7 +1216,7 @@ async function startGame() {
           highlightTutorial(compactPanels.metricsButton);
         } else {
           radio.addLine('li', g.text, { typewriter: true });
-          const selectors = { radio: '#radio-input-row', speed: '#hud-top .speed', packages: '#hud-packages', cash: '#hud-top' };
+          const selectors = { radio: '#radio-input-row', speed: '#hud-top .speed', packages: '#hud-packages', cash: '#hud-top', term: '#hud-top .term', steward: '#hud-steward' };
           if (g.highlight) highlightTutorial(document.querySelector(selectors[g.highlight]));
         }
       }

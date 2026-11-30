@@ -816,3 +816,125 @@
 .title-chapter-day { color: #dfd4bf; font: 12px var(--mono); white-space: nowrap; }
 .title-chapter-description { grid-column: 1 / -1; font-size: 13px; line-height: 1.55; }
 @media (max-width: 500px) { .title-chapters-grid { grid-template-columns: 1fr; } }
+
+/* ===== 节气（10-JIEQI §7）：顶栏节气条、节气卡、节气册 ===== */
+#hud-top .term {
+  border: 1px solid var(--border); border-radius: 999px; background: none; cursor: pointer;
+  padding: 3px 12px; color: var(--gold); font: 13px var(--serif); letter-spacing: .04em;
+}
+#hud-top .term:hover, #hud-top .term:focus-visible { border-color: var(--gold); }
+#hud-top .hud-nav #hud-steward { color: var(--text-dim); }
+#hud-top .hud-nav #hud-steward.on { color: #19120a; background: var(--gold); border-color: var(--gold); }
+
+#term-mask, #almanac-mask {
+  position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center;
+  background: rgba(4, 7, 11, .5); pointer-events: auto;
+}
+.term-card {
+  display: flex; width: min(820px, 94vw); max-height: 88vh;
+  background: rgba(10, 14, 20, .95); border: 1px solid var(--border);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, .55);
+}
+.term-side[data-season="spring"], .almanac-row[data-season="spring"] { --season: #9fd08a; }
+.term-side[data-season="summer"], .almanac-row[data-season="summer"] { --season: #f0a868; }
+.term-side[data-season="autumn"], .almanac-row[data-season="autumn"] { --season: #f3c873; }
+.term-side[data-season="winter"], .almanac-row[data-season="winter"] { --season: #9cc4e4; }
+.term-side {
+  --season: var(--gold);
+  flex: 0 0 190px; padding: 22px 18px; display: flex; flex-direction: column; gap: 10px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .05), rgba(255, 255, 255, 0));
+  border-right: 1px solid var(--border); border-top: 2px solid var(--season);
+}
+.term-season {
+  width: 30px; height: 30px; line-height: 30px; text-align: center; border-radius: 50%;
+  border: 1px solid var(--season); color: var(--season); font-size: 15px;
+}
+.term-name { font-size: 46px; line-height: 1.1; letter-spacing: .12em; color: var(--season); }
+.term-no { font: 12px var(--mono); color: var(--text-dim); letter-spacing: .06em; }
+.term-label {
+  display: inline-block; margin-right: 8px; padding: 0 5px; border: 1px solid var(--border);
+  color: var(--gold-dim); font-size: 11px; line-height: 1.6; vertical-align: 1px;
+}
+.term-hou, .term-saying { font-size: 13px; line-height: 1.9; color: var(--text); }
+.term-hou .term-label, .term-saying .term-label { display: block; width: max-content; margin-bottom: 4px; }
+.term-saying { margin-top: auto; color: var(--text-dim); }
+.term-body { flex: 1; min-width: 0; padding: 22px 24px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
+.term-folk { font-size: 13px; line-height: 1.8; color: var(--text-dim); padding-bottom: 12px; border-bottom: 1px dashed var(--border); }
+.term-who { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-dim); }
+.term-subject { padding: 1px 9px; border-radius: 3px; background: var(--gold); color: #19120a; font-weight: 700; font-size: 12px; }
+.term-prompt { font-size: 15px; line-height: 1.9; }
+.term-answers { display: flex; flex-direction: column; gap: 8px; }
+.term-option {
+  display: flex; gap: 12px; align-items: baseline; text-align: left; padding: 10px 14px; cursor: pointer;
+  background: var(--bg-panel-light); border: 1px solid var(--border); color: var(--text); font: 14px/1.6 var(--serif);
+}
+.term-option:hover, .term-option:focus-visible { border-color: var(--gold); background: rgba(243, 200, 115, .08); outline: none; }
+.term-key { color: var(--gold); font-family: var(--mono); }
+.term-readout { font: 18px/1.6 var(--mono); color: var(--gold); text-align: center; padding: 8px 0 2px; }
+.term-slider { width: 100%; accent-color: var(--gold); margin: 4px 0 10px; }
+.term-next {
+  align-self: flex-end; min-width: 120px; padding: 9px 18px; cursor: pointer; border: 1px solid var(--gold);
+  background: var(--gold); color: #19120a; font: 700 14px var(--serif);
+}
+.term-next:hover, .term-next:focus-visible { filter: brightness(1.08); outline: 2px solid var(--gold-dim); outline-offset: 2px; }
+.term-result { display: flex; flex-direction: column; gap: 9px; padding: 14px 16px; border: 1px solid var(--border); background: rgba(255, 255, 255, .03); }
+.term-verdict { font-size: 24px; letter-spacing: .2em; }
+.term-result.ok { border-color: rgba(145, 216, 157, .5); }
+.term-result.ok .term-verdict, .term-result.ok .term-effect { color: #91d89d; }
+.term-result.miss { border-color: rgba(239, 145, 133, .5); }
+.term-result.miss .term-verdict, .term-result.miss .term-effect { color: #ef9185; }
+.term-picked { font: 13px var(--mono); color: var(--text-dim); }
+.term-answer, .term-explain { font-size: 14px; line-height: 1.85; }
+.term-effect { font-size: 13px; }
+@media (max-width: 720px) {
+  .term-card { flex-direction: column; overflow-y: auto; }
+  .term-side { flex: none; flex-direction: row; flex-wrap: wrap; align-items: center; border-right: 0; border-bottom: 1px solid var(--border); padding: 12px 16px; }
+  .term-name { font-size: 30px; }
+  .term-hou, .term-saying { flex-basis: 100%; margin-top: 0; }
+  .term-body { overflow: visible; padding: 16px; }
+}
+
+.almanac {
+  width: min(980px, 95vw); max-height: 90vh; overflow-y: auto; padding: 20px 24px;
+  background: rgba(10, 14, 20, .96); border: 1px solid var(--border); box-shadow: 0 18px 60px rgba(0, 0, 0, .55);
+}
+.almanac-head { display: flex; align-items: baseline; gap: 16px; margin-bottom: 14px; }
+.almanac-head h2 { margin: 0; font-size: 22px; color: var(--gold); letter-spacing: .2em; font-weight: 400; }
+.almanac-score { font: 13px var(--mono); color: var(--text-dim); }
+.almanac-close { margin-left: auto; padding: 5px 14px; cursor: pointer; background: none; border: 1px solid var(--border); color: var(--gold); font: 13px var(--serif); }
+.almanac-close:hover, .almanac-close:focus-visible { border-color: var(--gold); }
+.almanac-main { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 20px; }
+.almanac-grid { display: flex; flex-direction: column; gap: 8px; }
+.almanac-row { --season: var(--gold); display: grid; grid-template-columns: 26px repeat(6, minmax(0, 1fr)); gap: 6px; align-items: stretch; }
+.almanac-season { align-self: center; text-align: center; color: var(--season); font-size: 16px; }
+.almanac-cell {
+  display: flex; flex-direction: column; gap: 3px; align-items: center; padding: 9px 2px; cursor: pointer;
+  background: var(--bg-panel-light); border: 1px solid var(--border); color: var(--text); font-family: var(--serif);
+}
+.almanac-cell:hover, .almanac-cell:focus-visible { border-color: var(--season); outline: none; }
+.almanac-cell.on { border-color: var(--season); background: rgba(255, 255, 255, .07); }
+.almanac-cell.now .almanac-name { color: var(--season); }
+.almanac-name { font-size: 16px; letter-spacing: .1em; }
+.almanac-status { font: 11px var(--mono); color: var(--text-dim); }
+.almanac-cell.ok .almanac-status { color: #91d89d; }
+.almanac-cell.miss .almanac-status { color: #ef9185; }
+.almanac-detail { padding: 2px 0 0 20px; border-left: 1px solid var(--border); font-size: 13px; line-height: 1.85; }
+.almanac-detail h3, .almanac-trail h3 { margin: 0 0 8px; font-size: 20px; color: var(--gold); letter-spacing: .15em; font-weight: 400; }
+.almanac-line { margin-bottom: 4px; }
+.almanac-pending { margin: 10px 0 0; color: var(--text-dim); }
+.almanac-verdict { margin-top: 10px; font-size: 13px; }
+.almanac-verdict.ok { color: #91d89d; }
+.almanac-verdict.miss { color: #ef9185; }
+.almanac-question, .almanac-explain { margin: 6px 0; }
+.almanac-question { color: var(--text-dim); }
+.almanac-trail { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); font-size: 13px; line-height: 1.85; }
+.almanac-trail h3 { display: inline-block; margin-right: 14px; }
+.almanac-clues { margin: 8px 0 0; padding-left: 22px; color: var(--text-dim); }
+.almanac-clues li.got { color: var(--text); }
+.almanac-epilogue { margin: 10px 0 0; color: var(--gold); }
+@media (max-width: 820px) {
+  .almanac-main { grid-template-columns: 1fr; }
+  .almanac-detail { padding: 12px 0 0; border-left: 0; border-top: 1px solid var(--border); }
+  .almanac-name { font-size: 14px; letter-spacing: 0; }
+}
+@media (max-width: 1100px) { #hud-top .term { font-size: 12px; padding: 2px 8px; } }

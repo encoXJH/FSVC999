@@ -3,16 +3,22 @@ import { dateOf } from '../state.js';
 import { PACKAGES } from '../data/packages.js';
 import { packageWu } from '../effects.js';
 import { COMPLETION_STATUS_TEXT as COMPLETION } from '../data/text.js';
+import { TERM_HUD_TEXT as TERM_TEXT, ALMANAC_TEXT } from '../data/solar-terms.js';
+import { termStatus } from '../term-cards.js';
+import { stewardOn } from '../steward.js';
+
+const fill = (template, values) => template.replace(/\{(\w+)\}/g, (_, key) => values[key] ?? '');
 
 const WEATHER_NAMES = { sunny: '晴', cloudy: '多云', overcast: '阴', fog: '雾', light_rain: '小雨', heavy_rain: '大雨', storm: '暴雨', typhoon: '台风', heat: '高温', cold: '寒潮', humid: '回南天' };
 
-export function createHud(root, state, onSpeed, { onSettings, onHome } = {}) {
+export function createHud(root, state, onSpeed, { onSettings, onHome, onAlmanac, onSteward } = {}) {
   const el = document.createElement('div');
   el.id = 'hud-top';
   el.innerHTML = `
     <span class="day"></span>
     <span class="date"></span>
     <span class="weather"></span>
+    <button class="term" type="button"></button>
     <span class="cash"></span>
     <span class="progress"></span>
     <span class="speed">
@@ -22,6 +28,8 @@ export function createHud(root, state, onSpeed, { onSettings, onHome } = {}) {
       <button data-s="3" title="四倍速度（3）">4×</button>
     </span>
     <span class="hud-nav">
+      <button id="hud-almanac"></button>
+      <button id="hud-steward"></button>
       <button id="hud-settings" title="游戏设置">设置</button>
       <button id="hud-home" title="保存并返回主页">主页</button>
     </span>
@@ -36,6 +44,16 @@ export function createHud(root, state, onSpeed, { onSettings, onHome } = {}) {
   for (const b of speedBtns) {
     b.addEventListener('click', () => onSpeed(Number(b.dataset.s)));
   }
+  const termEl = el.querySelector('.term');
+  const almanacBtn = el.querySelector('#hud-almanac');
+  const stewardBtn = el.querySelector('#hud-steward');
+  almanacBtn.textContent = ALMANAC_TEXT.button;
+  almanacBtn.title = ALMANAC_TEXT.buttonTitle;
+  termEl.title = ALMANAC_TEXT.buttonTitle;
+  stewardBtn.title = TERM_TEXT.stewardTitle;
+  almanacBtn.addEventListener('click', () => onAlmanac?.());
+  stewardBtn.addEventListener('click', () => onSteward?.());
+  termEl.addEventListener('click', () => onAlmanac?.());
   el.querySelector('#hud-settings').addEventListener('click', () => onSettings?.());
   el.querySelector('#hud-home').addEventListener('click', () => onHome?.());
 
@@ -63,6 +81,12 @@ export function createHud(root, state, onSpeed, { onSettings, onHome } = {}) {
     setText(dateEl, 'date', dateOf(state.day));
     const w = state.weather.today;
     setText(weatherEl, 'weather', `${WEATHER_NAMES[w.type] || w.type} ${w.temp}℃`);
+    const term = termStatus(state.day);
+    const chip = fill(term.no ? TERM_TEXT.chip : TERM_TEXT.chipEarly, term);
+    setText(termEl, 'term', term.next ? `${chip} · ${fill(TERM_TEXT.next, term.next)}` : chip);
+    const steward = stewardOn(state);
+    setText(stewardBtn, 'steward', steward ? TERM_TEXT.stewardOn : TERM_TEXT.stewardOff);
+    stewardBtn.classList.toggle('on', steward);
     const cash = Math.round(state.cash);
     setText(cashEl, 'cash', `资金 ¥ ${cash.toLocaleString()} 万`);
     if (lastCash !== null && cash !== lastCash) flashCash(cash - lastCash);

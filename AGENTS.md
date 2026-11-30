@@ -58,6 +58,7 @@ src/game/
   events.js director.js npc.js memory.js
   effects.js cond.js       事件效果解释器、条件表达式解析（不用 eval）
   digest.js                给 LLM 的状态摘要
+  solar-terms.js term-cards.js steward.js   节气历法、节气卡与寻迹规则、托管调度（10-JIEQI）
   intro.js tutorial.js ending.js demo.js
   visual-bridge.js         state → dayOf(b) / siteDay / env
   camera.js picking.js save.js audio.js
@@ -107,5 +108,6 @@ tmp/                       截图和临时文件，已写进 .gitignore
 - `docs/game/05-AI-PROMPTS.md`：游戏内 LLM 提示词和 JSON 协议
 - `docs/game/06-TASKS.md`：任务卡（你当前要做的那一张）
 - `docs/game/07-ASSETS.md`：美术、音频素材清单和文件命名（需要接入素材时读）
+- `docs/game/10-JIEQI.md`：节气卡、学科小挑战、寻迹解谜和托管（主题改造，新增内容以它为准）
 - `docs/game/PROGRESS.md`：进度日志（开工前读，收工后写）
 - `docs/game/README.md`、`08-PLAN.md`、`09-PITCH.md`：写给人看的指挥手册、排期和参赛材料，编程时一般不用读

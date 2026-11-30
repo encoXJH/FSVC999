@@ -24,8 +24,12 @@ export function showTitle({ hasSave = false, shouldConfirmNew = () => hasSave, s
     title.style.cssText = 'font-size:clamp(56px,8vw,88px);letter-spacing:.12em;text-shadow:0 4px 24px #000;';
     const subtitle = document.createElement('div');
     subtitle.textContent = '一座校园的诞生';
-    subtitle.style.cssText = 'font-size:clamp(20px,2.1vw,28px);letter-spacing:.25em;margin:8px 0 28px;text-shadow:0 2px 12px #000;';
-    content.append(title, subtitle);
+    subtitle.style.cssText = 'font-size:clamp(20px,2.1vw,28px);letter-spacing:.25em;margin:8px 0 10px;text-shadow:0 2px 12px #000;';
+    const tagline = document.createElement('div');
+    tagline.className = 'title-tagline';
+    tagline.textContent = START_TEXT.tagline;
+    tagline.style.cssText = 'font-size:clamp(13px,1.2vw,16px);letter-spacing:.3em;margin:0 0 26px;color:#f3c873;text-shadow:0 2px 10px #000;';
+    content.append(title, subtitle, tagline);
 
     const stone = document.createElement('div');
     stone.style.cssText = 'min-height:32px;margin-bottom:20px;color:#eee;font-size:18px;text-align:center;text-shadow:0 2px 8px #000;';
