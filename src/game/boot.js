@@ -18,32 +18,45 @@ import { createRoster } from './ui/roster.js';
 import { createModal } from './ui/modal.js';
 import { createTermCard } from './ui/term-card.js';
 import { createAlmanac } from './ui/almanac.js';
-import { stewardTick, stewardOn, setSteward } from './steward.js';
+import { createTrailSceneView } from './trail-scene-view.js';
+import { createTrailSceneCard } from './ui/trail-scene.js';
+import { observeTrailSpot, resolveTrailScene, trailSceneStatus } from './trail-scene.js';
+import { TRAIL_SPOTS, TRAIL_SCENE_TEXT } from './data/trail-scene.js';
+import { createConsequenceCard } from './ui/consequence-card.js';
+import { getConsequence, rescueForTerm, rescueSafety, rescueTransplant } from './term-consequences.js';
+import { createTermGardenView } from './term-garden-view.js';
+import { stewardTick, stewardOn, setSteward, stewardBriefing } from './steward.js';
+import { isManagerDecision, managerReceipt } from './manager-decision.js';
+import { MANAGER_DECISION_TEXT } from './data/manager-decisions.js';
 import { TERM_CARD_TEXT } from './data/solar-terms.js';
 import { createToast } from './ui/toast.js';
 import { createViewerTools } from './ui/viewer.js';
+import { createSiteObjectives } from './ui/site-objectives.js';
+import { SITE_OBJECTIVE_BRIEFS } from './data/site-objectives.js';
 import { createDispatchReminder } from './ui/dispatch-reminder.js';
 import { nextDispatchReminder } from './dispatch-reminders.js';
-import { radio as aiRadio } from './ai/radio.js';
-import { checkStatus, isOnline, setAiMode } from './ai/llm.js';
-import { dressEvent } from './ai/dress.js';
-import { generateAiEvent } from './ai/director-gen.js';
+import { radio as localRadio } from './ai/radio.js';
 import { getActiveEvent, applyChoice, check as checkEvents, eventById, enqueue } from './events.js';
 import { showTitle } from './ui/title.js';
 import { playIntro } from './intro.js';
 import { configureTutorial, tutorialCheck } from './tutorial.js';
+import { captureCampusComparison } from './completion-view.js';
+import { createCompletionExit } from './ui/project-results.js';
 import { buildEnding } from './ending.js';
 import { finalSettlement, earlyLateBonus } from './scoring.js';
 import { showEnding } from './ui/ending.js';
 import { showCredits } from './ui/credits.js';
 import { showScore } from './ui/score.js';
-import { generateChronicle, offlineStoneCandidates } from './ai/chronicle.js';
-import { waitForChronicle } from './ui/chronicle.js';
+import { offlineStoneCandidates } from './ai/chronicle.js';
 import { createSettings } from './ui/settings.js';
 import { readStones, readSave, writeSave, clearSave, clearSaveIfUnchanged, loadSettings, saveSettings, serializeState, deserializeState } from './save.js';
 import { createAudio } from './audio.js';
 import { ERROR_TEXT, FILM_TEXT } from './data/text.js';
 import { createDemo, DEMO_CHAPTERS } from './demo.js';
+import { ECHO_CHAPTER, ECHO_SCENE, ECHO_TEXT, ECHO_TRIAL } from './data/echo-trial.js';
+import { echoTrialFinished, echoTrialChoice, echoTrialExcerpt } from './echo-trial.js';
+import { createEchoSiteView } from './echo-site-view.js';
+import { showEchoTrial } from './ui/echo-trial.js';
 import { createDebugPanel } from './ui/debug.js';
 import { phaseWu, packageWu } from './effects.js';
 import { missingWorkTrade } from './alloc.js';
@@ -97,6 +110,28 @@ function showGameError(error) {
   mask.appendChild(panel);
   document.body.appendChild(mask);
 }
+function showStartupFailure(error) {
+  window.__gameErrors.push({ day: 0, message: error instanceof Error ? error.message : String(error) });
+  const overlay = document.createElement('div');
+  overlay.id = 'error-mask';
+  const panel = document.createElement('div');
+  panel.className = 'error-panel';
+  panel.setAttribute('role', 'alertdialog');
+  panel.setAttribute('aria-label', START_TEXT.startupFailed);
+  const title = document.createElement('h2');
+  title.textContent = START_TEXT.startupFailed;
+  const hint = document.createElement('p');
+  hint.textContent = error?.message === START_TEXT.chapterUnavailable ? `${START_TEXT.chapterUnavailable}${START_TEXT.startupHint}` : START_TEXT.startupHint;
+  const home = document.createElement('button');
+  home.id = 'startup-home';
+  home.type = 'button';
+  home.textContent = START_TEXT.startupHome;
+  home.addEventListener('click', () => { location.href = location.pathname; });
+  panel.append(title, hint, home);
+  overlay.appendChild(panel);
+  document.body.appendChild(overlay);
+  home.focus();
+}
 window.addEventListener('error', (event) => showGameError(event.error || event.message));
 window.addEventListener('unhandledrejection', (event) => showGameError(event.reason));
 
@@ -141,7 +176,6 @@ function getStandaloneSettings() {
   standaloneSettings = createSettings(settings, {
     onChange(current) {
       saveSettings(current);
-      setAiMode(current.aiMode);
       const ratio = current.quality === 'low' ? 0.75 : 1;
       core.renderer.setPixelRatio(ratio);
       core.composer.setPixelRatio(ratio);
@@ -175,12 +209,25 @@ function addHomeButton(onHome) {
   document.body.appendChild(button);
 }
 
+function startGameLoading() {
+  const layer = document.getElementById('loading');
+  if (!layer || document.getElementById('loading-home')) return;
+  document.getElementById('loadText').textContent = START_TEXT.loading;
+  const home = document.createElement('button');
+  home.id = 'loading-home';
+  home.type = 'button';
+  home.textContent = START_TEXT.startupHome;
+  home.addEventListener('click', () => { location.href = location.pathname; });
+  layer.appendChild(home);
+}
+
 function finishLoading() {
   const loading = document.getElementById('loading');
   if (!loading) return;
   document.getElementById('loadBar').style.width = '100%';
   document.getElementById('loadPct').textContent = '100%';
   document.getElementById('loadText').textContent = '主校园加载完成';
+  document.getElementById('loading-home')?.remove();
   loading.classList.add('done');
   setTimeout(() => loading.remove(), 500);
 }
@@ -282,7 +329,7 @@ async function startFilm() {
 }
 
 // 竣工演出：先用 6 秒完成场地，再复用原片 100–127 秒镜头。
-function playCompletion(core, state, rate = 1) {
+function playCompletion(core, state, rate = 1, allowQuick = true) {
   return new Promise((resolve) => {
     const filmUi = document.getElementById('ui');
     const big = document.querySelector('#big666 .n');
@@ -293,6 +340,16 @@ function playCompletion(core, state, rate = 1) {
     filmUi.style.display = 'none';
     const from = Math.min(630, siteDay(state));
     const start = performance.now();
+    let raf = 0, settled = false;
+    const exit = allowQuick ? createCompletionExit(document.body, () => finish('quick')) : null;
+    function finish(path) {
+      if (settled) return;
+      settled = true;
+      cancelAnimationFrame(raf);
+      exit?.remove();
+      filmUi.style.display = 'none';
+      resolve(path);
+    }
     function frame(now) {
       const elapsed = (now - start) / 1000 * rate;
       if (elapsed < 6) {
@@ -302,20 +359,19 @@ function playCompletion(core, state, rate = 1) {
         env._derived = derived;
         core.updateScene(() => 666, elapsed, { night: derived.night, siteDay: sd });
         core.renderFrame(env, { usePostProcessing: true, updateShadow: true, draw: true });
-        requestAnimationFrame(frame);
+        raf = requestAnimationFrame(frame);
         return;
       }
       if (elapsed < 33) {
         filmUi.style.display = '';
         core.renderAt(Math.min(127, 100 + elapsed - 6), true, true, true);
-        requestAnimationFrame(frame);
+        raf = requestAnimationFrame(frame);
         return;
       }
       core.renderAt(127, true, true, true);
-      filmUi.style.display = 'none';
-      resolve();
+      finish('full');
     }
-    requestAnimationFrame(frame);
+    raf = requestAnimationFrame(frame);
   });
 }
 
@@ -345,22 +401,25 @@ function addCompactPanelControls(gameUi, hudMain) {
   return { selectPanel, metricsButton: buttons.find(([key]) => key === 'metrics')[1] };
 }
 
-// 先绘制可操作的标题菜单，再让原有 3D 场景在后台初始化。
-async function prepareGameScene() {
+// 标题选择后才启动 WebGL；预热只做当前入口用得到的场景。
+async function prepareGameScene({ earlySite, warmIntro, applyQuality }) {
   await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
   await loadRendering();
-  await core.init();
-  await core.initSurroundings();
+  applyQuality();
+  await core.init({ earlySite });
+  if (!earlySite) await core.initSurroundings();
   core.resize(); // 加载资源期间可能已经有过一次窗口缩放。
   // 先在加载页预热倒带会经过的施工阶段，避免播放中首次编译造成数秒停顿。
-  document.getElementById('loadText').textContent = '预热施工画面…';
-  document.getElementById('loadBar').style.width = '94%';
-  for (const t of [15, 40]) {
-    window.renderAt(t, true, true, true, true);
-    await core.renderer.compileAsync(core.scene, core.camera, core.scene);
+  if (warmIntro) {
+    document.getElementById('loadText').textContent = '预热施工画面…';
+    document.getElementById('loadBar').style.width = '94%';
+    for (const t of [15, 40]) {
+      window.renderAt(t, true, true, true, true);
+      await core.renderer.compileAsync(core.scene, core.camera, core.scene);
+    }
+    window.renderAt(0, true, true, false, false);
   }
   core.renderer.shadowMap.autoUpdate = false;
-  window.renderAt(0, true, true, false, false);
   finishLoading();
 }
 
@@ -368,15 +427,18 @@ async function startGame() {
   let state = null;
   let resume = false;
   let chapterTrial = false;
+  let echoTrial = false, echoShown = false;
   let saveEnabled = !debug && !demoMode && !q.has('jump');
   saveGuard = () => saveEnabled;
   let tutorialAllowed = !debug && !demoMode;
   const settings = loadSettings();
   let scenePrepared = false, appliedQuality;
-  let aiSetting = settings.aiMode;
-  const scene = prepareGameScene().then(() => { scenePrepared = true; setQuality(settings.quality); });
-  void scene.catch(() => {}); // 标题的视频与按钮仍可使用；进游戏时再显示加载错误。
-  setAiMode(settings.aiMode);
+  async function launchScene({ earlySite = false, warmIntro = false } = {}) {
+    startGameLoading();
+    await prepareGameScene({ earlySite, warmIntro, applyQuality: () => setQuality(settings.quality) });
+    scenePrepared = true;
+    if (settings.quality !== appliedQuality) setQuality(settings.quality);
+  }
   const audio = createAudio(settings);
   audio.setScene('title');
   const settingsPanel = createSettings(settings, {
@@ -384,11 +446,6 @@ async function startGame() {
       saveSettings(current);
       audio.applySettings(current);
       if (scenePrepared && current.quality !== appliedQuality) setQuality(current.quality);
-      if (current.aiMode !== aiSetting) {
-        aiSetting = current.aiMode;
-        setAiMode(current.aiMode);
-        if (state) void updateAiStatus();
-      }
       if (state) configureTutorial(state, { allowed: tutorialAllowed, skipInSettings: current.skipTutorial });
     },
     onClear() { saveEnabled = false; clearSave(); },
@@ -418,26 +475,29 @@ async function startGame() {
       location.href = titleChoiceUrl(choice);
       return;
     }
-    if (!scenePrepared) document.getElementById('loadText').textContent = START_TEXT.loading;
-    await scene;
+    startGameLoading();
     const continued = choice.action === 'continue' ? readSave() : saved;
     resume = choice.action === 'continue' && continued.ok;
     let chapterState = null;
     if (choice.action === 'chapter') {
+      if (!DEMO_CHAPTERS.some(({ id }) => id === choice.chapter)) throw new Error(START_TEXT.chapterUnavailable);
       const response = await fetch(`/assets/game/demo-saves/${choice.chapter}.json`);
-      if (!response.ok) throw new Error(`章节存档不存在: ${choice.chapter}`);
+      if (!response.ok) throw new Error(START_TEXT.chapterUnavailable);
       chapterState = deserializeState(await response.text());
       chapterTrial = true;
+      echoTrial = choice.chapter === ECHO_CHAPTER.id;
       resume = true;
       saveEnabled = false;
       tutorialAllowed = false;
     }
     if (!resume && choice.action !== 'chapter') saveEnabled = true;
+    if (choice.action === 'chapter' && !echoTrial) startGameLoading();
+    await launchScene({ earlySite: echoTrial, warmIntro: !resume });
     if (!resume) await playIntro(core);
     document.getElementById('ui').style.display = 'none';
     state = resume ? (chapterState || continued.state) : createState(seed);
   } else {
-    await scene;
+    await launchScene();
     document.getElementById('ui').style.display = 'none';
     state = createState(seed);
   }
@@ -453,7 +513,7 @@ async function startGame() {
   if (cameraRig.target) cameraRig.target.set(0, 18, 60);
 
   // 拾取
-  const pickBoxes = createPickBoxes(core.scene);
+  const pickBoxes = echoTrial ? [] : createPickBoxes(core.scene);
   const tooltip = document.createElement('div');
   tooltip.style.cssText = 'position:fixed;pointer-events:none;background:rgba(8,12,18,.85);color:#f3c873;padding:6px 12px;border-radius:4px;font:14px/1.5 "Noto Serif SC",serif;display:none;z-index:12';
   document.body.appendChild(tooltip);
@@ -521,13 +581,21 @@ async function startGame() {
     active.sort((a, b) => Number(state.packages[b].priority === 'high') - Number(state.packages[a].priority === 'high') || a.localeCompare(b));
     return active[0] || (state.packages.P01.doneDay ? 'P02' : 'P01');
   }
+  const canvas = core.renderer.domElement;
+  const gardenView = createTermGardenView(core.scene);
+  const echoView = echoTrial ? createEchoSiteView(core.scene) : null;
+  const trailView = demoMode ? null : createTrailSceneView(core.scene, core.camera, canvas);
   let canvasPointerDown = null;
   core.renderer.domElement.addEventListener('pointerdown', (e) => {
     canvasPointerDown = { x: e.clientX, y: e.clientY, button: e.button };
   });
   document.addEventListener('click', (e) => {
-    if (e.target !== core.renderer.domElement || e.button !== 0 || !canvasPointerDown) return;
-    if (canvasPointerDown.button !== 0 || Math.hypot(e.clientX - canvasPointerDown.x, e.clientY - canvasPointerDown.y) > 6) return;
+    if (echoTrial || e.target !== canvas || e.button !== 0 || !canvasPointerDown) return;
+    const down = canvasPointerDown;
+    canvasPointerDown = null;
+    if (down.button !== 0 || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
+    if (homeVisible || endingStarted || state.events.active || modal.visible || camFly.flying) return;
+    if (inspectTrailAt(e.clientX, e.clientY)) return;
     const hit = picker.lastHit;
     if (!hit || !hit.pkg) return;
     const b = BUILDINGS.find((x) => x.id === hit.bid);
@@ -553,7 +621,18 @@ async function startGame() {
   // 游戏 UI
   const gameUi = document.createElement('div');
   gameUi.id = 'game-ui';
+  let echoCue = null;
+  if (echoTrial) {
+    gameUi.classList.add('echo-chapter');
+    echoCue = document.createElement('div');
+    echoCue.id = 'echo-site-cue';
+    echoCue.setAttribute('role', 'status');
+    echoCue.hidden = true;
+    gameUi.appendChild(echoCue);
+  }
   document.body.appendChild(gameUi);
+  const objectives = !chapterTrial && !demoMode && !debug && !q.has('jump')
+    ? createSiteObjectives(gameUi, state, { focus: (id) => focusPackage(id, 160) }) : null;
   const hudMain = document.createElement('div');
   hudMain.id = 'hud-main';
   const hudScene = document.createElement('div');
@@ -562,10 +641,11 @@ async function startGame() {
   gameUi.appendChild(hudMain);
 
   const toast = createToast(gameUi);
-  let speed = demoMode ? 3 : 1;
+  let speed = echoTrial ? ECHO_TRIAL.speed : demoMode ? 3 : 1;
   let lastNonZeroSpeed = speed;
   let speedRevision = 0;
   let clearRadioHint = () => {};
+  let trailApproach = false;
   let homeVisible = false;
   let homeCamera = null;
   const hud = createHud(gameUi, state, (s) => { commandResumeAt = 0; changeSpeed(s); }, {
@@ -580,7 +660,7 @@ async function startGame() {
   function changeSpeed(value) {
     speedRevision++;
     speed = value;
-    if (value > 0) { lastNonZeroSpeed = value; clearRadioHint(); }
+    if (value > 0) { lastNonZeroSpeed = value; clearRadioHint(); trailApproach = false; }
     hud.setSpeed(value);
   }
 
@@ -637,16 +717,22 @@ async function startGame() {
     metricsPanel.setGuide(reminder?.trade ?? null);
   }
 
-  const dressRequests = new Map();
   function chooseEvent(eventId, key, speech = '') {
     const r = applyChoice(state, eventId, key, speech);
     if (r.ok) {
       audio.stopSpeech('event');
       // 弹出角色回话
       if (r.reply) radio.addLine(r.reply.npc, r.reply.text, { typewriter: true });
+      if (trailView && r.quiz?.correct && TRAIL_SPOTS.some((spot) => spot.clue === eventId)) {
+        r.quiz.followUp = TRAIL_SCENE_TEXT.nextClue;
+      }
       // 显示事件结算效果（toast 摘要）；节气卡在卡片上直接讲解，这里只留一条对讲记录
       if (r.quiz) radio.addLine('system', [r.quiz.verdict, r.quiz.effect || r.quiz.explain].filter(Boolean).join('：'));
-      else toast.show('已记录你的选择');
+      else if (r.decision && !demoMode) {
+        const receipt = managerReceipt(r.decision);
+        toast.show(receipt);
+        radio.addLine('system', receipt);
+      } else toast.show('已记录你的选择');
       if (eventId === 'E01' || eventId === 'E02' || r.quiz) tutorialCheck(state);
       saveNow();
     } else {
@@ -657,18 +743,153 @@ async function startGame() {
   // 剧本事件用原弹窗，节气卡和寻迹线索用节气卡；对外仍是一个 modal
   const eventModal = createModal(gameUi, chooseEvent);
   const termCard = createTermCard(gameUi, chooseEvent);
-  const almanac = createAlmanac(gameUi, state);
+  const trailCard = createTrailSceneCard(gameUi, { onClose: () => { trailApproach = false; } });
+  const almanac = createAlmanac(gameUi, state, trailView ? {
+    onTrailLocate(id) {
+      trailView.update(trailSceneStatus(state));
+      const center = trailView.pointOf(id);
+      if (!center) return;
+      commandResumeAt = 0;
+      changeSpeed(0);
+      almanac.close();
+      trailApproach = true;
+      canvas.tabIndex = 0;
+      canvas.setAttribute('aria-label', TRAIL_SCENE_TEXT.map);
+      camFly.flyTo(center, 47);
+      canvas.focus();
+      toast.show(TRAIL_SCENE_TEXT.map);
+    },
+    onTrailRelation() {
+      almanac.close();
+      trailCard.relation((choice) => {
+        const result = resolveTrailScene(state, choice);
+        if (result === 'complete') {
+          saveNow();
+          radio.addLine('huang', TRAIL_SCENE_TEXT.memory, { typewriter: true });
+          toast.show(TRAIL_SCENE_TEXT.done);
+          trailView.update(trailSceneStatus(state));
+        }
+        return result;
+      });
+    },
+  } : {});
+  function inspectTrailAt(x, y) {
+    const id = trailView?.pick(x, y);
+    if (!id) return false;
+    const spot = trailSceneStatus(state).spots.find((item) => item.id === id && item.available);
+    if (!spot) return false;
+    trailCard.observe(spot, () => {
+      if (!observeTrailSpot(state, id)) return;
+      trailView.update(trailSceneStatus(state));
+      saveNow();
+      toast.show(TRAIL_SCENE_TEXT.checked);
+    });
+    return true;
+  }
+  canvas.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || homeVisible || endingStarted || state.events.active || modal.visible || camFly.flying) return;
+    const rect = canvas.getBoundingClientRect();
+    if (inspectTrailAt(rect.left + rect.width / 2, rect.top + rect.height / 2)) e.preventDefault();
+  });
+  const consequenceQueue = [];
+  let consequenceResume = null;
+  let echoArriving = false, echoFocused = false;
+  const consequenceCard = createConsequenceCard(gameUi, {
+    onContinue(output) { showNextConsequence(output); },
+    onRemedy(output, remedy) {
+      const result = remedy.key === 'safety'
+        ? rescueSafety(state, output.term)
+        : remedy.key === 'transplant_care' ? rescueTransplant(state)
+          : execute(state, { op: 'emergency', key: remedy.key });
+      toast.show(result.ok ? result.summary : result.human || result.error);
+      if (result.ok) { radio.addLine(output.speaker, '措施收到，我盯着落实。', { typewriter: true }); saveNow(); }
+      showNextConsequence(output);
+    },
+  });
+  function closeSceneOverlays() {
+    eventModal.hide();
+    termCard.hide();
+    almanac.close();
+    trailCard.close();
+  }
+  function stageEchoSite(output) {
+    if (echoFocused) return true;
+    if (!echoArriving) {
+      echoArriving = true;
+      closeSceneOverlays();
+      echoView.show(output.outcome);
+      echoCue.textContent = ECHO_TEXT.arriving;
+      echoCue.hidden = false;
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const radius = window.innerWidth < 700 ? ECHO_SCENE.narrowRadius : ECHO_SCENE.radius;
+      camFly.flyTo(echoView.center, radius, reduced ? 0.14 : ECHO_SCENE.seconds);
+      return false; // 队列保持未消费，模拟继续暂停，直到镜头实际抵达。
+    }
+    if (camFly.flying) return false;
+    echoFocused = true;
+    return true;
+  }
+  function echoPresentation(output, status) {
+    const choice = echoTrialChoice(state);
+    const scene = `${ECHO_TEXT.scene} · ${status.light}`;
+    echoCue.textContent = scene;
+    echoCue.dataset.outcome = output.outcome;
+    echoView.show(output.outcome);
+    return {
+      ...status, scene, step: ECHO_TEXT.phases.site, choice: choice?.label,
+      choiceHeading: ECHO_TEXT.before, now: ECHO_TEXT.today, remedyLabel: ECHO_TEXT.repair,
+      nextLabel: output.outcome === 'risk' ? ECHO_TEXT.skipRepair : ECHO_TEXT.followSite,
+    };
+  }
+  function showNextConsequence(output) {
+    if (consequenceCard.visible) return;
+    const queued = consequenceQueue[0];
+    const trialStatus = echoTrial && queued?.term === 'jingzhe' ? ECHO_TEXT.statuses[queued.outcome] : null;
+    if (trialStatus && !stageEchoSite(queued)) return;
+    const next = consequenceQueue.shift();
+    if (!next && output && consequenceResume) {
+      if (speedRevision === consequenceResume.revision) changeSpeed(consequenceResume.speed);
+      consequenceResume = null;
+    }
+    if (next) {
+      closeSceneOverlays();
+      const presentation = trialStatus ? echoPresentation(next, trialStatus) : null;
+      if (!presentation && next.kind === 'planting') camFly.flyTo(gardenView.center, 44);
+      else if (!presentation && next.pkg) focusPackage(next.pkg, next.kind === 'drainage' ? 125 : 165);
+      consequenceCard.show(next, ['risk', 'miss'].includes(next.outcome) ? rescueForTerm(state, next.term) : null, presentation);
+    }
+  }
+  function queueConsequence(output) {
+    if (demoMode) {
+      radio.addLine(output.speaker, output.text, { typewriter: true });
+      return;
+    }
+    consequenceQueue.push({ ...output, pkgName: PACKAGES[output.pkg]?.name || '' });
+    if (!consequenceResume) {
+      consequenceResume = { speed, revision: speedRevision + 1 };
+      changeSpeed(0);
+    }
+  }
   const modal = {
     show(event) { (event.kind ? termCard : eventModal).show(event); },
-    hide() { eventModal.hide(); termCard.hide(); },
-    updateText: eventModal.updateText,
-    get visible() { return eventModal.visible || termCard.visible || almanac.visible; },
+    hide() { eventModal.hide(); termCard.hide(); consequenceCard.hide(); },
+    get visible() { return eventModal.visible || termCard.visible || almanac.visible || consequenceCard.visible || trailCard.visible || consequenceQueue.length > 0; },
   };
+  function updateSceneFocus() {
+    if (echoTrial || demoMode) return;
+    const active = state.events.active;
+    const storm = eventModal.visible && (active === 'E04' || active === 'E17');
+    const seenTrail = trailCard.visible || termCard.kind === 'trail';
+    const focus = storm || seenTrail || consequenceCard.visible || consequenceQueue.length > 0
+      || (trailApproach && !almanac.visible && !eventModal.visible && !termCard.visible);
+    gameUi.classList.toggle('scene-focus', !!focus);
+  }
   // 托管：新开的正式对局默认交给李工排工，玩家把注意力放在节气卡上
   if (state.steward === undefined && !debug && !demoMode && !chapterTrial) setSteward(state, true);
   function toggleSteward() {
     const on = setSteward(state, !stewardOn(state));
     radio.addLine('li', on ? STEWARD_TEXT.on : STEWARD_TEXT.off, { typewriter: true });
+    if (isManagerDecision(state.events.active)) eventModal.updateDecision(stewardBriefing(state, getActiveEvent(state)));
     saveNow();
   }
 
@@ -688,7 +909,7 @@ async function startGame() {
     changeSpeed(0);
     radio.setBusy(true);
     try {
-      const result = await aiRadio(state, text);
+      const result = await localRadio(state, text);
       const speedAction = result.actions.find((action) => action.op === 'speed');
       if (speedAction) requestedSpeed = Math.max(0, Math.min(3, Math.round(Number(speedAction.value) || 0)));
       advanceAfterCommand = requestedSpeed === null && prevSpeed > 0 && result.actions.some((action) =>
@@ -708,6 +929,7 @@ async function startGame() {
       if (prevEvent && state.events.active !== prevEvent && result.actions.some((action) => action.op === 'answer_event')) {
         audio.stopSpeech('event');
         modal.hide();
+        if (isManagerDecision(prevEvent)) saveNow();
       }
       radio.addLine(result.speaker, result.text, { typewriter: true });
       if (result.valid) state.stats.radioValid++;
@@ -718,6 +940,7 @@ async function startGame() {
       for (const suggestion of result.suggestions || []) {
         if (!suggestion.text || !suggestion.actions.length) continue;
         radio.addSuggestion(suggestion.text, () => {
+          if (isManagerDecision(state.events.active)) { toast.show(MANAGER_DECISION_TEXT.clarify); return; }
           for (const action of suggestion.actions) {
             const result = execute(state, action);
             toast.show(result.ok ? result.summary : result.human);
@@ -809,26 +1032,18 @@ async function startGame() {
     changeSpeed(lastNonZeroSpeed || 1);
   });
 
-  // AI 状态只用于调试，正常游戏不反复提醒离线（离线本身即可完整通关）。
-  const aiStatus = debug ? document.createElement('div') : null;
-  if (aiStatus) {
-    aiStatus.id = 'ai-status';
-    aiStatus.style.cssText = 'position:fixed;top:8px;right:8px;z-index:12;pointer-events:none;font:12px/1.5 sans-serif;color:#aaa;';
-    document.body.appendChild(aiStatus);
-  }
-  async function updateAiStatus() {
-    const online = await checkStatus();
-    state.aiOnline = online;
-    if (!aiStatus) return;
-    aiStatus.textContent = online ? '● AI 在线' : '○ AI 离线';
-    aiStatus.style.color = online ? '#7f7' : '#777';
-  }
-  updateAiStatus();
-  setInterval(updateAiStatus, 30000);
-
   async function openGameHome() {
     if (homeVisible) return;
     homeVisible = true;
+    trailApproach = false;
+    gameUi.classList.remove('scene-focus');
+    trailCard.close();
+    trailView?.setVisible(false);
+    gardenView.setEnabled(false);
+    echoView?.hide();
+    consequenceQueue.length = 0;
+    consequenceResume = null;
+    consequenceCard.hide();
     const resumeSpeed = commandResumeAt ? commandResumeSpeed : speed;
     commandResumeAt = 0;
     changeSpeed(0);
@@ -841,7 +1056,6 @@ async function startGame() {
     cameraRig.controls.enabled = false;
     cameraRig.pan?.clear();
     gameUi.style.display = 'none';
-    if (aiStatus) aiStatus.style.display = 'none';
     tooltip.style.display = 'none';
     commandBadge.classList.remove('show');
     focusMarker.visible = false;
@@ -868,8 +1082,9 @@ async function startGame() {
     cameraRig.controls.enabled = true;
     core.renderer.shadowMap.needsUpdate = true;
     gameUi.style.display = '';
-    if (aiStatus) aiStatus.style.display = '';
     homeVisible = false;
+    trailView?.setVisible(true);
+    gardenView.setEnabled(true);
     audio.setScene('build');
     clock.getDelta();
     changeSpeed(resumeSpeed);
@@ -877,8 +1092,9 @@ async function startGame() {
 
   // 表单控件保留原生 Tab、空格和数字键；画布上 Tab 收起面板，P 键打开档案。
   document.addEventListener('keydown', (e) => {
-    if (e.target.closest?.('input,textarea,select,button,summary,.crew-row,[contenteditable="true"]')) return;
+    if (echoTrial || e.target.closest?.('input,textarea,select,button,summary,.crew-row,[contenteditable="true"]')) return;
     if (e.key === 'Tab') {
+      if (e.target === canvas || trailCard.visible || gameUi.classList.contains('scene-focus') || e.target.closest?.('.manager-decision')) return;
       e.preventDefault();
       gameUi.classList.toggle('collapsed');
       compactPanels.selectPanel('');
@@ -892,7 +1108,8 @@ async function startGame() {
 
   // 速度档位：0 暂停，1/2/3 对应 SPEEDS
   let acc = 0;  // 小数天累加器
-  const vis = new Map();  // b.id → 当前平滑后的 vday
+  const vis = new Map();
+  const renderBuildings = echoTrial ? [] : BUILDINGS;  // b.id → 当前平滑后的 vday
 
   // 初始化 vis
   for (const b of BUILDINGS) vis.set(b.id, b.sched.ex0 - 1);
@@ -941,10 +1158,11 @@ async function startGame() {
     // 先保存可恢复的终点，评分页成功显示后才收掉本局存档。
     const endingSave = saveNow().ok ? serializeState(state) : null;
     picker.dispose();
+    trailCard.close();
+    trailView?.setVisible(false);
     tooltip.style.display = 'none';
     commandBadge.classList.remove('show');
     focusMarker.visible = false;
-    if (aiStatus) aiStatus.style.display = 'none';
     const failed = state.phase === 'failed';
     if (!failed && !state.flags._finalSettled) {
       finalSettlement(state);
@@ -955,9 +1173,7 @@ async function startGame() {
       state.flags._finalSettled = true;
     }
     const content = buildEnding(state);
-    const chronicleFallback = { chronicle: content.chronicle, stoneCandidates: offlineStoneCandidates(state, content), online: false };
-    // 与竣工演出并行；skip/超时只决定本局展示模板，迟到结果不再覆盖。
-    const chronicleRequest = generateChronicle(state, content);
+    content.stoneCandidates = offlineStoneCandidates(state, content);
     window.__game.endingContent = content;
     window.__game.endingStage = failed ? 'chronicle-wait' : 'completion';
     state.phase = 'ending';
@@ -966,16 +1182,29 @@ async function startGame() {
     modal.hide();
     gameUi.style.display = 'none';
     document.getElementById('ui').style.display = 'none';
-    if (!failed) await playCompletion(core, state, debug ? 6 : 1);
-    const chronicle = await waitForChronicle(chronicleRequest, chronicleFallback);
-    content.chronicle = chronicle.chronicle;
-    content.stoneCandidates = chronicle.stoneCandidates;
-    try { content.screenshot = core.renderer.domElement.toDataURL('image/png'); } catch { content.screenshot = null; }
-    window.__game.endingStage = 'ending';
-    await showEnding(content);
-    window.__game.endingStage = 'credits';
-    await showCredits(content.credits, { duration: debug ? 12000 : 90000 });
-    showScore(content, state);
+    const quick = !failed && await playCompletion(core, state, debug ? 6 : 1, !demoMode) === 'quick';
+    if (!failed) {
+      try { content.comparison = captureCampusComparison(core, state); } catch { content.comparison = null; }
+    }
+    try {
+      content.screenshot = content.comparison?.after || core.renderer.domElement.toDataURL('image/png');
+    } catch { content.screenshot = null; }
+    if (quick) {
+      const summary = showScore(content, state, {
+        quick: true,
+        async onBook() {
+          summary.overlay.inert = true;
+          try { await showEnding(content, { directBook: true }); }
+          finally { summary.overlay.inert = false; }
+        },
+      });
+    } else {
+      window.__game.endingStage = 'ending';
+      await showEnding(content);
+      window.__game.endingStage = 'credits';
+      await showCredits(content.credits, { duration: debug ? 12000 : 90000 });
+      showScore(content, state);
+    }
     window.__game.endingStage = 'score';
     if (saveEnabled && endingSave !== null) clearSaveIfUnchanged(endingSave);
     saveEnabled = false;
@@ -996,9 +1225,6 @@ async function startGame() {
       enqueue(state, id);
       return true;
     },
-    generateAiEvent() {
-      state.pendingAiEvent = { day: state.day, tension: state.director?.T || 50, recent: (state.events.recent || []).slice(-5).map((e) => e.title) };
-    },
     answerEvent(key, speech = '') {
       if (!state.events.active) return { ok: false };
       const result = chooseEvent(state.events.active, key, speech);
@@ -1006,13 +1232,16 @@ async function startGame() {
       return result;
     },
     addCash(amount) { state.cash += Number(amount) || 0; },
-    setAiOnline(online) { setAiMode(online ? 'auto' : 'offline'); void updateAiStatus(); },
     jump(n) {
       while (state.day < n && state.phase === 'play') {
         autoHire(state);
         stepDay(state);
-        // 快进时自动回答事件（选第一个选项），但到达目标天数后不再自动回答，让事件弹出
-        if (state.events.active && state.day < n) applyChoice(state, state.events.active, 'A');
+        // 快进自动答普通剧情，但节气后果属于必须能看清的现场反馈，不在后台吞掉。
+        if (state.events.active && state.day < n) {
+          const active = getActiveEvent(state);
+          applyChoice(state, state.events.active, active?.kind
+            ? (eventById(active.id)?.options.find((option) => option.correct)?.key || 'A') : 'A');
+        }
       }
       // 到达目标天后补做一次事件检查，确保 jump=147 能弹出当天事件
       checkEvents(state);
@@ -1023,6 +1252,8 @@ async function startGame() {
       }
     },
     setSpeed(k) { changeSpeed(k); },
+    // 仅调试：把已经发生的回响重新排入镜头队列，不重复结算事故。
+    replayConsequence(output) { queueConsequence(output); },
     hire(trade, n) { return execute(state, { op: 'hire', trade, n }); },
     finishAll() {
       for (const [id, pkg] of Object.entries(state.packages)) {
@@ -1042,7 +1273,6 @@ async function startGame() {
     jump: window.__game.jump,
     addCash: window.__game.addCash,
     triggerEvent: window.__game.triggerEvent,
-    setAiOnline: window.__game.setAiOnline,
   }) : null;
   if (debugPanel) document.addEventListener('keydown', (event) => {
     if (event.key === 'F2') { event.preventDefault(); debugPanel.toggle(); }
@@ -1053,7 +1283,6 @@ async function startGame() {
   if (jumpTo > 1) window.__game.jump(jumpTo);
 
   const clock = new THREE.Clock();
-  let aiEventRequest = null;
   let lastShadowUpdate = -Infinity;
   let lastCompletionFocus = -Infinity;
   let lastShadowSiteDay = null, lastShadowNight = null;
@@ -1063,46 +1292,60 @@ async function startGame() {
   let envCur = { cloud: 0.3, rain: 0, wet: 0, fog: 0.0006 };
   let fps = 0, fpsFrames = 0, fpsMark = performance.now();
 
+  let echoScenePrimed = !echoTrial;
   function frameBody() {
     const dt = Math.min(clock.getDelta(), 0.1);
     if (homeVisible) return;
     cameraRig.update(dt);
     camFly.update(dt);
-    if (endingStarted) return;
-    if (endingReady()) { void startEnding(); return; }
+    if (endingStarted || echoShown) return;
+    if (echoTrial && !modal.visible && echoTrialFinished(state)) {
+      echoShown = true;
+      echoCue.hidden = true;
+      changeSpeed(0);
+      const excerpt = echoTrialExcerpt(state);
+      if (excerpt.memory) radio.addLine('zhou', excerpt.memory.text, { typewriter: true });
+      showEchoTrial(gameUi, excerpt, {
+        replay: () => { location.href = titleChoiceUrl({ action: 'chapter', chapter: ECHO_CHAPTER.id }); },
+        home: () => { location.href = location.pathname; },
+      });
+      return;
+    }
+    if (!echoTrial && endingReady()) { void startEnding(); return; }
     demo?.tick();
+    if (consequenceQueue.length && !consequenceCard.visible) showNextConsequence();
 
     // 先展示待处理事件，再决定是否推进；活跃事件本身比弹窗可见性更权威。
-    if (state.events.active && !modal.visible) {
+    if (state.events.active && !modal.visible && echoScenePrimed) {
       const ev = getActiveEvent(state);
       if (ev) {
         const scenePkg = eventScenePackage(ev);
         ev.location = PACKAGES[scenePkg]?.name || '';
+        if (!demoMode) ev.decision = stewardBriefing(state, ev);
+        ev.echoGuided = echoTrial && ev.id === ECHO_TRIAL.eventId;
+        if (objectives && Object.hasOwn(SITE_OBJECTIVE_BRIEFS, ev.id)) ev.siteObjective = SITE_OBJECTIVE_BRIEFS[ev.id];
+        objectives?.update(true);
         modal.show(ev);
+        if (ev.decision) saveNow();
         if (ev.id === 'E01' && state.tutorial.fastStart === true) changeSpeed(0);
         audio.speak(ev.speaker, ev.text, { queue: true, channel: 'event' });
-        if (scenePkg) focusPackage(scenePkg, ev.id === 'E01' ? 260 : 190);
+        if (scenePkg && !ev.echoGuided) focusPackage(scenePkg, ev.id === 'E01' ? 260 : 190);
         audio.play('sfx_event.mp3');
-        const dressKey = `${ev.id}:${state.day}`;
-        // 节气卡的题面是知识点原文，不交给 AI 润色
-        if (!ev.kind && !dressRequests.has(dressKey)) {
-          const request = dressEvent(state, ev.speaker, ev.text)
-            .then((r) => { if (state.events.active === ev.id && dressKey === `${ev.id}:${state.day}`) modal.updateText(r.text, r.dressed); })
-            .catch(() => {});
-          dressRequests.set(dressKey, request);
-        }
       }
     }
+
+    updateSceneFocus();
 
     // 按速度档推进 stepDay（累加器处理小数天，一帧最多 3 天）
     if (speed > 0 && state.phase === 'play' && !state.events.active && !modal.visible) {
       acc += dt * SPEEDS[speed];
       let steps = 0;
-      while (acc >= 1 && steps < 3 && !endingReady() && state.phase === 'play' && !state.events.active) {
+      while (acc >= 1 && steps < 3 && !endingReady() && state.phase === 'play' && !state.events.active && !consequenceQueue.length && !(echoTrial && echoTrialFinished(state))) {
         const stewardDone = stewardTick(state);
         if (stewardDone.length) radio.addLine('li', STEWARD_TEXT.report.replace('{list}', stewardDone.join('；')));
         const outputs = stepDay(state);
         for (const output of outputs) {
+          if (output.type === 'termConsequence') queueConsequence(output);
           if (output.type === 'term') {
             toast.show(TERM_CARD_TEXT.passive.replace('{name}', output.name).replace('{hou}', output.hou));
             radio.addLine(output.speaker, output.text, { typewriter: true });
@@ -1115,7 +1358,8 @@ async function startGame() {
               toast.show(`${PACKAGES[output.pkg].name}完工`);
             }
           } else if (output.type === 'milestone') audio.play('sfx_milestone.mp3');
-          else if (output.type === 'accident' || output.type === 'weatherWarn') audio.play('sfx_alarm.mp3', 'sfx', 0.65);
+          // 预警音是柔和的双音（−17 LUFS），按原音量 0.65 播放会被紧张音乐盖住，改为与其他通知音同档
+          else if (output.type === 'accident' || output.type === 'weatherWarn') audio.play('sfx_alarm.mp3', 'sfx', 1);
           if (output.type === 'notice' && output.text) radio.addLine('system', output.text, { typewriter: true });
           if (output.type === 'payment' && output.amount > 0) toast.show(`进度款到账 ${Math.round(output.amount)} 万`);
         }
@@ -1126,20 +1370,15 @@ async function startGame() {
       }
     }
 
-    if (endingReady()) {
+    if (!echoTrial && endingReady()) {
       void startEnding();
       return;
     }
 
-    // AI 动态事件：模拟层先下单，UI 层异步到货；失败自动回退随机池
-    if (state.pendingAiEvent && !aiEventRequest) {
-      aiEventRequest = generateAiEvent(state).finally(() => { aiEventRequest = null; });
-    }
-
     // 更新每栋楼的虚拟日（平滑）
     const env = envFromState(state, performance.now() / 1000);
-    const sd = siteDay(state);
-    for (const b of BUILDINGS) {
+    const sd = env.day;
+    for (const b of renderBuildings) {
       const pkg = bidToPkg.get(b.id);
       const target = pkg ? targetVday(b, state.packages[pkg], PACKAGES[pkg]) : (state.packages.P01?.doneDay ? 666 : b.sched.ex0 - 1);
       const cur = vis.get(b.id);
@@ -1190,21 +1429,27 @@ async function startGame() {
       shadowDirty = false;
     }
     core.updateScene((b) => vis.get(b.id), now / 1000, { night: derived.night, siteDay: sd });
+    // 镜头推近或拉远时挖掘机会换细节级别，阴影缓存要跟着重算一次
+    if (core.constr.lodChanged) shadowDirty = true;
     core.rain.material.uniforms.uCam.value.copy(core.camera.position);
     core.rain.visible = derived.rainK > 0.01;
     core.renderFrame(envRender, { usePostProcessing: true, updateShadow: false, draw: true, bar: 0, pano: 0, endDim: 0 });
     core.camera.position.copy(shakeBase);
+    echoScenePrimed = true;
 
     // UI 更新（最多 10 次/秒）
     uiAcc += dt;
     if (uiAcc >= 0.1) {
       uiAcc = 0;
       audio.update(state);
+      trailView?.update(trailSceneStatus(state));
+      gardenView.update(getConsequence(state, 'guyu'), state.day);
       hud.update();
       packagesPanel.update();
       metricsPanel.update();
       updateSiteGuidance();
       updateDispatchReminder();
+      objectives?.update(modal.visible || !!state.events.active || settingsPanel.visible);
       debugPanel?.update(fps);
       if (roster.visible) roster.update();
       while (!modal.visible && state.tutorialLines?.length) {
@@ -1250,6 +1495,13 @@ async function startGame() {
   }
   let uiAcc = 0;
   frame();
+  if (echoTrial) {
+    // 先交给玩家雨前选择；可选远景稍后补齐，失败也不影响现场。
+    const surroundings = () => {
+      if (!homeVisible) void core.initSurroundings({ reportProgress: false, optional: true });
+    };
+    setTimeout(surroundings, ECHO_TRIAL.surroundingsDelayMs);
+  }
 }
 
 if (mode === 'viewer') {
@@ -1271,4 +1523,7 @@ if (mode === 'viewer') {
   await loadRendering();
   const stop = await startFilm();
   addHomeButton(() => showStandaloneHome(stop));
-} else await startGame();
+} else {
+  try { await startGame(); }
+  catch (error) { showStartupFailure(error); }
+}

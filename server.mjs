@@ -1,4 +1,4 @@
-// server.mjs — 静态服务 + /api/llm 代理（只用 node 内置模块，零依赖）
+// server.mjs — 静态服务与可选本机朗读（只用 node 内置模块，零依赖）
 import { createServer } from 'node:http';
 import { readFile, stat, mkdir, unlink, rename, realpath } from 'node:fs/promises';
 import { existsSync, readFileSync, createReadStream } from 'node:fs';
@@ -19,18 +19,13 @@ function loadEnv() {
       const m = line.match(/^\s*([A-Z_][A-Z0-9_]*)\s*=\s*(.*?)\s*$/);
       if (m && !line.trim().startsWith('#')) env[m[1]] = m[2];
     }
-  } catch { /* .env 不存在就是离线模式 */ }
+  } catch { /* 无本机配置时使用默认值 */ }
   return env;
 }
 const ENV = { ...loadEnv(), ...process.env };   // process.env 优先，便于测试注入
 const PORT = Number(ENV.PORT || 8000);
-const LLM_BASE = (ENV.LLM_BASE_URL || 'https://api.deepseek.com/v1').replace(/\/$/, '');
-const LLM_KEY = ENV.LLM_API_KEY || '';
-const LLM_MODEL = ENV.LLM_MODEL || 'deepseek-chat';
-const LLM_TIMEOUT = Number(ENV.LLM_TIMEOUT_MS || 30000);
-const DAILY_LIMIT = Number(ENV.LLM_DAILY_LIMIT || 0);
-
-// 本地参考音色不可用时走 Piper，再由客户端降级到系统朗读。
+// 朗读只用本机 Piper；没有 Piper 模型或编码器时由客户端降级到系统朗读。
+// voice-local/ 里的参考录音和 ZipVoice 模型目前只用于状态显示和实验脚本，合成链路不再使用。
 let FFMPEG = null;
 try { FFMPEG = createRequire(import.meta.url)('ffmpeg-static'); } catch { /* 无编码器时仅回退浏览器朗读 */ }
 const PYTHON = ENV.TTS_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
@@ -40,22 +35,63 @@ const REFERENCE_DIR = resolve(ROOT, ENV.TTS_REFERENCE_DIR ?? 'voice-local');
 const REFERENCE_SCRIPT = join(ROOT, 'scripts/tts-reference.py');
 const REFERENCE_MODEL = join(REFERENCE_DIR, 'sherpa-onnx-zipvoice-distill-int8-zh-en-emilia');
 const REFERENCE_FILES = ['encoder.int8.onnx', 'decoder.int8.onnx', 'tokens.txt', 'lexicon.txt', 'espeak-ng-data', 'vocos_24khz.onnx'];
-const REFERENCE_SPEED = { li: 0.96, chen: 1.02, fang: 0.96, huang: 0.91, zhou: 1.07, zheng: 0.94, qian: 1.03 };
+// Piper 的 huayan 模型本身是女声（实测基频约 209 Hz）。男角色靠 rubberband 降调成男声，
+// 女角色只需轻微调整。pitch 按实测可懂度与基频定：降太多伤可懂度，太多又不像男声。
+// 全部 23 句男声 × 3 次实测：这一组参数的非单音节可懂度 0.956、谐波占比 0.844、
+// 基频中位 175.6 Hz、句内最大停顿 0.172 秒，均优于 ZipVoice 参考音色路径。
 const TTS_PROFILES = Object.freeze({
-  li: { pitch: 1.175, length: 1.10 },
-  chen: { pitch: 1.22, length: 1.02 },
-  fang: { pitch: 1.65, length: 0.98 },
-  huang: { pitch: 1.10, length: 1.18 },
-  zhou: { pitch: 1.24, length: 1.02 },
-  zheng: { pitch: 1.17, length: 1.10 },
-  qian: { pitch: 1.21, length: 1.00 },
+  li: { pitch: 0.74, length: 1.10 },    // 李工：沉稳、慢
+  chen: { pitch: 0.82, length: 1.02 },  // 老陈：稍亮、稍快
+  // 阿芳：唯一女性角色。原 1.65 把基频推到 305–363 Hz，音节可懂度从 1.00 掉到 0.78。
+  fang: { pitch: 1.06, length: 1.00 },
+  // 黄师傅：原先 0.72 是全场最极端的降调，基频约 165 Hz，比其他男角色（173–192 Hz）低一截；
+  // Piper 的女声模型降到这个程度最不自然。升到 0.76 后约 174 Hz，与李工（0.74）、郑处长（0.76）同档，
+  // 语速仍是最慢的（length 1.18）。
+  // 试过给他去掉男声均衡里 100/250 Hz 的提升，语音频带的谐波占比反而从 0.48 降到 0.38，已放弃。
+  huang: { pitch: 0.76, length: 1.18 },
+  zhou: { pitch: 0.84, length: 1.02 },  // 小周：年轻、急促一点
+  zheng: { pitch: 0.76, length: 1.10 }, // 郑处长：克制、压得住
+  qian: { pitch: 0.80, length: 1.00 },
 });
+// 男声 EQ：补低频、压 500 Hz 浑浊、提 8 kHz 空气感。
 const TTS_EQ = 'entry(100,5.3);entry(250,2.4);entry(500,-4.2);entry(1000,4.7);entry(2000,3.7);entry(4000,-4.7);entry(8000,6.0)';
+// 女声不能套男声 EQ：女声基频高，8 kHz +6 dB 和 1 kHz +4.7 dB 会放大齿音与金属感。
+// 这里只轻压 250/500 Hz 的箱体浑浊、略提 1.2 kHz 清晰度与 2.8 kHz 临场感，并压 6 kHz 以上齿音。
+const TTS_EQ_FEMALE = 'entry(250,-1.0);entry(500,-1.5);entry(1200,1.0);entry(2800,2.5);entry(6000,-1.0);entry(9000,-2.0)';
+// 合成响度统一，不能只限峰值：原音频平均音量小、瞬时尖峰高，滑杆拉满也听不清。
+const TTS_LOUDNESS = 'loudnorm=I=-13:TP=-1.5:LRA=9,alimiter=limit=0.89';
+const TTS_FILTER_VERSION = 'voice-huang-v6';
+// Piper 的 espeak 桥在 stdin 非 UTF-8 时会抛 UnicodeEncodeError（"今天有鱼丸汤。"可复现），
+// 表现是 wave 报 "# channels not specified"，整条回退链静默失败。固定子进程编码即可。
+const TTS_CHILD_ENV = { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' };
+
+// 只改送进合成器的文本，不改游戏数据。事件台词里有舞台提示和书名号，
+// 直接送进去会被当成正文读出来（"（沉默很久）"实测多出约 0.8 秒语音）。
+export function normalizeForSpeech(text) {
+  return String(text)
+    .replace(/（[^（）]*）|\([^()]*\)/g, '，')          // 舞台提示：（沉默很久）（皱眉）
+    .replace(/《[^《》]*》/g, ' ')                       // 书名号只留内容
+    .replace(/[“”„‟‘’「」『』]/g, '')                   // 引号不发音
+    .replace(/[—–－]/g, '，')                            // 破折号当停顿
+    .replace(/…+|\.{3,}/g, '，')                         // 省略号当停顿
+    .replace(/[·•]/g, ' ')
+    .replace(/，{2,}/g, '，')
+    .replace(/^[，。、；：！？\s]+/u, '')                 // 句首标点不产生停顿
+    .trim();
+}
+
+// 句末补终止符，合成器才会给出收尾的降调而不是把尾音截断。
+function speechText(text) {
+  const normalized = normalizeForSpeech(text);
+  if (!normalized) return '';
+  return /[。！？]$/u.test(normalized) ? normalized : `${normalized}。`;
+}
+
 let ttsQueue = Promise.resolve();
 
 function runProcess(command, args, input, timeoutMs) {
   return new Promise((resolveRun, rejectRun) => {
-    const child = spawn(command, args, { cwd: ROOT, windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
+    const child = spawn(command, args, { cwd: ROOT, env: TTS_CHILD_ENV, windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
     let stderr = '';
     const timer = setTimeout(() => { child.kill(); rejectRun(new Error('tts_timeout')); }, timeoutMs);
     child.stderr.on('data', (chunk) => { if (stderr.length < 4000) stderr += String(chunk); });
@@ -78,7 +114,7 @@ function referenceReady(gender) {
 }
 
 function ttsAvailable() {
-  return !!(FFMPEG && (existsSync(TTS_MODEL) || referenceReady('male') || referenceReady('female')));
+  return !!(FFMPEG && existsSync(TTS_MODEL));
 }
 
 async function renderSpeech(key, generate, filter) {
@@ -98,26 +134,21 @@ async function renderSpeech(key, generate, filter) {
   }
 }
 
-async function synthesizeTts(speaker, text) {
+async function synthesizeTts(speaker, rawText) {
   const { gender } = speechProfile(speaker);
-  if (referenceReady(gender)) {
-    try {
-      const hash = createHash('sha256').update(`zipvoice-v1\0${speaker}\0${REFERENCE_SPEED[speaker]}\0${text}\0`);
-      for (const ext of ['wav', 'txt']) hash.update(await readFile(join(REFERENCE_DIR, `${gender}.${ext}`)));
-      for (const file of REFERENCE_FILES) {
-        const meta = await stat(join(REFERENCE_MODEL, file));
-        hash.update(`\0${meta.size}:${meta.mtimeMs}`);
-      }
-      const data = await renderSpeech(hash.digest('hex'), (raw) => runProcess(PYTHON, [
-        REFERENCE_SCRIPT, REFERENCE_DIR, gender, raw, String(REFERENCE_SPEED[speaker]),
-      ], text, 15000), 'alimiter=limit=0.9');
-      return { data, engine: 'zipvoice-reference' };
-    } catch { console.warn('[tts] reference synthesis failed; trying Piper'); }
-  }
+  const text = speechText(rawText);
+  if (!text) throw new Error('tts_empty_text');
+  // 全部角色都走 Piper，不再按句子长度切换引擎：
+  // 1) 参考音色本身不是男声——male.wav 实测基频 205–213 Hz，80–160 Hz 几乎无能量，
+  //    克隆出来 6 个男角色都是同一个偏高嗓音；female.wav 更是气声录音（500 Hz 以下能量 0.7%）。
+  // 2) 之前"短句交给 Piper、长句走参考音色"会让同一角色长短句换音色，
+  //    而 Piper 女声模型配 1.10–1.24 的升调反而比参考音色更女声。
+  // 3) Piper 谐波占比 0.844（参考音色 0.648–0.704）、句内停顿翻倍、合成快 36%，可懂度持平。
   if (!existsSync(TTS_MODEL)) throw new Error('tts_unavailable');
   const profile = TTS_PROFILES[speaker];
-  const key = createHash('sha1').update(`${speaker}\0${text}`).digest('hex');
-  const filter = `rubberband=pitch=${profile.pitch}:tempo=1.0:formant=preserved,firequalizer=gain_entry='${TTS_EQ}',alimiter=limit=0.9`;
+  const key = createHash('sha1').update(`${TTS_FILTER_VERSION}\0${speaker}\0${text}`).digest('hex');
+  const eq = gender === 'female' ? TTS_EQ_FEMALE : TTS_EQ;
+  const filter = `rubberband=pitch=${profile.pitch}:tempo=1.0:formant=preserved,firequalizer=gain_entry='${eq}',${TTS_LOUDNESS}`;
   const data = await renderSpeech(key, (raw) => runProcess(PYTHON, [
     '-m', 'piper', '-m', TTS_MODEL, '--data-dir', join(ROOT, 'assets/game/tts'),
     '-f', raw, '--length-scale', String(profile.length), '--sentence-silence', '0.3',
@@ -131,22 +162,6 @@ function publiclyServed(path) {
     && ['assets/', 'src/', 'node_modules/three/'].some((prefix) => path.startsWith(prefix));
 }
 
-// ---- 限流与配额 ----
-const callLog = [];            // 每分钟 30 次
-let dailyCount = 0;
-let dailyReset = new Date().toDateString();
-function throttle() {
-  const today = new Date().toDateString();
-  if (today !== dailyReset) { dailyReset = today; dailyCount = 0; }
-  if (DAILY_LIMIT > 0 && dailyCount >= DAILY_LIMIT) return 'quota';
-  const now = Date.now();
-  while (callLog.length && now - callLog[0] > 60000) callLog.shift();
-  if (callLog.length >= 30) return 'rate';
-  callLog.push(now);
-  dailyCount++;
-  return null;
-}
-
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -156,71 +171,10 @@ const MIME = {
   '.ico': 'image/x-icon', '.pdf': 'application/pdf', '.zip': 'application/zip',
 };
 
-const KIND_WHITELIST = new Set(['radio', 'talk', 'advisor', 'dress', 'event', 'chronicle', 'stone']);
 
 function send(res, code, body, type = 'application/json') {
   res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' });
   res.end(typeof body === 'string' ? body : JSON.stringify(body));
-}
-
-async function handleLlm(req, res) {
-  let body = '';
-  for await (const chunk of req) {
-    body += chunk;
-    if (body.length > 65536) { send(res, 413, { ok: false, error: 'too_large' }); return; }
-  }
-  let payload;
-  try { payload = JSON.parse(body); } catch { send(res, 400, { ok: false, error: 'bad_json' }); return; }
-  const { kind, messages, temperature = 0.7, max_tokens = 600, json = false } = payload || {};
-  if (!KIND_WHITELIST.has(kind)) { send(res, 400, { ok: false, error: 'bad_kind' }); return; }
-  if (!Array.isArray(messages) || messages.length === 0) { send(res, 400, { ok: false, error: 'bad_messages' }); return; }
-  if (!LLM_KEY) { send(res, 200, { ok: false, error: 'no_key' }); return; }
-  const t = throttle();
-  if (t) { send(res, 200, { ok: false, error: t }); return; }
-
-  const started = Date.now();
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), LLM_TIMEOUT);
-  try {
-    const reqBody = {
-      model: LLM_MODEL, messages, temperature,
-      max_tokens: Math.min(max_tokens, 1200),
-    };
-    if (json) reqBody.response_format = { type: 'json_object' };
-    let r = await fetch(`${LLM_BASE}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${LLM_KEY}` },
-      body: JSON.stringify(reqBody),
-      signal: ctrl.signal,
-    });
-    // 服务商不支持 response_format 时去掉重试一次
-    if (!r.ok && json) {
-      delete reqBody.response_format;
-      r = await fetch(`${LLM_BASE}/chat/completions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${LLM_KEY}` },
-        body: JSON.stringify(reqBody),
-        signal: ctrl.signal,
-      });
-    }
-    if (!r.ok) {
-      const txt = await r.text().catch(() => '');
-      console.log(`[llm] ${kind} upstream ${r.status} ${Date.now() - started}ms`);
-      send(res, 200, { ok: false, error: `upstream_${r.status}` });
-      return;
-    }
-    const data = await r.json();
-    const content = data?.choices?.[0]?.message?.content ?? '';
-    const usage = data?.usage;
-    console.log(`[llm] ${kind} ok ${Date.now() - started}ms tokens=${usage?.total_tokens ?? '?'}`);
-    send(res, 200, { ok: true, content, latencyMs: Date.now() - started });
-  } catch (e) {
-    const isTimeout = e.name === 'AbortError';
-    console.log(`[llm] ${kind} ${isTimeout ? 'timeout' : 'error'} ${Date.now() - started}ms`);
-    send(res, 200, { ok: false, error: isTimeout ? 'timeout' : 'network' });
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 async function handleTts(req, res) {
@@ -259,11 +213,7 @@ const server = createServer(async (req, res) => {
     return;
   }
   if (path === '/api/tts' && req.method === 'POST') { await handleTts(req, res); return; }
-  if (path === '/api/llm/status' && req.method === 'GET') {
-    send(res, 200, { online: !!LLM_KEY && (DAILY_LIMIT === 0 || dailyCount < DAILY_LIMIT), model: LLM_MODEL });
-    return;
-  }
-  if (path === '/api/llm' && req.method === 'POST') { await handleLlm(req, res); return; }
+  if (path.startsWith('/api/')) { send(res, 404, { ok: false, error: 'not_found' }); return; }
 
   // 静态文件
   const fp = join(ROOT, path === '/' ? 'index.html' : path);
@@ -304,5 +254,5 @@ const server = createServer(async (req, res) => {
 });
 
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`校园服务器 http://127.0.0.1:${PORT}/  (LLM: ${LLM_KEY ? LLM_MODEL + ' 在线' : '未配置 Key，离线模式'})`);
+  console.log(`校园服务器 http://127.0.0.1:${PORT}/  （独立运行）`);
 });

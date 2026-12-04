@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'self'">
 <title>一座校园的诞生 · 福州软件职业技术学院</title>
 <!-- 项目内“999”图标，不使用校徽或外部标志 -->
 <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
@@ -57,6 +58,7 @@
   #loading .bar i{display:block;height:100%;width:0;background:#f3c873;transition:width .3s}
   #loading .p{font-size:14px;color:#f3c873;min-width:38px;text-align:right;font-variant-numeric:tabular-nums}
   #loading .s{font-size:13px;letter-spacing:1px;opacity:.8}
+  #loading-home{position:fixed;top:16px;left:16px}
 </style>
 <script type="importmap">
 { "imports": { "three": "/node_modules/three/build/three.module.js", "three/addons/": "/node_modules/three/examples/jsm/" } }

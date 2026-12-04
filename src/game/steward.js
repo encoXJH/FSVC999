@@ -4,6 +4,8 @@ import { PACKAGES } from './data/packages.js';
 import { TRADES } from './data/trades.js';
 import { DISPATCH_MILESTONES as PLAN } from './data/dispatch-plan.js';
 import { execute } from './commands.js';
+import { MANAGER_DECISIONS } from './data/manager-decisions.js';
+import { isManagerDecision } from './manager-decision.js';
 
 const total = (crew) => crew.n + crew.incoming.reduce((sum, batch) => sum + batch.n, 0);
 
@@ -18,6 +20,14 @@ export function stewardOn(state) {
 export function setSteward(state, on) {
   state.steward = { ...(state.steward || {}), on: !!on };
   return state.steward.on;
+}
+
+// 用原事件队列当待办；建议只用于呈现，不能产生指令、预选项或修改状态。
+export function stewardBriefing(state, event) {
+  if (!isManagerDecision(event?.id)) return null;
+  const definition = MANAGER_DECISIONS[event.id];
+  const recommended = stewardOn(state) && event.options.some((option) => option.key === definition.recommended && !option.locked);
+  return { advice: recommended ? definition.advice : '', recommendedKey: recommended ? definition.recommended : null };
 }
 
 // 每天开工前调用一次；返回当天实际执行的指令摘要，供界面让李工汇报

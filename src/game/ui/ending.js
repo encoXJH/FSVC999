@@ -1,3 +1,4 @@
+import { RESULT_TEXT } from '../data/project-results.js';
 import { showChronicleBook } from './chronicle.js';
 
 function el(tag, className, text = '') {
@@ -14,13 +15,14 @@ function button(text, onClick) {
 }
 
 // 黑底结局正文，随后展示本卡的模板纪念册。
-export function showEnding(content) {
+export function showEnding(content, { directBook = false } = {}) {
   return new Promise((resolve) => {
     const overlay = el('section', 'ending-screen');
     overlay.id = 'ending-screen';
     const page = el('div', 'ending-page');
     overlay.appendChild(page);
     document.body.appendChild(overlay);
+    if (directBook) { showChronicle(page, content, resolve, true); return; }
 
     page.appendChild(el('h1', 'ending-title', content.title));
     const paragraphs = el('div', 'ending-text');
@@ -34,9 +36,9 @@ export function showEnding(content) {
   });
 }
 
-function showChronicle(page, content, resolve) {
+function showChronicle(page, content, resolve, direct = false) {
   showChronicleBook(page, content, () => {
     document.getElementById('ending-screen')?.remove();
     resolve();
-  });
+  }, direct ? { completeLabel: RESULT_TEXT.backToResult, closeLabel: RESULT_TEXT.backToResult } : undefined);
 }

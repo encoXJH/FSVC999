@@ -17,6 +17,8 @@ import { EVENTS } from './data/events.js';
 import { check as eventsCheckImpl, fireAccidentEvent } from './events.js';
 import { directorTick } from './director.js';
 import { passiveTermLine } from './term-cards.js';
+import { TERM_CONSEQUENCE_RULES } from './data/term-consequences.js';
+import { coldPour, coldHandoffWait, noteLandscapeProgress, termConsequenceTick, accidentMultiplier as termAccidentMultiplier, noteTermAccident, hasDrainageConsequence } from './term-consequences.js';
 function eventsCheck(state) { eventsCheckImpl(state); return []; }
 
 // 汇总当日修正：政策、角色加成、应急措施、mods
@@ -161,7 +163,11 @@ function produce(state, assignments, mods, rng) {
     if (phase === 'FA' && state.flags.apprentice) q += 4;
     if (state.flags.bribe_taken && ['P02', 'P03', 'P04', 'P05', 'P06', 'P07'].includes(pkgId) && phase === 'ST') q -= 6;
     if (phase === 'FA' && state.weather.today.type === 'humid' && !state.emergency.dehumid) q -= 10;
-    if (phase === 'ST' && state.weather.today.type === 'cold' && !state.emergency.winterCure) q -= 4;
+    if (phase === 'ST' && state.weather.today.type === 'cold') {
+      const protectedPour = actualProd > 0 && coldPour(state, pkgId, outputs);
+      if (!protectedPour && !state.emergency.winterCure) q -= 4;
+    }
+    if (pkgId === TERM_CONSEQUENCE_RULES.planting.package && actualProd > 0) noteLandscapeProgress(state);
     q += rng.gauss(0, QUALITY_NOISE);
     pkg.qSum += q * actualProd;
 
@@ -172,8 +178,9 @@ function produce(state, assignments, mods, rng) {
       // ST/TR 完成后进入 15 天等待
       const newPhase = def.phases[pkg.phaseIdx];
       if (newPhase === 'FA' && (phase === 'ST' || phase === 'TR')) {
-        pkg.wait = ACCEPT_WAIT;
+        pkg.wait = ACCEPT_WAIT + coldHandoffWait(state, pkgId);
       }
+      if (phase === 'EX') pkg.excavatedDay = state.day;
       outputs.push({ type: 'phaseDone', pkg: pkgId, phase });
     } else if (pkg.prog >= wu && pkg.phaseIdx === def.phases.length - 1) {
       // 包完工
@@ -235,16 +242,18 @@ function weatherHazards(state, rng, assignments) {
     if (typhoonKey === 'typhoon1' && level === 'full') {
       outputs.push({ type: 'notice', text: '杜苏芮过境。工地无人员受伤，2 台临时围挡倒伏，已修复。' });
     }
-    if (factor > 0 && rng.chance(def.severeP * factor)) {
+    const severe = factor > 0 && rng.chance(def.severeP * factor);
+    if (severe) {
       const pkgId = Object.keys(assignments).find((id) => ['earth', 'structure', 'finish'].some((trade) => (assignments[id][trade] || 0) > 0));
       const effect = applyAccident(state, 'severe', pkgId);
       outputs.push({ type: 'accident', level: 'severe', effect, cause: 'typhoon' });
     }
+    (state.stats.typhoonReports ||= {})[typhoonKey] = { day: state.day, level, loss, severe };
     state.emergency.typhoonPrepFor = null;
   }
 
   const weather = WEATHER[state.weather.today.type];
-  const activeEX = Object.entries(state.packages).filter(([id, p]) => !p.doneDay && PACKAGES[id].phases[p.phaseIdx] === 'EX' && canWork(state, id));
+  const activeEX = Object.entries(state.packages).filter(([id, p]) => !p.doneDay && PACKAGES[id].phases[p.phaseIdx] === 'EX' && canWork(state, id) && !hasDrainageConsequence(state, id));
   if (weather?.collapse && activeEX.length && state.emergency.pumpUntil < state.day && rng.chance(weather.collapse)) {
     const [pkgId] = rng.pick(activeEX);
     const pkg = state.packages[pkgId];
@@ -267,7 +276,7 @@ function accidentCheck(state, assignments, mods, rng) {
   const totalCrews = Object.values(state.crews).reduce((a, c) => a + (c.n || 0), 0);
   if (totalCrews === 0) return outputs;
   let p = ACC_BASE * (totalCrews / ACC_CREW_DIV) * (1 + Math.max(0, ACC_SAFETY_MID - state.metrics.safety) / ACC_SAFETY_DIV);
-  p *= mods.accMult;
+  p *= mods.accMult * termAccidentMultiplier(state, assignments);
   if (!rng.chance(p)) return outputs;
 
   // 判定严重度
@@ -278,6 +287,7 @@ function accidentCheck(state, assignments, mods, rng) {
 
   const pkgId = Object.keys(assignments).find((id) => ['earth', 'structure', 'finish'].some((trade) => (assignments[id][trade] || 0) > 0));
   const effect = applyAccident(state, level, pkgId);
+  noteTermAccident(state, pkgId, outputs);
   outputs.push({ type: 'accident', level, effect });
   return outputs;
 }
@@ -354,9 +364,12 @@ export function stepDay(state) {
   // 6. 生产
   outputs.push(...produce(state, assignments, mods, rng));
 
-  // 7. 天气灾害与事故
+  // 7. 天气灾害与事故；节气后果以实际生产的工作面为准
+  const termOutputs = termConsequenceTick(state, rng, assignments);
   outputs.push(...weatherHazards(state, rng, assignments));
   outputs.push(...accidentCheck(state, assignments, mods, rng));
+  outputs.push(...termOutputs.filter((output) => output.outcome !== 'risk'
+    || !outputs.some((item) => item.type === 'termConsequence' && item.outcome === 'miss' && item.term === output.term && item !== output)));
 
   // 8. 成本
   const costs = dailyCost(state);

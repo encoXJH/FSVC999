@@ -1,30 +1,5 @@
+import { ECHO_TEXT } from '../data/echo-trial.js';
 import { NPCS } from '../data/npcs.js';
-
-export function waitForChronicle(request, fallback) {
-  return new Promise((resolve) => {
-    const overlay = document.createElement('div');
-    overlay.id = 'chronicle-wait';
-    overlay.className = 'chronicle-wait';
-    const text = document.createElement('div');
-    text.textContent = 'AI 正在为你写纪念册……';
-    const skip = document.createElement('button');
-    skip.className = 'ending-button';
-    skip.textContent = '跳过';
-    overlay.append(text, skip);
-    document.body.appendChild(overlay);
-    let settled = false;
-    const timer = setTimeout(() => finish(fallback), 25000);
-    function finish(result) {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      overlay.remove();
-      resolve(result);
-    }
-    skip.addEventListener('click', () => finish(fallback), { once: true });
-    request.then(finish).catch(() => finish(fallback));
-  });
-}
 
 function loadImage(src) {
   return new Promise((resolve) => {
@@ -77,7 +52,13 @@ async function downloadImage(content) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function showChronicleBook(container, content, done) {
+export function appendTermFacts(container, facts) {
+  const list = el('ul', 'chronicle-term-facts');
+  for (const fact of facts) list.appendChild(el('li', '', ECHO_TEXT.factLine.replace('{day}', fact.day).replace('{text}', () => fact.text)));
+  container.appendChild(list);
+}
+
+export function showChronicleBook(container, content, done, { completeLabel = '播放片尾字幕', closeLabel } = {}) {
   container.replaceChildren();
   container.classList.add('chronicle-page');
   const book = content.chronicle;
@@ -99,12 +80,16 @@ export function showChronicleBook(container, content, done) {
     body.replaceChildren();
     nav.replaceChildren();
     if (index === 0) {
-      body.appendChild(el('div', 'ending-kicker', book.template ? '竣工纪念册 · 离线模板' : '竣工纪念册 · AI 本局生成'));
+      body.appendChild(el('div', 'ending-kicker', '竣工纪念册 · 本局记录'));
       body.appendChild(el('h1', 'ending-title', book.title));
       body.appendChild(el('div', 'chronicle-cover-meta', `${content.days} 天 · 评级 ${content.grade}`));
     } else if (index === 1) {
       body.appendChild(el('h2', 'chronicle-section-title', '前言'));
       body.appendChild(el('p', 'chronicle-preface', book.preface));
+      if (content.termFacts?.length) {
+        body.appendChild(el('h3', 'chronicle-section-title', ECHO_TEXT.entries));
+        appendTermFacts(body, content.termFacts);
+      }
     } else if (index === 2) {
       body.appendChild(el('h2', 'chronicle-section-title', '给这一局的一首诗'));
       body.appendChild(el('blockquote', 'chronicle-poem', book.poem));
@@ -119,8 +104,9 @@ export function showChronicleBook(container, content, done) {
       }
       body.appendChild(farewells);
     }
+    if (closeLabel && index !== 3) nav.appendChild(navButton(closeLabel, done));
     if (index > 0) nav.appendChild(navButton('上一页', () => { index--; render(); }));
-    nav.appendChild(navButton(index === 3 ? '播放片尾字幕' : '下一页', () => {
+    nav.appendChild(navButton(index === 3 ? completeLabel : '下一页', () => {
       if (index === 3) { done(); return; }
       index++;
       render();

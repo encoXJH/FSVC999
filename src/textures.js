@@ -521,14 +521,191 @@ export function roofTexture(kind = 'flat') {
   return t;
 }
 
-// Concrete frame tile: one bay x one floor, alpha-cut openings
+// 工地贴图各自用固定的局部随机序列，不占用全局 rand()，改动后塔吊相位等下游随机结果不变。
+function lrand(seed) { let s = seed % 2147483646 || 1; return () => (s = (s * 16807) % 2147483647) / 2147483647; }
+function speckle(g, r, w, h, n, a) {
+  for (let i = 0; i < n; i++) { const v = r() < 0.5 ? 0 : 255; g.fillStyle = `rgba(${v},${v},${v},${r() * a})`; g.fillRect(r() * w, r() * h, 1 + r() * 2, 1 + r() * 2); }
+}
+
+// 现浇混凝土：分仓深浅、模板拼缝、流痕与细裂缝
+export function concreteTexture() {
+  if (cache.has('concrete')) return cache.get('concrete');
+  const r = lrand(4021), [c, g] = canvas(256, 256);
+  g.fillStyle = '#cbc7bd'; g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 30; i++) { const v = r() < 0.5 ? 255 : 40; g.fillStyle = `rgba(${v},${v},${v - 8},${0.025 + r() * 0.05})`; g.fillRect(r() * 256, r() * 256, 30 + r() * 90, 20 + r() * 70); }
+  g.strokeStyle = 'rgba(70,66,58,0.3)'; g.lineWidth = 1.5;
+  for (let i = 0; i <= 256; i += 64) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 256); g.stroke(); g.beginPath(); g.moveTo(0, i); g.lineTo(256, i); g.stroke(); }
+  for (let i = 0; i < 46; i++) {
+    const x = r() * 256, y = r() * 256, l = 18 + r() * 70, gr = g.createLinearGradient(0, y, 0, y + l);
+    gr.addColorStop(0, 'rgba(58,54,48,0.17)'); gr.addColorStop(1, 'rgba(58,54,48,0)'); g.fillStyle = gr; g.fillRect(x, y, 2 + r() * 5, l);
+  }
+  for (let i = 0; i < 14; i++) {
+    g.strokeStyle = `rgba(60,56,50,${0.12 + r() * 0.14})`; g.lineWidth = 0.8; g.beginPath();
+    let x = r() * 256, y = r() * 256; g.moveTo(x, y);
+    for (let k = 0; k < 5; k++) { x += (r() - 0.5) * 26; y += r() * 16; g.lineTo(x, y); }
+    g.stroke();
+  }
+  speckle(g, r, 256, 256, 5000, 0.07);
+  const t = tex(c, { repeat: true });
+  cache.set('concrete', t);
+  return t;
+}
+
+// 场地土：深浅土块、碎石与机械碾压出的轮迹
+export function soilTexture() {
+  if (cache.has('soil')) return cache.get('soil');
+  const r = lrand(7331), [c, g] = canvas(256, 256);
+  // 底色取场地土面的线性色 (0.57,0.44,0.32) 换算到 sRGB，这样土堆、坑底和地面是同一种土
+  g.fillStyle = '#c4ab91'; g.fillRect(0, 0, 256, 256);
+  // 深浅土块用柔边渐变，硬边的椭圆近看像水渍
+  for (let i = 0; i < 70; i++) {
+    const x = r() * 256, y = r() * 256, rad = 14 + r() * 40, c = r() < 0.55 ? '118,86,58' : '234,212,182';
+    const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+    gr.addColorStop(0, `rgba(${c},${0.07 + r() * 0.1})`); gr.addColorStop(1, `rgba(${c},0)`);
+    g.fillStyle = gr; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+  for (let i = 0; i < 420; i++) {
+    const s = 0.8 + r() * 2.2, v = 150 + r() * 80;
+    g.fillStyle = `rgba(${v},${v * 0.9},${v * 0.78},${0.3 + r() * 0.35})`;
+    g.beginPath(); g.ellipse(r() * 256, r() * 256, s, s * 0.7, r() * 3.14, 0, 6.3); g.fill();
+  }
+  g.strokeStyle = 'rgba(96,70,48,0.1)'; g.lineWidth = 3;
+  for (let i = 0; i < 9; i++) { const y = r() * 256; g.beginPath(); g.moveTo(0, y); g.bezierCurveTo(80, y + (r() - 0.5) * 16, 170, y + (r() - 0.5) * 16, 256, y); g.stroke(); }
+  speckle(g, r, 256, 256, 7000, 0.09);
+  const t = tex(c, { repeat: true });
+  cache.set('soil', t);
+  return t;
+}
+
+// 基坑侧壁：自上而下表土、褐土、红壤、灰粘土，顶部一圈冠梁。纵向不重复（v 铺满坑深）
+export function pitWallTexture() {
+  if (cache.has('pitwall')) return cache.get('pitwall');
+  const r = lrand(9157), [c, g] = canvas(256, 128);
+  const bands = [[0, 0.1, '#c4c0b6'], [0.1, 0.2, '#9a7a5c'], [0.2, 0.48, '#b8946c'], [0.48, 0.66, '#b97c52'], [0.66, 1, '#a39684']];
+  for (const [a, b, col] of bands) { g.fillStyle = col; g.fillRect(0, a * 128, 256, (b - a) * 128 + 1); }
+  for (let i = 0; i < 90; i++) {
+    const y = 14 + r() * 114, x = r() * 256, w = 20 + r() * 80;
+    g.strokeStyle = `rgba(${r() < 0.5 ? '60,40,26' : '214,180,140'},${0.08 + r() * 0.12})`; g.lineWidth = 1 + r() * 2.5;
+    g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + w / 2, y + (r() - 0.5) * 5, x + w, y + (r() - 0.5) * 3); g.stroke();
+  }
+  for (let i = 0; i < 30; i++) {
+    const x = r() * 256, y = 14 + r() * 80, l = 14 + r() * 40, gr = g.createLinearGradient(0, y, 0, y + l);
+    gr.addColorStop(0, 'rgba(40,30,22,0.22)'); gr.addColorStop(1, 'rgba(40,30,22,0)'); g.fillStyle = gr; g.fillRect(x, y, 2 + r() * 4, l);
+  }
+  g.fillStyle = 'rgba(30,24,18,0.35)'; g.fillRect(0, 12, 256, 2);
+  for (let x = 0; x < 256; x += 64) { g.fillStyle = 'rgba(60,56,50,0.4)'; g.fillRect(x, 0, 1.5, 13); }
+  speckle(g, r, 256, 128, 3500, 0.1);
+  const t = tex(c);
+  cache.set('pitwall', t);
+  return t;
+}
+
+// 基础板上的钢筋网：近看是网格，远看融成一层锈色
+export function rebarGridTexture() {
+  if (cache.has('rebargrid')) return cache.get('rebargrid');
+  const [c, g] = canvas(64, 64);
+  g.clearRect(0, 0, 64, 64);
+  g.strokeStyle = 'rgba(122,74,44,0.85)'; g.lineWidth = 3;
+  for (let i = 0; i <= 64; i += 16) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 64); g.stroke(); g.beginPath(); g.moveTo(0, i); g.lineTo(64, i); g.stroke(); }
+  const t = tex(c, { repeat: true });
+  cache.set('rebargrid', t);
+  return t;
+}
+
+// 螺纹钢束 / 木模板堆
+export function rebarTexture() {
+  if (cache.has('rebar')) return cache.get('rebar');
+  const r = lrand(2211), [c, g] = canvas(64, 64);
+  g.fillStyle = '#8a5a3a'; g.fillRect(0, 0, 64, 64);
+  for (let y = 0; y < 64; y += 5) { g.fillStyle = y % 10 ? '#9b6844' : '#744a30'; g.fillRect(0, y, 64, 2.5); g.fillStyle = 'rgba(30,18,10,0.5)'; g.fillRect(0, y + 4, 64, 1); }
+  for (const x of [12, 52]) { g.fillStyle = 'rgba(40,36,34,0.75)'; g.fillRect(x, 0, 3, 64); }
+  speckle(g, r, 64, 64, 500, 0.12);
+  const t = tex(c, { repeat: true });
+  cache.set('rebar', t);
+  return t;
+}
+export function plywoodTexture() {
+  if (cache.has('plywood')) return cache.get('plywood');
+  const r = lrand(3319), [c, g] = canvas(64, 64);
+  g.fillStyle = '#c89a5a'; g.fillRect(0, 0, 64, 64);
+  for (let y = 0; y < 64; y += 8) { g.fillStyle = y % 16 ? '#bd8f52' : '#d0a566'; g.fillRect(0, y, 64, 7); g.fillStyle = 'rgba(70,44,20,0.6)'; g.fillRect(0, y + 7, 64, 1); }
+  for (let i = 0; i < 40; i++) { g.strokeStyle = `rgba(110,70,30,${0.08 + r() * 0.12})`; g.lineWidth = 1; const x = r() * 64, y = r() * 64; g.beginPath(); g.moveTo(x, y); g.lineTo(x + 10 + r() * 30, y + (r() - 0.5) * 3); g.stroke(); }
+  const t = tex(c, { repeat: true });
+  cache.set('plywood', t);
+  return t;
+}
+
+// 蓝色压型钢板施工围挡：竖向压型肋、顶部白色压条、底部泥点
+export function hoardingTexture() {
+  if (cache.has('hoarding')) return cache.get('hoarding');
+  const r = lrand(5512), [c, g] = canvas(256, 128);
+  g.fillStyle = '#2f62b0'; g.fillRect(0, 0, 256, 128);
+  for (let x = 0; x < 256; x += 16) { g.fillStyle = 'rgba(255,255,255,0.13)'; g.fillRect(x, 0, 5, 128); g.fillStyle = 'rgba(0,0,20,0.2)'; g.fillRect(x + 9, 0, 4, 128); }
+  g.fillStyle = '#f2f4f6'; g.fillRect(0, 0, 256, 18); g.fillStyle = '#2a56a0'; g.fillRect(0, 18, 256, 3);
+  g.fillStyle = '#e8c53a'; g.fillRect(0, 118, 256, 10);
+  for (let x = 0; x < 256; x += 32) { g.fillStyle = 'rgba(20,24,30,0.55)'; g.fillRect(x, 0, 2, 128); }
+  for (let i = 0; i < 70; i++) { g.fillStyle = `rgba(150,118,84,${0.1 + r() * 0.25})`; g.beginPath(); g.arc(r() * 256, 128 - r() * r() * 46, 1 + r() * 3.5, 0, 6.3); g.fill(); }
+  const t = tex(c);
+  cache.set('hoarding', t);
+  return t;
+}
+
+// 集装箱式板房立面：波纹板、门、窗；屋顶用压型钢板
+export function containerTexture() {
+  if (cache.has('container')) return cache.get('container');
+  const r = lrand(6617), [c, g] = canvas(256, 128);
+  g.fillStyle = '#eeeeea'; g.fillRect(0, 0, 256, 128);
+  for (let x = 0; x < 256; x += 8) { g.fillStyle = 'rgba(255,255,255,0.5)'; g.fillRect(x, 0, 3, 128); g.fillStyle = 'rgba(60,70,90,0.13)'; g.fillRect(x + 5, 0, 2, 128); }
+  g.fillStyle = '#2b5fa8'; g.fillRect(0, 0, 256, 7); g.fillRect(0, 121, 256, 7);
+  // 门
+  g.fillStyle = '#dfe3e6'; g.fillRect(34, 26, 46, 95); g.strokeStyle = 'rgba(60,70,90,0.55)'; g.lineWidth = 2; g.strokeRect(34, 26, 46, 95);
+  g.beginPath(); g.moveTo(57, 26); g.lineTo(57, 121); g.stroke();
+  g.fillStyle = '#3a4250'; g.fillRect(52, 72, 3, 9); g.fillRect(59, 72, 3, 9);
+  // 窗
+  g.fillStyle = '#f7f7f4'; g.fillRect(146, 36, 66, 46); g.fillStyle = '#3f5f7e'; g.fillRect(150, 40, 27, 38); g.fillRect(181, 40, 27, 38);
+  g.fillStyle = 'rgba(255,255,255,0.28)'; g.beginPath(); g.moveTo(150, 78); g.lineTo(168, 40); g.lineTo(176, 40); g.lineTo(158, 78); g.fill();
+  for (let i = 0; i < 60; i++) { g.fillStyle = `rgba(140,112,84,${0.08 + r() * 0.18})`; g.beginPath(); g.arc(r() * 256, 128 - r() * r() * 30, 1 + r() * 3, 0, 6.3); g.fill(); }
+  const t = tex(c);
+  cache.set('container', t);
+  return t;
+}
+export function corrugatedTexture(base = '#2b5fa8') {
+  const key = 'corr|' + base;
+  if (cache.has(key)) return cache.get(key);
+  const [c, g] = canvas(64, 64);
+  g.fillStyle = base; g.fillRect(0, 0, 64, 64);
+  for (let x = 0; x < 64; x += 8) { g.fillStyle = 'rgba(255,255,255,0.16)'; g.fillRect(x, 0, 3, 64); g.fillStyle = 'rgba(0,0,30,0.22)'; g.fillRect(x + 5, 0, 2, 64); }
+  const t = tex(c, { repeat: true });
+  cache.set(key, t);
+  return t;
+}
+
+// Concrete frame tile: one bay x one floor, alpha-cut openings.
+// 柱带模板缝与对拉螺栓孔，梁板下沿有阴影线，每层楼板边有黄色临边防护栏杆。
 export function skeletonTexture() {
   if (cache.has('skel')) return cache.get('skel');
-  const [c, g] = canvas(128, 128);
-  g.clearRect(0, 0, 128, 128);
-  g.fillStyle = '#b7b4ad'; g.fillRect(0, 108, 128, 20);
-  g.fillStyle = '#a9a69f'; g.fillRect(0, 0, 14, 128); g.fillRect(114, 0, 14, 128);
-  g.fillStyle = 'rgba(90,70,60,0.5)'; g.fillRect(0, 104, 128, 4);
+  const r = lrand(5150), [c, g] = canvas(256, 256);
+  g.clearRect(0, 0, 256, 256);
+  const colW = 30, bh = 44, top = 256 - bh;
+  for (const x of [0, 256 - colW]) {
+    const gr = g.createLinearGradient(x, 0, x + colW, 0);
+    gr.addColorStop(0, '#c6c2b8'); gr.addColorStop(0.5, '#b5b1a8'); gr.addColorStop(1, '#9f9b92');
+    g.fillStyle = gr; g.fillRect(x, 0, colW, 256);
+    g.fillStyle = 'rgba(70,64,56,0.38)';
+    for (let y = 24; y < 256; y += 64) g.fillRect(x, y, colW, 2);
+    g.fillStyle = 'rgba(50,46,40,0.6)';
+    for (let y = 12; y < 256; y += 32) for (const dx of [8, colW - 8]) { g.beginPath(); g.arc(x + dx, y, 2, 0, 6.3); g.fill(); }
+  }
+  const bg = g.createLinearGradient(0, top, 0, 256);
+  bg.addColorStop(0, '#d2cec4'); bg.addColorStop(0.3, '#bfbbb1'); bg.addColorStop(1, '#a5a198');
+  g.fillStyle = bg; g.fillRect(0, top, 256, bh);
+  g.fillStyle = 'rgba(58,52,44,0.55)'; g.fillRect(0, top - 3, 256, 3);
+  g.fillStyle = 'rgba(70,64,56,0.3)'; for (let x = 32; x < 256; x += 64) g.fillRect(x, top + 2, 1.5, bh);
+  // 临边防护栏杆：两道横杆 + 立柱
+  g.fillStyle = '#e9b62a';
+  g.fillRect(colW, top - 30, 256 - 2 * colW, 5); g.fillRect(colW, top - 15, 256 - 2 * colW, 4);
+  for (let x = 60; x < 256 - colW; x += 64) g.fillRect(x, top - 32, 5, 32);
+  for (let i = 0; i < 900; i++) { const v = r() < 0.5 ? 0 : 255; g.fillStyle = `rgba(${v},${v},${v},${r() * 0.08})`; g.fillRect(r() * 256, top - 34 + r() * 80, 1 + r() * 3, 1 + r() * 3); }
   const t = tex(c, { repeat: true });
   cache.set('skel', t);
   return t;
@@ -536,12 +713,24 @@ export function skeletonTexture() {
 
 export function netTexture() {
   if (cache.has('net')) return cache.get('net');
-  const [c, g] = canvas(128, 128);
-  g.fillStyle = 'rgba(46,120,58,0.82)'; g.fillRect(0, 0, 128, 128);
-  g.strokeStyle = 'rgba(20,70,30,0.6)'; g.lineWidth = 1;
-  for (let i = 0; i < 128; i += 6) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 128); g.stroke(); g.beginPath(); g.moveTo(0, i); g.lineTo(128, i); g.stroke(); }
-  g.fillStyle = 'rgba(230,230,210,0.85)'; g.fillRect(0, 0, 128, 5);
-  g.fillStyle = 'rgba(200,170,40,0.9)'; g.fillRect(0, 120, 128, 6);
+  const r = lrand(6263), [c, g] = canvas(256, 256);
+  g.fillStyle = 'rgba(46,120,58,0.84)'; g.fillRect(0, 0, 256, 256);
+  // 兜网被风鼓出的明暗褶皱
+  for (let i = 0; i < 9; i++) {
+    const x = r() * 256, w = 14 + r() * 30, gr = g.createLinearGradient(x, 0, x + w, 0);
+    gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.5, r() < 0.5 ? 'rgba(210,255,200,0.12)' : 'rgba(0,30,10,0.16)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(x, 0, w, 256);
+  }
+  g.strokeStyle = 'rgba(18,66,28,0.5)'; g.lineWidth = 1;
+  for (let i = 0; i < 256; i += 8) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 256); g.stroke(); g.beginPath(); g.moveTo(0, i); g.lineTo(256, i); g.stroke(); }
+  // 竖向拼缝与水平搭接带
+  g.fillStyle = 'rgba(14,52,24,0.5)'; for (let x = 0; x < 256; x += 128) g.fillRect(x, 0, 4, 256);
+  g.fillStyle = 'rgba(190,220,180,0.16)'; for (let y = 0; y < 256; y += 64) g.fillRect(0, y, 256, 3);
+  g.fillStyle = 'rgba(232,232,214,0.9)'; g.fillRect(0, 0, 256, 9);
+  g.fillStyle = 'rgba(206,172,40,0.92)'; g.fillRect(0, 244, 256, 12);
+  // 脚手架钢管：竖杆与横杆
+  g.fillStyle = 'rgba(196,160,52,0.75)'; for (let x = 60; x < 256; x += 128) g.fillRect(x, 0, 5, 256);
+  g.fillStyle = 'rgba(196,160,52,0.6)'; for (let y = 120; y < 256; y += 128) g.fillRect(0, y, 256, 4);
   const t = tex(c, { repeat: true });
   cache.set('net', t);
   return t;
@@ -549,11 +738,14 @@ export function netTexture() {
 
 export function latticeTexture() {
   if (cache.has('lat')) return cache.get('lat');
-  const [c, g] = canvas(64, 64);
-  g.clearRect(0, 0, 64, 64);
-  g.strokeStyle = '#e8b31e'; g.lineWidth = 5;
-  g.strokeRect(2, 2, 60, 60);
-  g.beginPath(); g.moveTo(0, 0); g.lineTo(64, 64); g.stroke();
+  const [c, g] = canvas(128, 128);
+  g.clearRect(0, 0, 128, 128);
+  g.lineCap = 'butt';
+  g.strokeStyle = '#c99512'; g.lineWidth = 11; g.strokeRect(5, 5, 118, 118);
+  g.strokeStyle = '#e8b31e'; g.lineWidth = 7; g.strokeRect(5, 5, 118, 118);
+  g.lineWidth = 7; g.beginPath(); g.moveTo(6, 6); g.lineTo(122, 122); g.stroke();
+  g.lineWidth = 5; g.beginPath(); g.moveTo(0, 64); g.lineTo(128, 64); g.stroke();
+  g.fillStyle = '#f3c53c'; for (const [x, y] of [[5, 5], [123, 5], [5, 123], [123, 123], [64, 64]]) { g.beginPath(); g.arc(x, y, 9, 0, 6.3); g.fill(); }
   const t = tex(c, { repeat: true });
   cache.set('lat', t);
   return t;
@@ -578,6 +770,9 @@ export function bannerTexture(text, bg = '#c3161c', fg = '#ffffff') {
   const [c, g] = canvas(1024, 96);
   g.fillStyle = bg; g.fillRect(0, 0, 1024, 96);
   g.fillStyle = fg; g.font = 'bold 60px "Noto Sans SC","Microsoft YaHei"'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  // 标语太长时先缩小字号，保证整行落在画布里
+  const w = g.measureText(text).width;
+  if (w > 960) g.font = `bold ${Math.floor((60 * 960) / w)}px "Noto Sans SC","Microsoft YaHei"`;
   g.fillText(text, 512, 50);
   const t = tex(c);
   cache.set(key, t);

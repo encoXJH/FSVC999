@@ -1,6 +1,8 @@
 // src/game/events.js — 事件系统（04 §0.3）
 // check(state) 每天检查触发条件，applyChoice 执行选项效果
 import { EVENTS } from './data/events.js';
+import { MANAGER_DECISIONS, MANAGER_DECISION_TEXT } from './data/manager-decisions.js';
+import { isManagerDecision } from './manager-decision.js';
 import { evalCond } from './cond.js';
 import { applyEffects, phaseWu } from './effects.js';
 import { PACKAGES as PACKAGES_FOR_EVENTS } from './data/packages.js';
@@ -273,7 +275,8 @@ function activate(state, eventId, context = {}) {
 
 function activateNext(state) {
   const events = ensureEventState(state);
-  const eventId = events.queue.shift();
+  const index = events.queue.findIndex(isManagerDecision);
+  const [eventId] = events.queue.splice(Math.max(0, index), 1);
   const context = events.queueContexts[eventId] || {};
   delete events.queueContexts[eventId];
   activate(state, eventId, context);
@@ -330,7 +333,15 @@ export function check(state) {
   const events = ensureEventState(state);
   updateRainStreak(state);
 
-  if (!events.active && events.queue.length && events.lastDay < state.day) activateNext(state);
+  if (!events.active && events.lastDay < state.day) {
+    // 不能让普通通知的积压吃掉防台提前量或错过春节排班日。
+    const scheduled = Object.keys(MANAGER_DECISIONS).find((id) => {
+      const event = EVENTS[id];
+      return (!event.once || !events.fired[id]) && events.fired[id] !== state.day && triggerKind(state, id, event) === 'scheduled';
+    });
+    if (scheduled && !events.queue.includes(scheduled)) activate(state, scheduled);
+    else if (events.queue.length) activateNext(state);
+  }
 
   if (state.pendingEvents) {
     const rng = restoreRng(state);
@@ -364,6 +375,7 @@ export function applyChoice(state, eventId, key, speechText = '') {
   const events = ensureEventState(state);
   const event = definitionFor(state, eventId);
   if (!event) return { ok: false, error: '事件不存在' };
+  if (isManagerDecision(eventId) && events.active !== eventId) return { ok: false, error: MANAGER_DECISION_TEXT.stale };
 
   const wasPrepared = events.active === eventId && Array.isArray(events.activeOptions);
   let options;
@@ -413,11 +425,14 @@ export function applyChoice(state, eventId, key, speechText = '') {
   const quiz = event.kind ? recordQuiz(state, event, option) : null;
   const reply = option.reply ?? eventReply;
   events.lastChoices[eventId] = key;
+  if (eventId === 'E02') events.firstHandoffChoiceDay = state.day;
   state.flags[`${eventId}_choice`] = key;
   if (!wasPrepared && events.fired[eventId] !== state.day) markFired(state, event);
   events.lastDay = state.day;
   clearActive(state);
-  return quiz ? { ok: true, reply, quiz } : { ok: true, reply };
+  if (quiz) return { ok: true, reply, quiz };
+  if (isManagerDecision(eventId)) return { ok: true, reply, decision: option.label };
+  return { ok: true, reply };
 }
 
 // 事故触发事件（E14 重伤、E14M 重大、R_COLLAPSE 坍塌）

@@ -570,13 +570,20 @@ export function createGround(satTex, site, U) {
       vec4 msk=texture2D(uMask,suv)*inSite; vec4 dm=texture2D(uDayMap,suv);
       if(msk.g>.38 && uDay>510.+(n-.5)*12.) discard;
       vec3 natural=mix(vec3(0.62,0.53,0.38), vec3(0.45,0.47,0.30), smoothstep(.45,.7,n2*0.6+n*0.6));
-      vec3 dirt=mix(vec3(0.55,0.42,0.30), vec3(0.47,0.36,0.26), n2); dirt*=0.92+0.16*vnoise(vW.xz*vec2(0.6,4.));
+      // 场平后的土面：只在近看时有颗粒和轮迹，远看是均匀的素土，不抢建筑的戏
+      float clod=fbm(vW.xz*0.05+7.3), mid=vnoise(vW.xz*0.35), grit=vnoise(vW.xz*1.1), fine=vnoise(vW.xz*3.1+1.7);
+      vec3 dirt=mix(vec3(0.57,0.44,0.32), vec3(0.50,0.385,0.28), smoothstep(0.3,0.7,clod));
+      dirt*=0.94+0.12*mid; dirt*=0.92+0.16*grit; dirt*=0.96+0.08*fine;
+      float track=vnoise(vec2(vW.x*0.06+vW.z*0.02, vW.z*0.7+vW.x*0.15));
+      dirt=mix(dirt, vec3(0.68,0.57,0.44), smoothstep(0.7,0.92,track)*0.22);
       float level=smoothstep(4.,32.,uDay+(n-.5)*30.);
       vec3 site=mix(natural,dirt,level);
       float haul=dm.g*${DAYMAX}.; if(haul>1. && uDay>haul) site=mix(site, vec3(0.66,0.60,0.52)*(0.9+0.2*n2), 0.85);
       float fday=dm.r*${DAYMAX}.; float f=smoothstep(fday, fday+14., uDay+(n-.5)*18.);
       vec4 fin=texture2D(uFinal,suv);
       site=mix(site, fin.rgb, f*step(1.,fday));
+      // 硬化后的铺装也带一点细颗粒，近看不至于是一块纯色
+      site*=mix(1., 0.94+0.12*vnoise(vW.xz*2.3), f*step(1.,fday)*(1.-msk.g));
       gWater=msk.g*step(fday, uDay-2.)*f;
       base=mix(base, site, msk.r);
       base*=1.-uWet*0.38*(1.-gWater);
@@ -1043,7 +1050,7 @@ export function createRain(U) {
         w.y-=position.y*1.4; w.x-=position.y*0.15;
         vA=1.-position.y*0.6;
         gl_Position=projectionMatrix*viewMatrix*vec4(w,1.); }`,
-    fragmentShader: `uniform float uRain; uniform vec3 uCol; varying float vA; void main(){ gl_FragColor=vec4(mix(vec3(0.8,0.85,0.9),uCol,0.3), 0.35*uRain*vA); }`,
+    fragmentShader: `uniform float uRain; uniform vec3 uCol; varying float vA; void main(){ gl_FragColor=vec4(mix(vec3(0.8,0.85,0.9),uCol,0.3), 0.2*uRain*vA); }`,
   });
   const m = new THREE.LineSegments(geo, mat);
   m.frustumCulled = false;

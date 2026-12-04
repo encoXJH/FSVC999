@@ -3,6 +3,8 @@ import { PACKAGES } from './data/packages.js';
 import { TRADES } from './data/trades.js';
 import { POLICIES, EMERGENCY } from './data/policies.js';
 import { changeAffinity } from './npc.js';
+import { TERM_SITE_ADDITIONS } from './data/term-consequences.js';
+import { noteRescue, noteSafetyRescue } from './term-consequences.js';
 
 const CREW_TRADES = ['earth', 'structure', 'finish'];
 const SPEAKERS = ['li', 'chen', 'fang', 'huang', 'zhou', 'zheng'];
@@ -224,10 +226,15 @@ function apply(state, cmd, options = {}) {
     }
     case 'set_policy': {
       state.policies[cmd.key] = cmd.value;
+      if (cmd.key === 'safety') noteSafetyRescue(state, cmd.value);
       return { ok: true, summary: `${POLICIES[cmd.key].name}改为${POLICIES[cmd.key].options[cmd.value].name}` };
     }
     case 'emergency': {
       const def = EMERGENCY[cmd.key];
+      if (cmd.key === 'winter_cure' && state.emergency.winterCure) {
+        noteRescue(state, cmd.key);
+        return { ok: true, summary: TERM_SITE_ADDITIONS.curingAlready };
+      }
       const cost = options.free ? 0 : def.cost;
       state.cash -= cost;
       state.spent.event += cost;
@@ -239,6 +246,7 @@ function apply(state, cmd, options = {}) {
       else if (cmd.key === 'pump') state.emergency.pumpUntil = state.day + 30;
       else if (cmd.key === 'dehumid') state.emergency.dehumid = true;
       else if (cmd.key === 'winter_cure') state.emergency.winterCure = true;
+      noteRescue(state, cmd.key);
       return { ok: true, summary: `${def.name}已执行，费用 ${cost} 万` };
     }
     case 'set_count': {

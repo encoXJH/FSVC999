@@ -8,7 +8,7 @@ import { setupControls } from './controls.js';
 import { WEATHER } from './game/data/climate.js';
 import { BUILDINGS } from './layout.js';
 import { buildSiteCanvases, createGround, createSky, createSea, createHills, createTown, createTrees, createRain, MAX_PITS } from './world.js';
-import { createConstruction } from './construction.js';
+import { createConstruction, createEarlySiteConstruction } from './construction.js';
 import { facadeTextures, loadTexture, setSeed } from './textures.js';
 import * as TL from './timeline.js';
 
@@ -65,7 +65,7 @@ const step = async (pct, label) => {
   await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 20)));
 };
 
-async function init() {
+async function init({ earlySite = false } = {}) {
   // 只准备主校园：地面、天空、海面、山体、建筑和雨。周边城镇和树木放到第一帧之后再补。
   await step(4, '加载卫星底图…');
   const sat = await loadTexture('/assets/sat_ground.jpg');
@@ -76,12 +76,15 @@ async function init() {
   sky = createSky(U); scene.add(sky);
   scene.add(createSea(U));
   scene.add(createHills());
-  await step(34, '搭建校园建筑…');
-  constr = createConstruction(U); scene.add(constr.root);
+  await step(34, earlySite ? '准备早期工地…' : '搭建校园建筑…');
+  constr = earlySite ? createEarlySiteConstruction(U) : createConstruction(U);
+  scene.add(constr.root);
   rain = createRain(U); scene.add(rain);
-  panoTex = await loadTexture('/assets/pano_aerial_front.jpg');
-  panoTex.wrapS = THREE.RepeatWrapping;
-  gradePass.uniforms.tPano.value = panoTex;
+  if (!earlySite) {
+    panoTex = await loadTexture('/assets/pano_aerial_front.jpg');
+    panoTex.wrapS = THREE.RepeatWrapping;
+    gradePass.uniforms.tPano.value = panoTex;
+  }
   ready = true;
 }
 
@@ -95,17 +98,24 @@ async function compileRest() {
 }
 
 // 第一帧出来之后再补周边：先在后台把新物件的着色器编译好，再挂进场景，避免画面卡住
-async function initSurroundings() {
-  await step(82, '补齐周边城镇…');
-  const town = createTown(facadeTextures('modern', 8, 0.15), U);
-  await renderer.compileAsync(town, camera, scene);
-  scene.add(town);
-  await step(92, '补齐树木绿化…');
-  trees = await createTrees('/assets/sat.jpg', U);
-  await renderer.compileAsync(trees, camera, scene);
-  scene.add(trees);
-  trees.userData.update(Object.assign(TL.envAt(MODEL_TIME), window.envOverride).day, MODEL_TIME);
-  renderer.shadowMap.needsUpdate = true;   // 阴影是静态缓存的，新物件进场后要重算一次
+async function initSurroundings({ reportProgress = true, optional = false } = {}) {
+  try {
+    if (reportProgress) await step(82, '补齐周边城镇…');
+    const town = createTown(facadeTextures('modern', 8, 0.15), U);
+    await renderer.compileAsync(town, camera, scene);
+    scene.add(town);
+    if (reportProgress) await step(92, '补齐树木绿化…');
+    trees = await createTrees('/assets/sat.jpg', U);
+    await renderer.compileAsync(trees, camera, scene);
+    scene.add(trees);
+    trees.userData.update(Object.assign(TL.envAt(MODEL_TIME), window.envOverride).day, MODEL_TIME);
+    renderer.shadowMap.needsUpdate = true;   // 阴影是静态缓存的，新物件进场后要重算一次
+    return true;
+  } catch (error) {
+    // 短章可以先玩，可选远景失败时保留纯工地，不把它当成全局运行错误。
+    if (!optional) throw error;
+    return false;
+  }
 }
 
 // ----------------------------------------------------------- post
@@ -329,7 +339,7 @@ function applyEnvironment(env) {
 
 // updateScene：constr.update 和 trees.update
 function updateScene(dayOrFn, t, env) {
-  constr.update(dayOrFn, t, { night: env.night, siteDay: env.siteDay });
+  constr.update(dayOrFn, t, { night: env.night, siteDay: env.siteDay, camera });
   if (trees) trees.userData.update(env.siteDay ?? (typeof dayOrFn === 'number' ? dayOrFn : 666), t);
 }
 
@@ -370,10 +380,7 @@ function renderAt(t, updateCamera = true, updateEnvironment = true, usePostProce
   const derived = applyEnvironment(env);
   env._derived = derived;
 
-  if (updateEnvironment) {
-    updateScene(env.day, t, { night: derived.night, siteDay: env.siteDay ?? env.day });
-  }
-
+  // 镜头先于场景更新：施工场景按镜头距离切换机械细节
   if (updateCamera) {
     const cam = window.camOverride ? { ...window.camOverride, pos: v3(window.camOverride.pos), tgt: v3(window.camOverride.tgt) } : sampleShot(t);
     camera.up.set(...(window.camOverride && window.camOverride.up ? window.camOverride.up : [0, 1, 0]));
@@ -382,6 +389,10 @@ function renderAt(t, updateCamera = true, updateEnvironment = true, usePostProce
     camera.fov = cam.fov; camera.updateProjectionMatrix();
   }
   camera.updateMatrixWorld();
+
+  if (updateEnvironment) {
+    updateScene(env.day, t, { night: derived.night, siteDay: env.siteDay ?? env.day });
+  }
   rain.material.uniforms.uCam.value.copy(camera.position);
   rain.visible = derived.rainK > 0.01;
 
@@ -496,6 +507,7 @@ async function startViewer() {
 }
 
 export { core, startViewer, renderAt, init };
+window.__main = { core, get construction() { return constr; } };   // 调试与截图脚本用，不影响游戏逻辑
 
 
 

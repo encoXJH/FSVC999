@@ -10,7 +10,9 @@ export const REFERENCE_VOICE = Object.freeze({
 const PROFILES = Object.freeze({
   li:    { rate: 0.82, pitch: 0.72, gender: 'male' },   // 李工：沉稳、慢
   chen:  { rate: 0.90, pitch: 0.78, gender: 'male' },   // 老陈：稍亮、稍快
-  fang:  { rate: 0.95, pitch: 1.05, gender: 'female' }, // 阿芳：唯一女性角色
+  // 阿芳：唯一女性角色。系统女声本身基频就高，再往上顶会变尖细的 AI 味；
+  // 略放慢一点更像 41 岁的食堂大姐。
+  fang:  { rate: 0.92, pitch: 1.00, gender: 'female' },
   huang: { rate: 0.76, pitch: 0.62, gender: 'male' },   // 黄师傅：最低最缓
   zhou:  { rate: 0.92, pitch: 0.86, gender: 'male' },   // 小周：年轻、急促一点
   qian:  { rate: 0.98, pitch: 0.91, gender: 'male' },

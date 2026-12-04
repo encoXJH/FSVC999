@@ -10,13 +10,22 @@ import { showCredits } from '../src/game/ui/credits.js';
 import { createMetricsPanel } from '../src/game/ui/metrics.js';
 import { createViewerTools } from '../src/game/ui/viewer.js';
 import { createDispatchReminder } from '../src/game/ui/dispatch-reminder.js';
+import { createSiteObjectives } from '../src/game/ui/site-objectives.js';
+import { SITE_OBJECTIVE_BRIEFS } from '../src/game/data/site-objectives.js';
 import { createAudio } from '../src/game/audio.js';
 import { createModal } from '../src/game/ui/modal.js';
 import { attachTitleFilm } from '../src/game/ui/title-film.js';
 import { createChapterPicker } from '../src/game/ui/title-chapters.js';
 import { DEMO_CHAPTERS } from '../src/game/demo.js';
 import { createTermCard } from '../src/game/ui/term-card.js';
+import { createFeaturedChapter } from '../src/game/ui/title.js';
+import { showEchoTrial } from '../src/game/ui/echo-trial.js';
+import { createCompletionExit, createProjectResults } from '../src/game/ui/project-results.js';
+import { createTrailSceneCard } from '../src/game/ui/trail-scene.js';
+import { ECHO_TEXT } from '../src/game/data/echo-trial.js';
 import { createAlmanac } from '../src/game/ui/almanac.js';
+import { createConsequenceCard } from '../src/game/ui/consequence-card.js';
+import { recordTermAnswer } from '../src/game/term-consequences.js';
 import { setSteward } from '../src/game/steward.js';
 import { enqueue, getActiveEvent, applyChoice } from '../src/game/events.js';
 
@@ -136,6 +145,7 @@ class FakeElement extends FakeEventTarget {
     return child;
   }
   append(...children) { for (const child of children) this.appendChild(child); }
+  replaceChildren(...children) { for (const child of [...this.children]) child.remove(); this._text = ""; this.append(...children); }
   remove() {
     if (!this.parentNode) return;
     this.parentNode.children = this.parentNode.children.filter((child) => child !== this);
@@ -213,20 +223,14 @@ test('事件缺少插画时保留 3D 现场标签而不显示人物首字', asyn
   assert.equal(root.querySelector('#modal-card'), null);
 });
 
-test('使用预写正文时不显示来源标记，AI 润色后才显示', (t) => {
+test('事件直接展示本地原文，旧档插曲没有 AI 或润色入口', (t) => {
   const { root } = installDom(t);
   const modal = createModal(root, () => {});
-  modal.show({ title: '高温', text: '午后很热。', options: [{ key: 'A', label: '暂时停工' }] });
-  const badge = root.querySelector('#modal-dress-badge');
-  assert.equal(badge.hidden, true);
+  modal.show({ title: '高温', text: '午后很热。', custom: true, options: [{ key: 'A', label: '暂时停工' }] });
+  assert.equal(root.querySelector('#modal-dress-badge'), null);
   assert.equal(root.querySelector('#modal-text').textContent, '午后很热。');
   assert.equal(root.querySelector('.modal-option').textContent, '暂时停工');
-  modal.updateText('午后的工地热得发烫。', true);
-  assert.equal(badge.hidden, false);
-  assert.equal(badge.textContent, 'AI 润色');
-  modal.updateText('午后很热。', false);
-  assert.equal(badge.hidden, true);
-  assert.equal(root.querySelector('#modal-text').textContent, '午后很热。');
+  assert.match(root.querySelector('#modal-title').textContent, /工地插曲/);
 });
 
 test('工友档案增量更新保留 details、焦点、滚动和未变化的记忆节点', (t) => {
@@ -264,51 +268,17 @@ test('工友档案增量更新保留 details、焦点、滚动和未变化的记
   assert.equal(firstCard.querySelectorAll('img').length, 0);
 });
 
-test('语音识别在指针外部松开、取消、丢失捕获和 onend 后完整复位', (t) => {
-  const instances = [];
-  class FakeRecognition {
-    constructor() { this.starts = 0; this.stops = 0; instances.push(this); }
-    start() { this.starts++; }
-    stop() { this.stops++; }
-  }
-  const { root } = installDom(t, { webkitSpeechRecognition: FakeRecognition });
-  const radio = createRadio(root, createState(1), () => {}, null);
-  const mic = root.querySelector('#radio-mic');
-  const rec = instances[0];
-  const event = (type, pointerId) => ({ type, pointerId });
-
-  mic.dispatchEvent(event('pointerdown', 7));
-  assert.equal(rec.starts, 1);
-  assert.equal(mic.hasPointerCapture(7), true);
-  assert.equal(mic.getAttribute('aria-pressed'), 'true');
-  // 指针捕获把按钮外发生的 pointerup 重定向到按钮。
-  mic.dispatchEvent(event('pointerup', 7));
-  assert.equal(rec.stops, 1);
-  assert.equal(mic.classList.contains('recording'), false);
-  assert.equal(mic.getAttribute('aria-pressed'), 'false');
-  rec.onend();
-  assert.equal(rec.stops, 1);
-
-  mic.dispatchEvent(event('pointerdown', 8));
-  mic.dispatchEvent(event('pointercancel', 8));
-  assert.equal(rec.stops, 2);
-  assert.equal(mic.classList.contains('recording'), false);
-
-  mic.dispatchEvent(event('pointerdown', 9));
-  rec.onend();
-  assert.equal(rec.stops, 2);
-  assert.equal(mic.hasPointerCapture(9), false);
-  assert.equal(mic.getAttribute('aria-pressed'), 'false');
-
-  mic.dispatchEvent(event('pointerdown', 10));
-  mic.releasePointerCapture(10);
-  assert.equal(rec.stops, 3);
-  assert.equal(mic.classList.contains('recording'), false);
-
-  mic.dispatchEvent(event('pointerdown', 11));
-  rec.onerror();
-  assert.equal(mic.classList.contains('recording'), false);
-  assert.equal(mic.getAttribute('aria-pressed'), 'false');
+test('对讲只收本地键盘输入，存在浏览器语音识别也不实例化', (t) => {
+  let instances = 0;
+  class BrowserRecognition { constructor() { instances++; } }
+  const { root } = installDom(t, { webkitSpeechRecognition: BrowserRecognition, SpeechRecognition: BrowserRecognition });
+  const sent = [];
+  const radio = createRadio(root, createState(1), (text) => sent.push(text), null);
+  assert.equal(root.querySelector('#radio-mic'), null);
+  radio.inputEl.value = '招两个土方队';
+  root.querySelector('#radio-send').dispatchEvent({ type: 'click' });
+  assert.deepEqual(sent, ['招两个土方队']);
+  assert.equal(instances, 0);
   radio.addLine('li', '<img src=x onerror=alert(1)>');
   assert.equal(root.querySelectorAll('img').length, 0);
 });
@@ -469,6 +439,7 @@ test('总音量同步当前朗读，静音和关闭朗读立即取消', (t) => {
   const spoken = [];
   let cancels = 0;
   const speechSynthesis = {
+    getVoices: () => [{ name: '本地中文', lang: 'zh-CN', localService: true }],
     speak(utterance) { spoken.push(utterance); },
     cancel() { cancels++; },
   };
@@ -510,7 +481,7 @@ test('总音量同步当前朗读，静音和关闭朗读立即取消', (t) => {
 test('角色语音有独立音量、串行播放，关闭事件时不会丢掉待播回话', (t) => {
   const spoken = [];
   let canceled = 0;
-  installDom(t, { speechSynthesis: { speak: (utter) => spoken.push(utter), cancel: () => { canceled++; } } });
+  installDom(t, { speechSynthesis: { getVoices: () => [{ name: '本地中文', lang: 'zh-CN', localService: true }], speak: (utter) => spoken.push(utter), cancel: () => { canceled++; } } });
   setGlobal(t, 'SpeechSynthesisUtterance', class { constructor(text) { this.text = text; } });
   const settings = { master: 0.8, voice: 0.5, music: 0, sfx: 0, speech: true };
   const audio = createAudio(settings);
@@ -573,7 +544,7 @@ test('原片只在点击后载入，从头有声播放，退出释放视频并�
   assert.deepEqual(changes, [true, false]);
 });
 
-test('六张章节卡只通过选择回调打开对应快照，关弹窗会回焦入口', (t) => {
+test('七张章节卡只通过选择回调打开对应快照，关弹窗会回焦入口', (t) => {
   const { root } = installDom(t);
   document.body.appendChild(root);
   const picks = [];
@@ -583,7 +554,7 @@ test('六张章节卡只通过选择回调打开对应快照，关弹窗会回�
   dialog.showModal = () => { dialog.open = true; };
   dialog.close = () => { dialog.open = false; dialog.dispatchEvent({ type: 'close' }); };
   const cards = root.querySelectorAll('.title-chapter-card');
-  assert.equal(cards.length, 6);
+  assert.equal(cards.length, 7);
   trigger.dispatchEvent({ type: 'click' });
   assert.ok(dialog.open);
   const dismissed = !dialog.dispatchEvent({ type: 'keydown', key: 'Escape', stopPropagation() {} });
@@ -649,6 +620,7 @@ test('节气卡：选项不带答案，作答后在卡上显示顺时/逆时与�
   options.find((button) => button.textContent.includes('漏电保护')).click();
   assert.equal(root.querySelector('.term-verdict').textContent, '顺时');
   assert.match(root.querySelector('.term-explain').textContent, /接地/);
+  assert.match(root.querySelector('.term-followup').textContent, /防雷接地已交底.*30 天/);
   assert.equal(root.querySelectorAll('.term-option').length, 0, '作答后不能再选');
   assert.equal(state.terms.correct, 1);
   assert.equal(card.visible, true, '讲解期间仍然暂停');
@@ -699,4 +671,205 @@ test('节气册：未答的卡只显示出现日期，答过的能回看讲解�
   assert.equal(clues[1].textContent, '？？？');
   almanac.toggle();
   assert.equal(almanac.visible, false);
+});
+
+test('现场回响卡显示实际工程包和补救按钮，点击后才交给主循环继续', (t) => {
+  const { root } = installDom(t);
+  const seen = [];
+  const card = createConsequenceCard(root, {
+    onContinue: (output) => seen.push(['continue', output.term]),
+    onRemedy: (output, remedy) => seen.push(['remedy', output.term, remedy.key]),
+  });
+  card.show({ term: 'mangzhong', termName: '芒种', outcome: 'risk', title: '暴雨进基坑', speaker: 'li', text: '雨要来了。', detail: '泵不够。', pkgName: '教学主楼' }, { key: 'pump', label: '立即抽排加固' });
+  assert.equal(card.visible, true);
+  assert.match(root.querySelector('.consequence-scene').textContent, /教学主楼/);
+  assert.match(root.querySelector('.consequence-kicker').textContent, /芒种 · 工地回响/);
+  root.querySelector('.consequence-remedy').click();
+  assert.equal(card.visible, false);
+  card.show({ term: 'mangzhong', termName: '芒种', outcome: 'ok', title: '雨里的抽水泵', speaker: 'li', text: '泵开起来了。', pkgName: '教学主楼' });
+  root.querySelector('.consequence-next').click();
+  assert.deepEqual(seen, [['remedy', 'mangzhong', 'pump'], ['continue', 'mangzhong']]);
+});
+
+test('节气册把后续风险与实际补救分开记录', (t) => {
+  const { root } = installDom(t);
+  const state = createState(1);
+  state.day = 101;
+  state.terms = { answered: 1, correct: 0, streak: 0, best: 0, log: { mangzhong: { day: 98, ok: false } } };
+  recordTermAnswer(state, 'mangzhong', false);
+  state.termConsequences.mangzhong.rescue = 'pump';
+  const almanac = createAlmanac(root, state);
+  almanac.open();
+  root.querySelectorAll('.almanac-cell').find((cell) => cell.textContent.includes('芒种')).click();
+  const text = root.querySelector('.almanac-detail').textContent;
+  assert.match(text, /泵没配够/);
+  assert.match(text, /补救：基坑抽排/);
+  assert.match(root.querySelector('.almanac-verdict').textContent, /逆时/);
+});
+
+test('关键决策弹窗独立标注李工建议，开关不结算，失败不关卡', (t) => {
+  const { root } = installDom(t);
+  const picked = [];
+  const modal = createModal(root, (...args) => {
+    picked.push(args);
+    return { ok: picked.length > 1 };
+  });
+  modal.show({ id: 'E08', title: '春节', text: '工棚开始登记返乡。',
+    options: [{ key: 'A', label: '全员返乡' }, { key: 'B', label: '轮流返乡' }],
+    decision: { advice: '轮流返乡，施工不断线。', recommendedKey: 'B' } });
+  assert.match(root.querySelector('.manager-briefing').textContent, /待经理拍板/);
+  assert.match(root.querySelector('#manager-advice').textContent, /李工建议/);
+  const options = root.querySelectorAll('.modal-option');
+  assert.equal(options[0].querySelector('.manager-recommendation').hidden, true);
+  assert.equal(options[1].querySelector('.manager-recommendation').hidden, false);
+  assert.deepEqual(picked, []);
+  modal.updateDecision({ advice: '', recommendedKey: null });
+  assert.equal(root.querySelector('#manager-advice').hidden, true);
+  assert.equal(options[1].querySelector('.manager-recommendation').hidden, true);
+  options[0].dispatchEvent({ type: 'click' });
+  assert.equal(modal.visible, true);
+  options[0].dispatchEvent({ type: 'click' });
+  assert.equal(modal.visible, false);
+  assert.deepEqual(picked, [['E08', 'A', ''], ['E08', 'A', '']]);
+});
+
+test('首页推荐卡直接打开惊蛰试玩，不冒用正式开工操作', (t) => {
+  const { root } = installDom(t);
+  const picked = [];
+  const button = createFeaturedChapter((id) => picked.push(id));
+  root.appendChild(button);
+  assert.match(button.getAttribute('aria-label'), /推荐试玩.*不影响正式存档.*惊蛰/);
+  button.dispatchEvent({ type: 'click' });
+  assert.deepEqual(picked, ['term-echo']);
+});
+
+test('惊蛰指导版先说明要做的决定，作答后明确前往雨中现场', (t) => {
+  const { document, root } = installDom(t);
+  const state = createState(7);
+  state.day = 6;
+  enqueue(state, 'J_jingzhe');
+  const card = createTermCard(root, (event, key) => applyChoice(state, event, key));
+  card.show({ ...getActiveEvent(state), echoGuided: true });
+  assert.equal(document.activeElement, root.querySelector('.echo-choice'));
+  assert.match(root.querySelector('.echo-briefing').textContent, /大雨要来了/);
+  root.querySelector('.term-option').dispatchEvent({ type: 'click' });
+  assert.equal(root.querySelector('.term-next').textContent, ECHO_TEXT.visit);
+  assert.equal(root.querySelector('.term-result').querySelector('.term-effect'), null);
+});
+
+test('雨中回响对照真实的先前选择，键盘首焦落在可执行的补救上', (t) => {
+  const { document, root } = installDom(t);
+  const picked = [];
+  const card = createConsequenceCard(root, { onContinue: (o) => picked.push(['continue', o.term]), onRemedy: (o, item) => picked.push([o.term, item.key]) });
+  const presentation = { title: '临电已停用', step: ECHO_TEXT.phases.site, scene: ECHO_TEXT.scene,
+    choiceHeading: ECHO_TEXT.before, choice: '之前选了方案 A', now: ECHO_TEXT.today, text: '真实风险说明',
+    remedyLabel: ECHO_TEXT.repair, nextLabel: ECHO_TEXT.skipRepair };
+  card.show({ term: 'jingzhe', outcome: 'risk', speaker: 'zhou' }, { key: 'safety', label: '原补救' }, presentation);
+  assert.match(root.querySelector('.echo-prior-choice').textContent, /之前选了方案 A/);
+  assert.equal(document.activeElement, root.querySelector('.consequence-remedy'));
+  root.querySelector('.consequence-remedy').dispatchEvent({ type: 'click' });
+  assert.deepEqual(picked, [['jingzhe', 'safety']]);
+});
+
+test('试玩纪念册只列实际的雨前动作、补救与结果，不伪造未结算事实', (t) => {
+  const { root } = installDom(t);
+  const hud = root.ownerDocument.createElement('div');
+  root.appendChild(hud);
+  showEchoTrial(root, { choice: { day: 6, label: '选择 A', rescueDay: 7 }, fact: { day: 7, text: '记录里的结果' },
+    memory: { day: 7, text: '小周的真记忆' } }, { replay() {}, home() {} });
+  assert.equal(hud.inert, true);
+  assert.equal(root.querySelector('.echo-memory').textContent, '小周的真记忆');
+  root.querySelector('.echo-button').dispatchEvent({ type: 'click' });
+  const rows = root.querySelectorAll('.echo-ledger-row');
+  assert.equal(rows.length, 3);
+  assert.match(rows[0].textContent, /雨前.*第 6 天.*选择 A/);
+  assert.match(rows[1].textContent, /雨中.*第 7 天.*补做/);
+  assert.match(rows[2].textContent, /结果.*第 7 天.*记录里的结果/);
+  const pending = root.ownerDocument.createElement('div');
+  showEchoTrial(pending, { choice: { day: 6, label: '选择 B', rescueDay: null } }, { replay() {}, home() {} });
+  pending.querySelector('.echo-button').dispatchEvent({ type: 'click' });
+  assert.equal(pending.querySelectorAll('.echo-ledger-row').length, 2);
+  assert.match(pending.textContent, /尚未结算/);
+});
+
+test('现场目标可展开定位真实工区，不截走其他事件界面', (t) => {
+  const { root } = installDom(t);
+  const state = createState(7);
+  const located = [];
+  const goals = createSiteObjectives(root, state, { focus: (id) => located.push(id) });
+  const board = root.querySelector('#site-objectives');
+  assert.match(board.querySelector('.site-goal-short').textContent, /场平 0%/);
+  state.packages.P01.doneDay = 25;
+  state.packages.P02.startDay = 26;
+  state.events.lastChoices.E02 = 'A';
+  goals.update();
+  assert.match(board.querySelector('.site-goal-short').textContent, /教学主楼开工/);
+  board.open = true;
+  board.querySelector('button').dispatchEvent({ type: 'click' });
+  assert.deepEqual(located, ['P02']);
+  assert.equal(board.open, false);
+  goals.update(true);
+  assert.equal(board.hidden, true);
+});
+
+test('第一次防台的取舍写在原事件选项内，不改变回调的事件键', (t) => {
+  const { root } = installDom(t);
+  const state = createState(7);
+  state.day = 147;
+  enqueue(state, 'E04');
+  const chosen = [];
+  const modal = createModal(root, (id, key) => { chosen.push([id, key]); return { ok: true }; });
+  modal.show({ ...getActiveEvent(state), siteObjective: SITE_OBJECTIVE_BRIEFS.E04 });
+  assert.match(root.querySelector('.modal-site-brief').textContent, /结果会单独记录/);
+  const buttons = root.querySelectorAll('.modal-option');
+  assert.equal(buttons.length, 3);
+  assert.match(buttons[1].querySelector('.site-option-detail').textContent, /仍可能有直接损失/);
+  assert.equal(buttons[1].querySelector('.hint'), null);
+  buttons[1].dispatchEvent({ type: 'click' });
+  assert.deepEqual(chosen, [['E04', 'B']]);
+});
+
+test('快速成果同时保留真实开工/竣工图与可读作品声明，普通结果不重复声明', (t) => {
+  const { root } = installDom(t);
+  const content = { days: 876, comparison: { before: 'data:image/jpeg;base64,a', after: 'data:image/jpeg;base64,b' },
+    projectMoments: ['第 150 天 · 风后清点完成'], credits: '完整片尾文字' };
+  let exits = 0;
+  const skip = createCompletionExit(root, () => { exits++; });
+  assert.equal(skip.textContent, '直接看本局成果');
+  skip.dispatchEvent({ type: 'click' });
+  skip.dispatchEvent({ type: 'click' });
+  assert.equal(exits, 1);
+  const summary = createProjectResults(content, { quick: true, onBook: () => {} });
+  assert.deepEqual(summary.querySelectorAll('img').map((image) => image.src), [content.comparison.before, content.comparison.after]);
+  assert.match(summary.querySelectorAll('figcaption')[1].textContent, /第 876 天/);
+  assert.match(summary.querySelector('.project-moments').textContent, /风后清点完成/);
+  assert.match(summary.querySelector('.project-declaration').textContent, /人物、口述与名录均为虚构/);
+  assert.equal(summary.querySelector('pre').textContent, '完整片尾文字');
+  assert.equal(createProjectResults(content).querySelector('.project-declaration'), null);
+  const noCapture = createProjectResults({ ...content, comparison: null }, { quick: true });
+  assert.equal(noCapture.querySelectorAll('img').length, 0);
+  assert.notEqual(noCapture.querySelector('.project-declaration'), null);
+});
+
+test('寻迹作答后仍保留现场类别，观察关闭才还原面板', (t) => {
+  const { root } = installDom(t);
+  const state = createState(8);
+  state.flags.well = 'protected';
+  state.day = 120;
+  enqueue(state, 'X1');
+  const quiz = createTermCard(root, (id, key) => applyChoice(state, id, key));
+  quiz.show(getActiveEvent(state));
+  root.querySelector('.term-option').dispatchEvent({ type: 'click' });
+  assert.equal(state.events.active, null);
+  assert.equal(quiz.kind, 'trail');
+  root.querySelector('.term-next').dispatchEvent({ type: 'click' });
+  assert.equal(quiz.kind, null);
+
+  let returned = 0;
+  const observe = createTrailSceneCard(root, { onClose: () => { returned++; } });
+  observe.observe({ title: '水系边', hint: '查看槽口', observed: false }, () => {});
+  assert.equal(returned, 0);
+  root.querySelector('#trail-scene-mask').querySelector('button').dispatchEvent({ type: 'click' });
+  assert.equal(returned, 1);
+  assert.equal(observe.visible, false);
 });

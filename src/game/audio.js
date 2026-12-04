@@ -5,6 +5,10 @@ import { speechProfile, pickVoice } from './data/voice.js';
 const MUSIC = Object.freeze({ title: 'bgm_title.mp3', build: 'bgm_build.mp3', tension: 'bgm_tension.mp3', ending: 'song_ending.mp3' });
 const MAX_QUEUE = 8;
 const SPEECH_SEGMENT = 52;
+// 离线 TTS 先做响度归一化；语音总线保留适量余量，朗读时给其他声音让位。
+const VOICE_BOOST = 1.35;
+const DUCKED_MUSIC = 0.22;
+const DUCKED_AMBIENCE = 0.3;
 
 // 长文本按标点分段，不必等整段生成就能先读第一句。
 function speechSegments(text) {
@@ -94,18 +98,23 @@ export function createAudio(settings) {
     return true;
   }
   const voiceLevel = () => settings.voice ?? 1;
+  const speechDucking = () => !!(activeSpeech || activeUtterance || speechSource);
   const siteAudioEnabled = () => scene === 'build' && !filmActive;
   const speechEnabled = () => siteAudioEnabled() && settings.speech && settings.master > 0 && voiceLevel() > 0;
+  function updateMix() {
+    if (!ctx) return;
+    master.gain.setTargetAtTime(filmActive ? 0 : settings.master, ctx.currentTime, 0.03);
+    const ducking = speechDucking();
+    buses.music.gain.setTargetAtTime(settings.music * (ducking ? DUCKED_MUSIC : 1), ctx.currentTime, 0.06);
+    buses.sfx.gain.setTargetAtTime(settings.sfx * (ducking ? DUCKED_AMBIENCE : 1), ctx.currentTime, 0.06);
+    buses.ambience.gain.setTargetAtTime(settings.sfx * 0.65 * (ducking ? DUCKED_AMBIENCE : 1), ctx.currentTime, 0.06);
+    buses.voice.gain.setTargetAtTime(voiceLevel() * VOICE_BOOST, ctx.currentTime, 0.03);
+  }
   function applySettings(next) {
     settings = next;
     if (!speechEnabled()) stopSpeech();
     else if (activeUtterance) activeUtterance.volume = settings.master * voiceLevel();
-    if (!ctx) return;
-    master.gain.setTargetAtTime(filmActive ? 0 : settings.master, ctx.currentTime, 0.03);
-    buses.music.gain.setTargetAtTime(settings.music, ctx.currentTime, 0.03);
-    buses.sfx.gain.setTargetAtTime(settings.sfx, ctx.currentTime, 0.03);
-    buses.ambience.gain.setTargetAtTime(settings.sfx * 0.65, ctx.currentTime, 0.03);
-    buses.voice.gain.setTargetAtTime(voiceLevel(), ctx.currentTime, 0.03);
+    updateMix();
   }
   function setFilmActive(active) {
     filmActive = active;
@@ -280,6 +289,7 @@ export function createAudio(settings) {
   function finishSpeech(job) {
     if (activeSpeech !== job) return;
     activeSpeech = null;
+    if (!speechQueue.length && ctx) applySettings(settings);
     nextSpeech();
   }
 
@@ -292,6 +302,7 @@ export function createAudio(settings) {
     activeUtterance = null;
     stopGeneratedSpeech();
     window.speechSynthesis?.cancel();
+    if (ctx) updateMix();
     if (channel) nextSpeech();
   }
 
@@ -299,12 +310,13 @@ export function createAudio(settings) {
     const { speaker, text, profile } = job;
     if (!window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') { finishSpeech(job); return; }
     refreshVoices();
+    const voice = pickVoice(voiceList.filter((item) => item.localService === true), speaker);
+    if (!voice) { finishSpeech(job); return; }
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = 'zh-CN';
     utter.rate = profile.rate;
     utter.pitch = profile.pitch;
-    const voice = pickVoice(voiceList, speaker);
-    if (voice) utter.voice = voice;
+    utter.voice = voice;
     utter.volume = settings.master * voiceLevel();
     lastSpeech = { speaker, engine: 'browser', voice: voice?.name || '', rate: profile.rate, pitch: profile.pitch };
     const finish = () => {
@@ -360,6 +372,7 @@ export function createAudio(settings) {
     if (activeSpeech || !speechEnabled() || !speechQueue.length) return;
     const job = speechQueue.shift();
     activeSpeech = job;
+    if (ctx) updateMix();
     const canOffline = serverTtsAvailable !== false && typeof window.fetch === 'function' && /^https?:$/.test(window.location?.protocol || '');
     if (canOffline) void speakOffline(job);
     else speakBrowser(job);
@@ -392,6 +405,7 @@ export function createAudio(settings) {
         musicNodes: musicNodes.size, ambientNodes: ambientNodes.size, effectNodes: effectNodes.size,
         music: [...musicNodes].map((node) => node.key), ambient: [...ambientNodes.keys()],
         loaded: [...buffers.keys()], warnCount, speech: lastSpeech, speechActive: activeSpeech?.channel ?? null, speechPending: speechQueue.length,
+        speechSourceActive: !!speechSource, speechUtteranceActive: !!activeUtterance,
         gains: ctx ? { master: master.gain.value, music: buses.music.gain.value, sfx: buses.sfx.gain.value, voice: buses.voice.gain.value } : null,
       };
     },

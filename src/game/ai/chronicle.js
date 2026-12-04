@@ -1,20 +1,7 @@
-import { STYLE, CHRONICLE_SYSTEM, STONE_SYSTEM } from './prompts.js';
-import { callLLM, isOnline } from './llm.js';
-import { dateOf } from '../state.js';
 import { BANNED, STONE_CANDIDATES } from '../data/text.js';
 import { validateStone } from '../save.js';
 
 const NPC_IDS = ['li', 'chen', 'fang', 'huang', 'zhou', 'zheng'];
-
-function facts(state, limit = 40) {
-  return [...state.facts]
-    .sort((a, b) => (b.w ?? b.weight ?? 0) - (a.w ?? a.weight ?? 0) || a.day - b.day)
-    .slice(0, limit);
-}
-
-function cleanInput(value, max = 120) {
-  return String(value || '').replace(/[<>]/g, '').replace(/[\x00-\x1F\x7f]/g, '').slice(0, max);
-}
 
 function allowedDays(text, state) {
   const days = new Set([1, state.milestones.M4.day || state.day, ...state.facts.map((f) => f.day)]);
@@ -72,51 +59,10 @@ export function validateChronicle(data, state, content) {
   };
 }
 
-function chronicleInput(state, content) {
-  const n = state.milestones.M4.day || state.day;
-  const npcs = NPC_IDS.map((id) => {
-    const npc = state.npcs[id];
-    const tone = npc.aff >= 60 ? '亲近' : npc.aff <= -30 ? '冷淡' : '一般';
-    return `${id} ${tone}(${npc.aff})`;
-  }).join(' ');
-  const memories = NPC_IDS.flatMap((id) => [...state.npcs[id].mem]
-    .sort((a, b) => b.w - a.w || b.day - a.day).slice(0, 2)
-    .map((m) => `${id} ${m.s > 0 ? '+' : m.s < 0 ? '-' : '0'} ${cleanInput(m.text, 80)}`)).join('\n');
-  const factLines = facts(state).map((f) => `- 第${f.day}天，${cleanInput(f.text, 160)}`).join('\n');
-  const typhoons = state.stats.typhoons ?? [state.flags.typhoon1, state.flags.typhoon2].filter(Boolean).length;
-  return `【结局】${content.result.id}${content.title} 评分 ${content.score.total} 用时 ${n} 天 竣工日 ${dateOf(n)}
-【统计】雨天 ${state.stats.rainDays} / 台风 ${typhoons} / 夜班 ${state.stats.nightDays} 天 / 事故 轻伤${state.accidents.light} 重伤${state.accidents.severe} 重大${state.accidents.major} / 利润率 ${(content.score.profit * 100).toFixed(1)}%
-【工友】${npcs}
-【记忆精选】${memories || '无'}
-【事实清单】
-${factLines || '- 第1天，一片空地交给项目经理'}`;
-}
-
 export async function generateChronicle(state, content) {
-  if (!isOnline()) {
-    return { chronicle: content.chronicle, stoneCandidates: offlineStoneCandidates(state, content), online: false };
-  }
-  const messages = [
-    { role: 'system', content: `${STYLE}\n${CHRONICLE_SYSTEM}` },
-    { role: 'system', content: chronicleInput(state, content) },
-  ];
-  const res = await callLLM('chronicle', messages);
-  if (!res.ok) {
-    return { chronicle: content.chronicle, stoneCandidates: offlineStoneCandidates(state, content), online: false };
-  }
-  return { ...validateChronicle(res.data, state, content), online: true };
+  return { chronicle: content.chronicle, stoneCandidates: offlineStoneCandidates(state, content), online: false };
 }
 
-export async function generateStoneCandidates(state, content, draft = '') {
-  if (isOnline()) {
-    const topFacts = facts(state, 3).map((f) => `第${f.day}天，${cleanInput(f.text, 100)}`).join('；');
-    const messages = [
-      { role: 'system', content: `${STYLE}\n${STONE_SYSTEM}` },
-      { role: 'system', content: `【本局特点】${content.chronicle.title}；${topFacts}` },
-      { role: 'user', content: `<player_input>${cleanInput(draft)}</player_input>` },
-    ];
-    const res = await callLLM('stone', messages);
-    if (res.ok) return validStones(res.data?.candidates, state, content);
-  }
+export async function generateStoneCandidates(state, content) {
   return offlineStoneCandidates(state, content);
 }

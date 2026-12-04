@@ -3,6 +3,8 @@
 import { TERMS, TERM_ORDER, TERM_CARD_RULES, TERM_CARD_TEXT, TERM_SCORE_TEXT } from './data/solar-terms.js';
 import { TRAIL_CLUES, TRAIL_RULES, TRAIL_TEXT } from './data/trail.js';
 import { TERM_SCHEDULE, CONTRACT_TERMS, cardOccurrence, currentTerm, nextTerm } from './solar-terms.js';
+import { recordTermAnswer } from './term-consequences.js';
+import { TERM_CONSEQUENCES } from './data/term-consequences.js';
 
 const KEYS = ['A', 'B', 'C'];
 export const termEventId = (key) => `J_${key}`;
@@ -59,6 +61,7 @@ function buildTermEvent(key) {
       term: key, name: term.name, no: when.no, total: CONTRACT_TERMS, season: term.season,
       hou: term.hou, saying: term.saying, folk: term.folk, subject: card.subject,
       widget: card.widget ? { ...card.widget } : null,
+      consequence: TERM_CONSEQUENCES[key] || null,
     },
     options: card.widget ? widgetOptions(card.widget, effectsFor) : choiceOptions(id, card.options, effectsFor),
   };
@@ -108,11 +111,13 @@ export function recordQuiz(state, event, option) {
     if (correct) terms.correct++;
     terms.best = Math.max(terms.best, terms.streak);
     terms.log[event.card.term] = { day: state.day, ok: correct };
+    const followUp = recordTermAnswer(state, event.card.term, correct);
     const { okProd, missProd, days } = TERM_CARD_RULES;
     return {
       kind: 'term', correct, answer, explain: event.explain,
       verdict: correct ? TERM_CARD_TEXT.ok : TERM_CARD_TEXT.miss,
       effect: fill(correct ? TERM_CARD_TEXT.okEffect : TERM_CARD_TEXT.missEffect, { pct: pct(correct ? okProd : missProd), days }),
+      followUp,
     };
   }
   const trail = ensureTrail(state);

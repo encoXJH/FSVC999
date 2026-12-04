@@ -8,7 +8,7 @@ export const STONES_KEY = 'campus999.stones';
 export const SAVE_VERSION = 1;
 export const DEFAULT_SETTINGS = Object.freeze({
   quality: 'mid', master: 1, music: 0.7, sfx: 0.8, voice: 0.8,
-  aiMode: 'auto', speech: false, skipTutorial: false,
+  speech: false, skipTutorial: false,
 });
 
 export function validateStone(value) {
@@ -73,6 +73,10 @@ export function deserializeState(text) {
     if (!state.crews[id] || !Number.isFinite(state.crews[id].n) || !Array.isArray(state.crews[id].incoming)) throw new Error('corrupt');
   }
   if (!Number.isFinite(state.cranes.n) || !Array.isArray(state.cranes.incoming)) throw new Error('corrupt');
+  // 旧档里的联网标记和未生成的请求不影响本地事件队列。
+  delete state.aiOnline;
+  delete state.pendingAiEvent;
+  delete state.lastAiGeneration;
   return state;
 }
 
@@ -113,9 +117,8 @@ export function clearSaveIfUnchanged(snapshot, storage = globalThis.localStorage
 export function loadSettings(storage = globalThis.localStorage) {
   let saved = {};
   try { saved = JSON.parse(storage?.getItem(SETTINGS_KEY) || '{}'); } catch { /* 损坏设置回默认值 */ }
-  const settings = { ...DEFAULT_SETTINGS, ...(saved && typeof saved === 'object' ? saved : {}) };
+  const settings = Object.fromEntries(Object.entries(DEFAULT_SETTINGS).map(([key, value]) => [key, saved?.[key] ?? value]));
   if (!['high', 'mid', 'low'].includes(settings.quality)) settings.quality = DEFAULT_SETTINGS.quality;
-  if (!['auto', 'offline'].includes(settings.aiMode)) settings.aiMode = DEFAULT_SETTINGS.aiMode;
   for (const key of ['master', 'music', 'sfx', 'voice']) {
     settings[key] = Number.isFinite(settings[key]) ? Math.max(0, Math.min(1, settings[key])) : DEFAULT_SETTINGS[key];
   }

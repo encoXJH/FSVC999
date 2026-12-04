@@ -1,4 +1,4 @@
-// src/game/director.js — AI 导演：张力、随机池调度（纯函数）
+// src/game/director.js — 事件导演：张力、随机池调度（纯函数）
 import { EVENTS } from './data/events.js';
 import { PACKAGES } from './data/packages.js';
 import { evalCond } from './cond.js';
@@ -41,38 +41,18 @@ function inverseProgressCurve(p) {
 export function directorTick(state) {
   const tension = computeTension(state);
   state.director = { ...state.director, ...tension };
-  if (state.events.active || state.pendingAiEvent) return null;
+  if (state.events.active) return null;
   const lastEventDay = Math.max(0, ...(state.events.recent || []).map((e) => e.day));
   if (state.day - lastEventDay < 20) return null;
   if (state.day - (state.events.lastRandomDay || 0) < 15) return null;
 
   const rng = restoreRng(state);
-  const canAi = state.aiOnline && state.day - (state.events.lastAiDay || 0) >= 60;
-  if (canAi && rng.chance(0.4)) {
-    state.events.lastAiDay = state.day;
-    state.pendingAiEvent = { day: state.day, tension: tension.T, recent: (state.events.recent || []).slice(-5).map((e) => e.title) };
-    state.rng = rng.state;
-    return { type: 'aiPending', tension: tension.T };
-  }
-
   const id = pickRandomEvent(state, rng);
   state.rng = rng.state;
   if (!id) return null;
   state.events.lastRandomDay = state.day;
   enqueue(state, id);
   return { type: 'event', id };
-}
-
-export function fallbackRandom(state) {
-  const rng = restoreRng(state);
-  const id = pickRandomEvent(state, rng);
-  state.rng = rng.state;
-  state.pendingAiEvent = null;
-  if (id) {
-    state.events.lastRandomDay = state.day;
-    enqueue(state, id);
-  }
-  return id;
 }
 
 function pickRandomEvent(state, rng) {

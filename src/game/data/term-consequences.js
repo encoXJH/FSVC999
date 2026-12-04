@@ -1,0 +1,132 @@
+// src/game/data/term-consequences.js — 10-JIEQI §4.1：首批四张节气卡的施工后果
+// 数值只追加到本文件，不改变原有天气、事故和节气工效参数。
+
+export const TERM_CONSEQUENCE_RULES = Object.freeze({
+  curing: { window: 30, protectedWait: 2, reviewWait: 3 },
+  planting: { establishDays: 7, package: 'P16' },
+  lightning: {
+    window: 30, accidentMult: 3, rescueAccMult: 1.5,
+  },
+  drainage: {
+    window: 30, rework: 5,
+  },
+  heat: {
+    window: 30, accidentMult: 3, rescueAccMult: 1.5,
+  },
+  crane: {
+    window: 30, probability: 0.35,
+    stopDays: 3,
+  },
+});
+
+// weather 为当天实际天气；target 是正在施工的工程包，不是凭空指定的楼。
+export const TERM_CONSEQUENCES = Object.freeze({
+  jingzhe: {
+    term: '惊蛰', kind: 'lightning', speaker: 'zhou', window: 30,
+    weather: ['heavy_rain', 'storm', 'typhoon'], target: 'earthwork',
+    ready: '防雷接地已交底：未来 30 天，强降雨天的用电事故风险降低。',
+    risk: '防雷交底没做实：未来 30 天，强降雨天要留心临时用电；提高安全投入也能降低风险。',
+    riskTitle: '春雨里的临时用电', safeTitle: '春雨里的接地检查',
+    targetName: '基坑配电箱', rescue: 'safety',
+    safe: '小周带着电工逐个配电箱量接地电阻。你在惊蛰定下的接地和漏保，今天派上了用场。',
+    rescued: '小周按加强安全投入的方案复查了临时用电。这场雨没有酿成事故，但惊蛰欠下的防雷交底还得补。',
+    riskText: '雷雨里临时用电出了事故，小周一边安排断电救援一边说：“惊蛰那次防雷交底没落实，今天真出问题了。”',
+    riskWarning: '雷雨打进场地，小周发现一只配电箱的接地线松了，立刻拉闸停用：“惊蛰那次防雷交底没落实，这场雨可不能再侥幸。”',
+    accidentText: '防雷交底不足，临时用电事故按既有事故等级结算；后续仍需补齐接地检查。',
+    warningText: '防雷交底不足：本场强降雨期间事故风险升高；小周已暂停有隐患的配电箱。',
+    memory: { ok: '惊蛰定下的接地和漏保，在春雨里护住了工地', miss: '惊蛰没落实防雷交底，春雨天临时用电出了事故', rescued: '春雨天靠加强安全投入补上了防雷检查' },
+    fact: { ok: '惊蛰定下的防雷接地，在春雨中护住了配电箱', miss: '惊蛰的防雷交底没落实，春雨天临时用电出了事故', rescued: '春雨天加强安全投入，补上了惊蛰欠下的防雷检查' },
+  },
+  mangzhong: {
+    term: '芒种', kind: 'drainage', speaker: 'li', window: 30,
+    weather: ['heavy_rain', 'storm', 'typhoon'], target: 'pit',
+    ready: '抽排方案已交底：未来 30 天，强降雨不会冲毁基坑已完成的开挖进度。',
+    risk: '泵没配够：未来 30 天，强降雨可能淹掉部分开挖进度；可在对讲里说“基坑抽排”补救。',
+    riskTitle: '暴雨进基坑', safeTitle: '雨里的抽水泵',
+    targetName: '在建基坑', rescue: 'pump',
+    safe: '雨砸在基坑里了。四台泵按着你在芒种算好的方案一起开，坑底没有积水，边坡也稳。',
+    rescued: '临时抽排把水位压住了。芒种少算的那几台泵，今天靠这笔应急投入补了回来。',
+    riskText: '{pkg} 的水泵排不赢雨水，坑底积了水，刚开挖好的边坡被泡松。李工指着水位线：“芒种那次泵算少了，雨真来的时候，就不能只按晴天想。”',
+    riskWarning: '{pkg} 的基坑还在开挖，预报有强降雨。李工提醒：芒种那次泵算少了，趁雨还没来先安排抽排。',
+    warningText: '可用既有的「基坑抽排」指令补上准备。预警不是事故，尚未发生返工。',
+    accidentText: '{pkg} 有 5 WU 开挖进度被淹损，需重新清理；按轻度事故结算，含 20 万清理费用。',
+    memory: { ok: '芒种算好的抽排方案，在暴雨里保住了基坑', miss: '芒种少配了抽水泵，暴雨淹损了基坑', rescued: '暴雨前临时抽排，补上了芒种少算的水泵' },
+    fact: { ok: '芒种算准了泵数，暴雨那晚基坑没有积水', miss: '芒种少算了几台泵，暴雨淹掉了基坑的一部分开挖进度', rescued: '暴雨前追加抽排，补上了芒种少算的水泵' },
+  },
+  dashu: {
+    term: '大暑', kind: 'heat', speaker: 'fang', window: 30,
+    weather: ['heat'], target: 'workface',
+    ready: '防暑方案已交底：未来 30 天，高温作业按错峰和补水执行，不另生中暑险情。',
+    risk: '防暑没落实：未来 30 天，高温作业事故风险升高；可在对讲里说“防暑、送凉茶”补救。',
+    riskTitle: '高温下的作业面', safeTitle: '大暑后的第一桶凉茶',
+    targetName: '高温作业面', rescue: 'heat_break',
+    safe: '阿芳把淡盐水和绿豆汤送到作业面，工人们按大暑定下的时间避开午间。楼顶有人补水，也有人换班。',
+    rescued: '阿芳按你追加的防暑措施把凉茶和换班补上了。大暑那次没答对的事，今天用实际安排补回来。',
+    riskText: '高温作业面有人中暑，阿芳一边照料一边说：“大暑我问你怎么喝，你说渴了再喝。人是不能这么扛的。”',
+    riskWarning: '阿芳发现有人渴得嘴唇发白还在作业，先把人换到阴凉处：“大暑我问你怎么喝，你说渴了再喝。这么热的天，可不能再等了。”',
+    accidentText: '防暑安排不足，中暑事故按既有事故等级结算；补水和换班必须重新安排。',
+    warningText: '防暑安排不足：今天的高温作业事故风险升高；阿芳已提醒作业面补水换班。',
+    memory: { ok: '大暑定下的补水和错峰，让工人平安过了高温天', miss: '大暑没安排好补水防暑，工人在高温下中暑', rescued: '高温天追加防暑措施，补上了大暑欠下的安排' },
+    fact: { ok: '大暑备下淡盐水和错峰休息，高温天没有人中暑', miss: '大暑没把补水和防暑安排好，一名工人在高温下中暑', rescued: '高温天补上了大暑欠下的防暑安排' },
+  },
+  daxue: {
+    term: '大雪', kind: 'curing', speaker: 'li', weather: ['cold'], target: 'structure',
+    rescue: 'winter_cure', targetName: '主体浇筑工作面',
+    ready: '低温养护交底已签收：未来 30 天遇到实际低温浇筑，会对第一处工作面覆盖保温并延后交接。',
+    risk: '没交代低温养护：未来 30 天的首个低温浇筑工作面可能留下质量损失；有寒潮预报时可以补做保温。',
+    riskTitle: '低温浇筑待复核', safeTitle: '覆盖保温，等强度上来', missTitle: '试块强度未达交接要求',
+    riskWarning: '{pkg} 有主体施工，预报将遇寒潮。李工：趁新一批混凝土还没浇，保温要先安排。',
+    warningText: '可用原有的寒潮保温养护指令补救；这条预警本身不扣质量。',
+    safe: '{pkg} 的首批低温浇筑照交底覆盖保温，这一批不受寒潮质量扣减。',
+    rescued: '{pkg} 在浇筑前补做保温，这一批不受寒潮质量扣减。',
+    riskText: '{pkg} 的低温浇筑没做保温，这一批承受原有的寒潮质量扣减；交接前增加复核，不另记事故。',
+    memory: { ok: '你在大雪那天把低温养护讲清了，浇完的楼板等到强度上来才交接', rescued: '寒潮前你补做了保温，没有让刚浇的楼板硬扛', miss: '你让我把低温下浇筑的那一批试块留下来复核' },
+    fact: { ok: '大雪的低温交底用到了一批主体混凝土：保住质量，并为交接留出养护时间', rescued: '寒潮前补做保温，保住了大雪后一批低温浇筑的质量', miss: '大雪后有一批低温浇筑未保温，带着质量损失和额外复核进入交接' },
+  },
+  guyu: {
+    term: '谷雨', kind: 'planting', speaker: 'huang', target: 'landscape',
+    rescue: 'transplant_care', targetName: '校门内试栽区',
+    ready: '疏叶方案已交底。景观工程实际开工后，来看试栽区这一排树的变化。',
+    risk: '试栽树没先疏叶。景观工作面开工后别忘了来看看，新根还没稳时能补救。',
+    riskTitle: '试栽树开始失水', safeTitle: '校门内的树缓过来了', missTitle: '试栽区暂时留下一处缺株',
+    riskWarning: '试栽区刚种下的树还在缓苗，有几棵已经蔫叶。黄师傅：现在疏一疏叶、把水浇透，还能补上。',
+    warningText: '只影响试栽区的树冠与成活，不扣施工进度或质量。',
+    safe: '谷雨时先疏叶，新根养住了水分。校门内的试栽树挺过缓苗，树冠正在长开。',
+    rescued: '试栽树经过补剪、补水和几天缓苗，校门内树冠重新长开了。',
+    riskText: '试栽区没及时补养，几棵树一直没有缓过来。现场留下稀疏树冠和空树穴。',
+    memory: { ok: '谷雨那次先疏叶，校门内那排树几乎都活了', rescued: '那排试栽树发蔫时，你及时叫我们补剪补水', miss: '校门里的试栽区留了空树穴，得记住移栽前先疏叶' },
+    fact: { ok: '谷雨交底让校门内的试栽树顺利缓苗，长成一排树荫', rescued: '谷雨后补剪补水，救回了校门内的试栽树', miss: '谷雨试栽没有及时补养，校门内留下稀疏树冠和空树穴' },
+  },
+  shuangjiang: {
+    term: '霜降', kind: 'crane', speaker: 'chen', window: 30,
+    weather: null, target: 'crane',
+    ready: '力矩交底已签收：未来 30 天，老陈会按吊装重量和幅度核对作业。',
+    risk: '力矩没算准：未来 30 天，真实吊装作业可能触发限位警报并暂停；提高安全投入可降为规范复核。',
+    riskTitle: '塔吊力矩报警', safeTitle: '按幅度吊装',
+    targetName: '吊装作业面', rescue: 'safety',
+    safe: '老陈在驾驶室里报数：“四吨，十八米，力矩没超。”霜降你陪他算过的那道题，今天这捆钢筋就照着吊。',
+    rescued: '老陈按加强安全投入的方案把钢筋重新分钩，退回安全幅度后起吊。霜降那次算错的力矩，今天用规范复核补上了。',
+    riskText: '{pkg} 的塔吊力矩限制器突然报警，老陈立即停止变幅，把吊物稳住：“霜降那次力矩算大了，真到吊起来，可不能靠侥幸。”',
+    accidentText: '{pkg} 暂停吊装 3 天，检查吊索具并重新交底；未造成坠落或人员伤亡。',
+    memory: { ok: '霜降算清的吊装力矩，变成了驾驶室里的规范操作', miss: '霜降没算准力矩，塔吊在吊装时报警停钩', rescued: '吊装前加强安全复核，纠正了霜降算错的力矩' },
+    fact: { ok: '霜降算清的吊装力矩，让老陈平安吊起了一捆钢筋', miss: '霜降没算准力矩，塔吊在吊装时报警停钩', rescued: '吊装前加强安全复核，纠正了霜降算错的力矩' },
+  },
+});
+
+export const TERM_SITE_ADDITIONS = Object.freeze({
+  gardenAnchor: { x: 790, z: 776 },
+  curingWait: '主体交接如尚未养护满，验收等待最多延长 {days} 天。',
+  curingHandoff: '本包主体交接时，额外验收等待 {days} 天。',
+  curingAlready: '这轮保温养护已安排，不重复收费。',
+  plantingReady: '补养已安排，试栽区保持湿润，等新根发稳。',
+  plantingClosed: '试栽区现在没有待处理的补养。',
+});
+
+export const TERM_CONSEQUENCE_TEXT = Object.freeze({
+  winter_cure: '寒潮保温养护', transplant_care: '修剪疏叶并补水',
+  label: '工地回响', waiting: '已交底，等待对应施工场景。',
+  notNeeded: '本轮没有遇到对应施工场景，方案已归档。',
+  missed: '本轮没有发生对应施工，风险未实际兑现。',
+  remedy: '补救：{action}',
+  pump: '基坑抽排', heat_break: '防暑、送凉茶', safety: '提高安全投入',
+});

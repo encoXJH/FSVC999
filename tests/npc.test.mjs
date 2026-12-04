@@ -5,7 +5,6 @@ import { createState } from '../src/game/state.js';
 import { addMemory, relevantMemories } from '../src/game/memory.js';
 import { changeAffinity, npcLine } from '../src/game/npc.js';
 import { talkToNpc } from '../src/game/ai/talk.js';
-import { setAiMode } from '../src/game/ai/llm.js';
 
 describe('npc & memory', () => {
   it('每人最多保留 30 条记忆，低权重旧记忆先裁掉', () => {
@@ -49,14 +48,12 @@ describe('npc & memory', () => {
   });
 
   it('离线聊天按档位返回模板并增加聊天次数', async () => {
-    setAiMode('offline');
     const s = createState(1);
     s.npcs.fang.aff = 65;
     const r = await talkToNpc(s, 'fang', '最近伙食怎么样');
     assert.equal(r.speaker, 'fang');
     assert.ok(r.text.length > 0);
     assert.equal(s.npcs.fang.talks, 1);
-    setAiMode('auto');
   });
 
   it('闲话在同一种子和操作序列下结果一致', () => {

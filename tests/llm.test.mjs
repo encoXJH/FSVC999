@@ -1,85 +1,38 @@
-import { describe, it } from 'node:test';
-import assert from 'node:assert';
-import { checkStatus, isOnline, setAiMode, callLLM } from '../src/game/ai/llm.js';
-import { advisor } from '../src/game/ai/advisor.js';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
 import { createState } from '../src/game/state.js';
+import { deserializeState, serializeState } from '../src/game/save.js';
+import { radio } from '../src/game/ai/radio.js';
+import { advisor } from '../src/game/ai/advisor.js';
+import { generateChronicle, generateStoneCandidates } from '../src/game/ai/chronicle.js';
+import { buildEnding } from '../src/game/ending.js';
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((r) => { resolve = r; });
-  return { promise, resolve };
-}
+// 在线入口已撤下；保留等价的端到端断网回归而非模拟一次即成功的请求。
+test('禁用全部网络后，对讲、聊天、建议、竣工纪念册和题字仍完整', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('network forbidden'); });
+  const state = createState(5);
+  const hire = await radio(state, '招两个土方队');
+  assert.equal(hire.executed, 1);
+  assert.equal(state.crews.earth.incoming[0].n, 2);
+  const talk = await radio(state, '阿芳，最近伙食怎么样');
+  assert.equal(talk.speaker, 'fang');
+  assert.equal(state.npcs.fang.talks, 1);
+  assert.match((await advisor(state)).reply, /土方队/);
+  const content = buildEnding(state);
+  assert.equal((await generateChronicle(state, content)).chronicle, content.chronicle);
+  assert.equal((await generateStoneCandidates(state, content)).length, 3);
+  assert.equal(fetch.mock.callCount(), 0);
+});
 
-function response(online) {
-  return { json: async () => ({ online }) };
-}
-
-describe('llm 状态请求竞态', () => {
-  it('迟到的在线状态不能覆盖强制离线', async (t) => {
-    const originalFetch = globalThis.fetch;
-    const request = deferred();
-    globalThis.fetch = () => request.promise;
-    t.after(() => { globalThis.fetch = originalFetch; setAiMode('offline'); });
-
-    setAiMode('auto');
-    const pending = checkStatus();
-    setAiMode('offline');
-    request.resolve(response(true));
-    assert.equal(await pending, false);
-    assert.equal(isOnline(), false);
-
-    setAiMode('auto');
-    assert.equal(isOnline(), false);
-  });
-
-  it('对讲非法 JSON 只重试一次后离线回退', async (t) => {
-    const originalFetch = globalThis.fetch;
-    let calls = 0;
-    globalThis.fetch = async (url) => {
-      calls++;
-      if (url === '/api/llm/status') return { json: async () => ({ online: true }) };
-      return { json: async () => ({ ok: true, content: '仍然不是 JSON' }) };
-    };
-    t.after(() => { globalThis.fetch = originalFetch; setAiMode('offline'); });
-    setAiMode('auto');
-    await checkStatus();
-    const result = await callLLM('radio', []);
-    assert.equal(result.ok, false);
-    assert.equal(result.error, 'invalid_json');
-    assert.equal(calls, 3);
-  });
-
-  it('建议数组含 null 时由离线分析接管', async (t) => {
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = async (url) => {
-      if (url === '/api/llm/status') return { json: async () => ({ online: true }) };
-      return { json: async () => ({ ok: true, content: JSON.stringify({ reply: '在线回答', suggestions: [null] }) }) };
-    };
-    t.after(() => { globalThis.fetch = originalFetch; setAiMode('offline'); });
-    setAiMode('auto');
-    await checkStatus();
-    const result = await advisor(createState(1));
-    assert.ok(result.reply.length > 0);
-    assert.notEqual(result.reply, '在线回答');
-  });
-
-  it('并发的旧状态请求不能覆盖较新的请求', async (t) => {
-    const originalFetch = globalThis.fetch;
-    const requests = [];
-    globalThis.fetch = () => {
-      const request = deferred();
-      requests.push(request);
-      return request.promise;
-    };
-    t.after(() => { globalThis.fetch = originalFetch; setAiMode('offline'); });
-
-    setAiMode('auto');
-    const older = checkStatus();
-    const newer = checkStatus();
-    requests[1].resolve(response(true));
-    assert.equal(await newer, true);
-    requests[0].resolve(response(false));
-    await older;
-    assert.equal(isOnline(), true);
-  });
+test('读取旧档忽略联网标记和未发出的请求，保留实体记忆和经营状态', () => {
+  const state = createState(20230301);
+  state.day = 420;
+  state.aiOnline = true;
+  state.pendingAiEvent = { day: 419 };
+  state.npcs.zhou.mem.push({ day: 12, text: '旧对局记忆', s: 1, w: 3 });
+  const resumed = deserializeState(serializeState(state));
+  assert.equal(resumed.day, 420);
+  assert.equal(Object.hasOwn(resumed, 'pendingAiEvent'), false);
+  assert.equal(Object.hasOwn(resumed, 'aiOnline'), false);
+  assert.deepEqual(resumed.npcs.zhou.mem, state.npcs.zhou.mem);
 });

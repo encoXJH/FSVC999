@@ -1,5 +1,5 @@
 // src/game/ui/modal.js — 通用事件卡弹窗
-import { EVENT_DRESSED_LABEL } from '../data/text.js';
+import { MANAGER_DECISION_TEXT as DECISION } from '../data/manager-decisions.js';
 
 let assetManifest = { img: [], portraits: [] };
 let manifestPromise = null;
@@ -17,6 +17,7 @@ function loadManifest() {
 
 export function createModal(root, onChoice) {
   let mask = null;
+  let decisionView = null;
   loadManifest();
 
   function show(event) {
@@ -52,9 +53,16 @@ export function createModal(root, onChoice) {
     const title = document.createElement('div');
     title.id = 'modal-title';
     title.textContent = event.title || '';
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-labelledby', title.id);
+    if (event.siteObjective) card.classList.add('has-site-objective');
+    if (event.decision) {
+      card.classList.add('manager-decision');
+      card.tabIndex = -1;
+    }
     if (event.custom) {
       const ai = document.createElement('span');
-      ai.textContent = 'AI 导演';
+      ai.textContent = '工地插曲';
       ai.style.cssText = 'float:right;font-size:11px;border:1px solid var(--gold);padding:1px 5px;color:var(--gold);';
       title.appendChild(ai);
     }
@@ -65,11 +73,6 @@ export function createModal(root, onChoice) {
     const text = document.createElement('div');
     text.id = 'modal-text';
     text.textContent = event.text || '';
-    const dressBadge = document.createElement('div');
-    dressBadge.id = 'modal-dress-badge';
-    dressBadge.textContent = EVENT_DRESSED_LABEL;
-    dressBadge.hidden = true;
-    dressBadge.style.cssText = 'align-self:flex-end;font-size:11px;color:var(--text-dim);margin-bottom:8px;';
     let speechInput = null;
     if (event.speech) {
       const prompt = document.createElement('label');
@@ -80,19 +83,60 @@ export function createModal(root, onChoice) {
       speechInput.maxLength = event.speech.maxLen || 50;
       speechInput.rows = 2;
       prompt.appendChild(speechInput);
-      body.append(title, scene, text, dressBadge, prompt);
+      body.append(title, scene, text, prompt);
     }
+    if (!event.speech) body.append(title, scene, text);
+    if (event.siteObjective) {
+      const brief = document.createElement('div');
+      brief.className = 'modal-site-brief';
+      const name = document.createElement('strong');
+      name.textContent = event.siteObjective.title;
+      const task = document.createElement('p');
+      task.textContent = event.siteObjective.task;
+      brief.append(name, task);
+      body.appendChild(brief);
+    }
+    if (event.decision) {
+      const briefing = document.createElement('div');
+      briefing.className = 'manager-briefing';
+      const pending = document.createElement('strong');
+      pending.textContent = DECISION.pending;
+      const advice = document.createElement('p');
+      advice.id = 'manager-advice';
+      const help = document.createElement('p');
+      help.className = 'manager-help';
+      help.textContent = DECISION.help;
+      briefing.append(pending, advice, help);
+      body.appendChild(briefing);
+      decisionView = { advice, marks: new Map() };
+    }
+
     const options = document.createElement('div');
     options.id = 'modal-options';
     for (const opt of event.options || []) {
       const btn = document.createElement('button');
       btn.className = 'modal-option';
-      btn.textContent = opt.label;
-      if (opt.hint) {
+      btn.type = 'button';
+      btn.textContent = event.decision ? `${opt.key} · ${opt.label}` : opt.label;
+      if (decisionView) {
+        const mark = document.createElement('span');
+        mark.className = 'manager-recommendation';
+        mark.textContent = DECISION.recommended;
+        btn.appendChild(mark);
+        decisionView.marks.set(opt.key, mark);
+      }
+      const tradeoff = event.siteObjective?.options[opt.key];
+      if (opt.hint && !tradeoff) {
         const hint = document.createElement('span');
         hint.className = 'hint';
         hint.textContent = opt.hint;
         btn.appendChild(hint);
+      }
+      if (tradeoff) {
+        const detail = document.createElement('span');
+        detail.className = 'site-option-detail';
+        detail.textContent = tradeoff;
+        btn.appendChild(detail);
       }
       if (opt.locked) {
         btn.disabled = true;
@@ -102,32 +146,35 @@ export function createModal(root, onChoice) {
         btn.appendChild(lock);
       } else {
         btn.addEventListener('click', () => {
-          onChoice(event.id, opt.key, speechInput?.value || '');
-          hide();
+          const result = onChoice(event.id, opt.key, speechInput?.value || '');
+          if (result?.ok !== false) hide();
         });
       }
       options.appendChild(btn);
     }
 
-    if (!event.speech) body.append(title, scene, text, dressBadge);
     body.appendChild(options);
     card.appendChild(art);
     card.appendChild(body);
     mask.appendChild(card);
     root.appendChild(mask);
+    if (event.decision) {
+      updateDecision(event.decision);
+      card.focus();
+    }
+  }
+
+  function updateDecision(decision) {
+    if (!decisionView || !decision) return;
+    const { advice, marks } = decisionView;
+    advice.hidden = !decision.advice;
+    advice.textContent = decision.advice ? `${DECISION.byline}：${decision.advice}` : '';
+    for (const [key, mark] of marks) mark.hidden = key !== decision.recommendedKey;
   }
 
   function hide() {
-    if (mask) { mask.remove(); mask = null; }
+    if (mask) { mask.remove(); mask = null; decisionView = null; }
   }
 
-  function updateText(text, dressed) {
-    if (!mask) return;
-    const textEl = mask.querySelector('#modal-text');
-    const badge = mask.querySelector('#modal-dress-badge');
-    if (textEl) textEl.textContent = text;
-    if (badge) badge.hidden = !dressed;
-  }
-
-  return { show, hide, updateText, get visible() { return !!mask; } };
+  return { show, hide, updateDecision, get visible() { return !!mask; } };
 }

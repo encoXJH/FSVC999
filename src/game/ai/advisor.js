@@ -1,8 +1,4 @@
 // src/game/ai/advisor.js — 局势分析（05 §5）
-// 在线时用 LLM，离线时用规则分析
-import { STYLE, ADVISOR_SYSTEM } from './prompts.js';
-import { callLLM, isOnline } from './llm.js';
-import { digest } from '../digest.js';
 import { ADVISOR_CREW, ADVISOR_FORMAT, SITE_GUIDANCE } from '../data/text.js';
 import { PACKAGES } from '../data/packages.js';
 import { allocate, canWork, phaseTrades } from '../alloc.js';
@@ -11,40 +7,7 @@ import { packageProgress } from '../effects.js';
 
 // 局势分析主入口
 export async function advisor(state) {
-  const bottlenecks = detectBottlenecks(state);
-
-  if (isOnline()) {
-    try {
-      const result = await advisorOnline(state, bottlenecks);
-      if (result) return result;
-    } catch { /* 在线结构或网络异常时由离线规则接管 */ }
-  }
-  return advisorOffline(state, bottlenecks);
-}
-
-// 在线 LLM 分析
-async function advisorOnline(state, bottlenecks) {
-  const messages = [
-    { role: 'system', content: STYLE + '\n' + ADVISOR_SYSTEM },
-    { role: 'system', content: '【当前局势】\n' + digest(state) },
-    { role: 'system', content: '【瓶颈清单】\n' + bottlenecks.map((b, i) => `${i + 1}.${b.desc} → 建议：${b.advice}`).join('\n') },
-    { role: 'user', content: '<player_input>现在最卡的是哪里？</player_input>' },
-  ];
-
-  const res = await callLLM('advisor', messages);
-  if (!res.ok) return null;
-
-  const data = res.data;
-  if (!data || typeof data.reply !== 'string') return null;
-
-  if (Array.isArray(data.suggestions) && data.suggestions.some((s) => !s || typeof s !== 'object' || Array.isArray(s))) return null;
-  return {
-    reply: data.reply,
-    suggestions: Array.isArray(data.suggestions) ? data.suggestions.map((s) => ({
-      text: typeof s.text === 'string' ? s.text : '',
-      actions: Array.isArray(s.actions) ? s.actions : [],
-    })) : [],
-  };
+  return advisorOffline(state, detectBottlenecks(state));
 }
 
 // 离线规则分析

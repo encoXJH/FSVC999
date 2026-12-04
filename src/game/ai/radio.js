@@ -1,17 +1,29 @@
-// src/game/ai/radio.js — 对讲流程（05 §3.3）
-// 在线时用 LLM，失败或离线时用离线解析器；执行指令；把执行结果追加到回话后面
-import { STYLE, RADIO_SYSTEM, RADIO_FEWSHOT } from './prompts.js';
-import { callLLM, isOnline } from './llm.js';
+// src/game/ai/radio.js — 本地对讲流程
+// 本地解析、命令校验、规则结算与角色回话。
 import { parseOffline } from '../parser-offline.js';
-import { execute, validateActionSchema } from '../commands.js';
-import { digest } from '../digest.js';
+import { execute } from '../commands.js';
 import { REPLY_ROUTE, REPLY_TEMPLATES } from '../data/text.js';
 import { PACKAGES } from '../data/packages.js';
 import { TRADES } from '../data/trades.js';
 import { POLICIES, EMERGENCY } from '../data/policies.js';
 import { talkToNpc } from './talk.js';
 import { advisor } from './advisor.js';
-import { applyChoice } from '../events.js';
+import { applyChoice, getActiveEvent } from '../events.js';
+import { isManagerDecision, managerChoice, managerReceipt } from '../manager-decision.js';
+import { MANAGER_DECISION_TEXT as DECISION } from '../data/manager-decisions.js';
+
+const decisionReply = (text = DECISION.clarify) => ({ speaker: 'li', text, actions: [], valid: false, executed: 0 });
+
+function confirmManagerChoice(state, clean) {
+  const event = getActiveEvent(state);
+  const option = managerChoice(clean, event);
+  if (!option) return decisionReply();
+  const result = applyChoice(state, event.id, option.key);
+  if (!result.ok) return decisionReply(result.error);
+  const receipt = managerReceipt(result.decision);
+  return { speaker: result.reply?.npc || 'li', text: result.reply ? `${result.reply.text}（${receipt}）` : receipt,
+    actions: [{ op: 'answer_event', option: option.key }], valid: true, executed: 1 };
+}
 
 // 对讲主入口
 export async function radio(state, playerInput) {
@@ -19,13 +31,9 @@ export async function radio(state, playerInput) {
   const clean = playerInput.slice(0, 120).replace(/[<>]/g, '');
   if (!clean) return { speaker: 'li', text: '经理，信号不好，没听清。', actions: [], valid: false, executed: 0 };
 
-  let result;
-  if (isOnline()) {
-    result = await radioOnline(state, clean);
-    if (!result) result = radioOffline(state, clean);
-  } else {
-    result = radioOffline(state, clean);
-  }
+  if (isManagerDecision(state.events.active)) return confirmManagerChoice(state, clean);
+
+  const result = radioOffline(state, clean);
 
   // 执行指令
   const summaries = [];
@@ -72,35 +80,6 @@ export async function radio(state, playerInput) {
   if (!text) text = REPLY_TEMPLATES.unknown[0];
 
   return { speaker, text, actions: result.actions || [], valid: executed > 0, executed, suggestions: advice?.suggestions || [] };
-}
-
-// 在线 LLM 解析
-async function radioOnline(state, input) {
-  const messages = [
-    { role: 'system', content: STYLE + '\n' + RADIO_SYSTEM },
-    { role: 'system', content: '【当前局势】\n' + digest(state) },
-  ];
-  // few-shot
-  for (const shot of RADIO_FEWSHOT) {
-    messages.push({ role: 'user', content: `<player_input>${shot.user}</player_input>` });
-    messages.push({ role: 'assistant', content: shot.assistant });
-  }
-  messages.push({ role: 'user', content: `<player_input>${input}</player_input>` });
-
-  const res = await callLLM('radio', messages);
-  if (!res.ok) return null;
-
-  const data = res.data;
-  if (!data || typeof data !== 'object') return null;
-
-  if (!Array.isArray(data.actions) || data.actions.length > 6) return null;
-  // 05 §3.3：非法 action 单独丢弃；有 clarify 时任何指令都不执行。
-  const clarify = typeof data.clarify === 'string' && data.clarify.trim() ? data.clarify : null;
-  const actions = clarify ? [] : data.actions.filter(validateActionSchema);
-  const speaker = typeof data.speaker === 'string' ? data.speaker : 'li';
-  const reply = typeof data.reply === 'string' ? data.reply : '';
-
-  return { actions, speaker, reply, clarify };
 }
 
 // 离线解析器

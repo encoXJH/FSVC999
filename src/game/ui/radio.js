@@ -8,8 +8,7 @@ export function createRadio(root, state, onSend, onAvatar, audio = null) {
     <div id="radio-log" class="collapse-target"></div>
     <div id="radio-hint" role="status" hidden></div>
     <div id="radio-input-row">
-      <button id="radio-mic" title="按住说话">🎙</button>
-      <input id="radio-input" placeholder="对讲：说点什么……" maxlength="120">
+      <input id="radio-input" placeholder="对讲：输入指令或和工友聊聊……" maxlength="120">
       <button id="radio-send">发送</button>
     </div>
   `;
@@ -19,7 +18,6 @@ export function createRadio(root, state, onSend, onAvatar, audio = null) {
   const inputEl = el.querySelector('#radio-input');
   const hintEl = el.querySelector('#radio-hint');
   const sendBtn = el.querySelector('#radio-send');
-  const micBtn = el.querySelector('#radio-mic');
 
   function send() {
     const text = inputEl.value.trim();
@@ -34,65 +32,10 @@ export function createRadio(root, state, onSend, onAvatar, audio = null) {
     if (e.key === 'Enter') send();
   });
 
-  // 语音输入（webkitSpeechRecognition，不支持时隐藏按钮）
-  const SpeechRecognition = window.webkitSpeechRecognition || window.SpeechRecognition;
-  if (!SpeechRecognition) {
-    micBtn.style.display = 'none';
-  } else {
-    const rec = new SpeechRecognition();
-    rec.lang = 'zh-CN';
-    rec.continuous = false;
-    rec.interimResults = false;
-    rec.onresult = (e) => {
-      inputEl.value = e.results[0][0].transcript;
-      inputEl.focus();
-    };
-    rec.onerror = () => {
-      resetRecording();
-      addLine('system', '请改用键盘输入');
-    };
-    rec.onend = () => resetRecording();
-    let recording = false;
-    let activePointerId = null;
-    function resetRecording(stop = false) {
-      const shouldStop = stop && recording;
-      const pointerId = activePointerId;
-      recording = false;
-      activePointerId = null;
-      micBtn.classList.remove('recording');
-      micBtn.setAttribute('aria-pressed', 'false');
-      if (pointerId !== null && micBtn.hasPointerCapture?.(pointerId)) {
-        try { micBtn.releasePointerCapture(pointerId); } catch { /* 捕获已释放 */ }
-      }
-      if (shouldStop) {
-        try { rec.stop(); } catch { /* 识别已结束 */ }
-      }
-    }
-    micBtn.setAttribute('aria-pressed', 'false');
-    micBtn.addEventListener('pointerdown', (e) => {
-      if (recording) return;
-      e.preventDefault();
-      recording = true;
-      activePointerId = e.pointerId;
-      micBtn.classList.add('recording');
-      micBtn.setAttribute('aria-pressed', 'true');
-      try { micBtn.setPointerCapture?.(e.pointerId); } catch { /* 不支持时仍由结束事件复位 */ }
-      try { rec.start(); } catch {
-        resetRecording();
-        addLine('system', '请改用键盘输入');
-      }
-    });
-    const finishPointer = (e) => {
-      if (activePointerId !== null && e.pointerId !== activePointerId) return;
-      resetRecording(true);
-    };
-    micBtn.addEventListener('pointerup', finishPointer);
-    micBtn.addEventListener('pointercancel', finishPointer);
-    micBtn.addEventListener('lostpointercapture', finishPointer);
-  }
-
   // 添加一条对讲记录
+  // 打字轻响一秒钟三十多下；通知类（system）用更轻的音量，避免连续通知时吵。
   function addLine(speaker, text, opts = {}) {
+    const isNotice = speaker === 'system';
     const line = document.createElement('div');
     line.className = 'radio-line';
     const avatar = document.createElement('div');
@@ -116,7 +59,7 @@ export function createRadio(root, state, onSend, onAvatar, audio = null) {
       textEl.appendChild(contentEl);
       const timer = setInterval(() => {
         contentEl.textContent = text.slice(0, ++i);
-        audio?.play('sfx_type.mp3', 'sfx', 0.25);
+        audio?.play('sfx_type.mp3', 'sfx', isNotice ? 0.12 : 0.25);
         if (i >= text.length) clearInterval(timer);
       }, 30);
     } else {

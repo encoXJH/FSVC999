@@ -66,13 +66,12 @@ test('设置立即序列化，损坏或越界值回退', () => {
   settings.quality = 'low';
   settings.master = 0.35;
   settings.voice = 0.25;
-  settings.aiMode = 'offline';
   settings.skipTutorial = true;
   assert.equal(saveSettings(settings, storage).ok, true);
   assert.deepEqual(loadSettings(storage), settings);
   storage.setItem(SETTINGS_KEY, '{bad');
   assert.deepEqual(loadSettings(storage), loadSettings(memoryStorage()));
-  storage.setItem(SETTINGS_KEY, JSON.stringify({ quality: 'ultra', master: 9, music: -2, aiMode: 'other' }));
+  storage.setItem(SETTINGS_KEY, JSON.stringify({ quality: 'ultra', master: 9, music: -2, aiMode: 'auto' }));
   const safe = loadSettings(storage);
   assert.equal(safe.quality, 'mid');
   assert.equal(safe.master, 1);
@@ -80,5 +79,5 @@ test('设置立即序列化，损坏或越界值回退', () => {
   assert.equal(safe.voice, 0.8); // 没有语音音量字段的旧设置。
   storage.setItem(SETTINGS_KEY, JSON.stringify({ voice: -1 }));
   assert.equal(loadSettings(storage).voice, 0);
-  assert.equal(safe.aiMode, 'auto');
+  assert.equal(Object.hasOwn(safe, 'aiMode'), false);
 });

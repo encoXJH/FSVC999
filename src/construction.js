@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BUILDINGS, SITE, ux, uz } from './layout.js';
-import { facadeTextures, roofTexture, skeletonTexture, netTexture, latticeTexture, bannerTexture, acTexture, shipTextures, rand, canvas, tex } from './textures.js';
+import { facadeTextures, roofTexture, skeletonTexture, netTexture, latticeTexture, bannerTexture, acTexture, shipTextures, concreteTexture, soilTexture, pitWallTexture, rebarGridTexture, rebarTexture, plywoodTexture, hoardingTexture, containerTexture, corrugatedTexture, rand, canvas, tex } from './textures.js';
 
 const ss = THREE.MathUtils.smoothstep;
 const lerp = THREE.MathUtils.lerp;
@@ -61,44 +61,170 @@ const shared = {};
 function sharedMats() {
   if (shared.ok) return shared;
   shared.ok = true;
-  shared.concrete = new THREE.MeshStandardMaterial({ color: 0xb9b5ac, roughness: 0.95 });
-  shared.dirt = new THREE.MeshStandardMaterial({ color: 0x7a5a3f, roughness: 1 });
-  shared.dirtDark = new THREE.MeshStandardMaterial({ color: 0x5e4430, roughness: 1 });
-  shared.yellow = new THREE.MeshStandardMaterial({ color: 0xf0b323, roughness: 0.6, metalness: 0.2 });
+  const conc = concreteTexture(), soil = soilTexture();
+  shared.concrete = new THREE.MeshStandardMaterial({ map: conc, roughness: 0.94 });
+  shared.dirt = new THREE.MeshStandardMaterial({ map: soil, roughness: 1 });
+  shared.dirtDark = new THREE.MeshStandardMaterial({ map: soil, color: 0xb8a48c, roughness: 1 });
+  // 坑内几乎全天在坑壁的阴影里，只有环境光；给一点自发光把坑底从"近乎全黑"拉回能看清土色
+  shared.pitWall = new THREE.MeshStandardMaterial({ map: pitWallTexture(), emissiveMap: pitWallTexture(), emissive: 0xffffff, emissiveIntensity: 0.2, side: THREE.BackSide, roughness: 1 });
+  shared.pitFloor = new THREE.MeshStandardMaterial({ map: soil, color: 0xd2bfa8, emissiveMap: soil, emissive: 0xffffff, emissiveIntensity: 0.22, side: THREE.BackSide, roughness: 1 });
+  shared.mound = new THREE.MeshStandardMaterial({ map: soil, vertexColors: true, roughness: 1 });
+  shared.rebarMat = new THREE.MeshStandardMaterial({ map: rebarGridTexture(), transparent: true, roughness: 0.7, metalness: 0.3, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  shared.yellow = new THREE.MeshStandardMaterial({ color: 0xf0b323, roughness: 0.55, metalness: 0.15 });
   shared.dark = new THREE.MeshStandardMaterial({ color: 0x2b2b2b, roughness: 0.7 });
+  // 场景没有环境贴图，金属度高的玻璃只会发黑；用偏蓝的浅色加一点高光来表现反光
+  shared.glass = new THREE.MeshStandardMaterial({ color: 0x5f86a8, roughness: 0.18, metalness: 0.25 });
   shared.white = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.6 });
   shared.blue = new THREE.MeshStandardMaterial({ color: 0x2c63b8, roughness: 0.6 });
   shared.red = new THREE.MeshStandardMaterial({ color: 0xc8352b, roughness: 0.6 });
-  shared.rebar = new THREE.MeshStandardMaterial({ color: 0x8a5a3a, roughness: 0.6, metalness: 0.4 });
+  shared.rebar = new THREE.MeshStandardMaterial({ map: rebarTexture(), roughness: 0.6, metalness: 0.4 });
+  shared.plywood = new THREE.MeshStandardMaterial({ map: plywoodTexture(), roughness: 0.9 });
+  shared.paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.2 });
   shared.lamp = new THREE.MeshBasicMaterial({ color: 0xfff1cf, toneMapped: false });
   const lat = latticeTexture();
   shared.mast = new THREE.MeshStandardMaterial({ map: lat, alphaTest: 0.5, side: THREE.DoubleSide, color: 0xffffff, roughness: 0.6 });
   return shared;
 }
 
+// ---- small geometry helpers: parts are merged per material so a machine is a handful of draw calls
+const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _one = new THREE.Vector3(1, 1, 1);
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+function box(w, h, d, x, y, z, rx = 0, ry = 0, rz = 0) {
+  const g = new THREE.BoxGeometry(w, h, d);
+  g.applyMatrix4(_m4.compose(_v.set(x, y, z), _q.setFromEuler(_e.set(rx, ry, rz)), _one));
+  return g;
+}
+function cyl(r, len, x, y, z, axis = 'y', seg = 10) {
+  const g = new THREE.CylinderGeometry(r, r, len, seg);
+  g.applyMatrix4(_m4.compose(_v.set(x, y, z), _q.setFromEuler(_e.set(axis === 'z' ? Math.PI / 2 : 0, 0, axis === 'x' ? Math.PI / 2 : 0)), _one));
+  return g;
+}
+function merged(parts, mat, shadow = true) {
+  const m = new THREE.Mesh(mergeGeometries(parts, false), mat);
+  m.castShadow = shadow; m.receiveShadow = shadow;
+  return m;
+}
+// box whose UVs are in metres / tile, so shared tiling textures keep a constant texel density
+function tileBox(w, h, d, tile = 12) {
+  const g = new THREE.BoxGeometry(w, h, d);
+  const pos = g.attributes.position, nor = g.attributes.normal, uv = g.attributes.uv;
+  for (let i = 0; i < pos.count; i++) {
+    const nx = Math.abs(nor.getX(i)), ny = Math.abs(nor.getY(i));
+    if (ny > 0.5) uv.setXY(i, pos.getX(i) / tile, pos.getZ(i) / tile);
+    else if (nx > 0.5) uv.setXY(i, pos.getZ(i) / tile, pos.getY(i) / tile);
+    else uv.setXY(i, pos.getX(i) / tile, pos.getY(i) / tile);
+  }
+  return g;
+}
+function tilePlane(w, d, tile = 2) {
+  const g = new THREE.PlaneGeometry(w, d); g.rotateX(-Math.PI / 2);
+  const uv = g.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * w) / tile, (uv.getY(i) * d) / tile);
+  return g;
+}
+// pit shell: four walls in one mesh (tiled every 14 m horizontally, the full depth once vertically) plus a floor.
+// 侧壁和坑底分成两个网格而不是一个带 6 个材质组的盒子：材质组会把一次绘制拆成五次。
+function pitGeometry(pw, pd) {
+  const g = new THREE.BoxGeometry(pw, 1, pd);
+  g.translate(0, -0.5, 0);
+  const pos = g.attributes.position, nor = g.attributes.normal, uv = g.attributes.uv;
+  for (let i = 0; i < pos.count; i++) {
+    const nx = Math.abs(nor.getX(i)), ny = Math.abs(nor.getY(i));
+    if (ny > 0.5) uv.setXY(i, pos.getX(i) / 10, pos.getZ(i) / 10);
+    else uv.setXY(i, (nx > 0.5 ? pos.getZ(i) : pos.getX(i)) / 14, pos.getY(i) + 1);
+  }
+  // keep the four side faces as one group and the floor (-y) as another; the top face is dropped
+  const idx = g.index.array, wall = [], floor = [];
+  for (let i = 0; i < idx.length; i += 3) {
+    const a = idx[i], ny = nor.getY(a);
+    if (ny > 0.5) continue;
+    (ny < -0.5 ? floor : wall).push(idx[i], idx[i + 1], idx[i + 2]);
+  }
+  const out = new THREE.BufferGeometry();
+  for (const name of ['position', 'normal', 'uv']) out.setAttribute(name, g.attributes[name]);
+  out.setIndex([...wall, ...floor]);
+  out.addGroup(0, wall.length, 0);
+  out.addGroup(wall.length, floor.length, 1);
+  return out;
+}
+// crown beam around the pit mouth
+function pitRimGeometry(pw, pd) {
+  const t = 1.2, h = 0.45;
+  return mergeGeometries([
+    box(pw + 2 * t, h, t, 0, h / 2, pd / 2 + t / 2), box(pw + 2 * t, h, t, 0, h / 2, -pd / 2 - t / 2),
+    box(t, h, pd, pw / 2 + t / 2, h / 2, 0), box(t, h, pd, -pw / 2 - t / 2, h / 2, 0),
+  ], false);
+}
+// yellow edge-protection rails on the crown beam
+function pitRailGeometry(pw, pd) {
+  const parts = [], x = pw / 2 + 0.6, z = pd / 2 + 0.6, r = 0.13;
+  for (const y of [0.75, 1.3]) {
+    parts.push(box(2 * x, r, r, 0, y, z), box(2 * x, r, r, 0, y, -z), box(r, r, 2 * z, x, y, 0), box(r, r, 2 * z, -x, y, 0));
+  }
+  const nx = Math.max(2, Math.round((2 * x) / 6)), nz = Math.max(2, Math.round((2 * z) / 6));
+  for (let i = 0; i <= nx; i++) for (const s of [-1, 1]) parts.push(box(0.14, 1.0, 0.14, -x + (i * 2 * x) / nx, 0.95, s * z));
+  for (let i = 1; i < nz; i++) for (const s of [-1, 1]) parts.push(box(0.14, 1.0, 0.14, s * x, 0.95, -z + (i * 2 * z) / nz));
+  return mergeGeometries(parts, false);
+}
+// spoil heap: one tall heap and four lower ones, lumpy, lighter on top and darker at the foot
+function moundGeometry() {
+  if (shared.moundGeo) return shared.moundGeo;
+  const hash = (x, y, z) => { const v = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return v - Math.floor(v); };
+  const heap = (r, h, ox, oz, seed) => {
+    const g = new THREE.ConeGeometry(r, h, 18, 6).toNonIndexed();
+    const pos = g.attributes.position, col = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), t = (y + h / 2) / h;
+      const k = 1 + (hash(x * 3.1 + seed, y * 5.7, z * 4.3) - 0.5) * 0.34, flare = 1 + 0.3 * (1 - t) * (1 - t);
+      pos.setXYZ(i, x * k * flare + ox, (y + h / 2) * (0.84 + 0.3 * hash(x * 2.3, seed, z * 2.9)), z * k * flare + oz);
+    }
+    for (let i = 0; i < pos.count; i += 3) {
+      const y = (pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2)) / 3;
+      const v = (0.8 + 0.22 * Math.min(1, y)) * (0.94 + 0.12 * hash(pos.getX(i) * 9.1, y * 7.3, pos.getZ(i) * 5.7));
+      for (let k = 0; k < 3; k++) { col[(i + k) * 3] = v * 1.04; col[(i + k) * 3 + 1] = v; col[(i + k) * 3 + 2] = v * 0.94; }
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.computeVertexNormals();
+    return g;
+  };
+  shared.moundGeo = mergeGeometries([heap(0.78, 1, 0, 0, 1.7), heap(0.5, 0.62, 0.72, 0.18, 5.1), heap(0.46, 0.52, -0.58, 0.52, 9.3),
+    heap(0.42, 0.46, -0.3, -0.74, 13.9), heap(0.36, 0.36, 0.5, -0.6, 21.4)], false);
+  return shared.moundGeo;
+}
+
 // ---------------------------------------------------------------- tower crane
 function makeCrane(height) {
   const S = sharedMats();
   const g = new THREE.Group();
+  g.add(merged([box(5.4, 0.9, 5.4, 0, 0.45, 0)], S.concrete));                       // 基础承台
   const mastGeo = new THREE.BoxGeometry(2, 1, 2); mastGeo.translate(0, 0.5, 0);
   const mast = new THREE.Mesh(mastGeo, S.mast.clone());
   mast.material.map = S.mast.map.clone(); mast.material.map.repeat.set(1, height / 2); mast.material.map.needsUpdate = true;
   mast.scale.y = height; mast.castShadow = true;
   g.add(mast);
   const head = new THREE.Group(); head.position.y = height; g.add(head);
-  const cab = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.4, 2.4), S.white); cab.position.set(1.8, 1, 0); head.add(cab);
   const jibL = 50, cjL = 15;
+  head.add(merged([box(3.4, 0.6, 3.4, 0, 0.3, 0), box(cjL, 1.0, 1.4, -cjL / 2, 2.6, 0), box(1.2, 7.4, 1.2, 0, 6.4, 0, 0, Math.PI / 4, 0)], S.yellow));   // 回转平台、平衡臂、塔帽
+  head.add(merged([box(2.3, 2.3, 2.1, 2.0, 1.75, 1.45)], S.white));                   // 司机室
+  head.add(merged([box(2.34, 1.15, 2.14, 2.0, 2.05, 1.45)], S.glass, false));
+  head.add(merged([box(1.1, 1.5, 2.0, -cjL + 0.8, 1.5, 0), box(1.1, 1.5, 2.0, -cjL + 2.1, 1.5, 0), box(1.1, 1.5, 2.0, -cjL + 3.4, 1.5, 0)], S.concrete));   // 配重块
   const jibGeo = new THREE.BoxGeometry(jibL, 1.6, 1.6); jibGeo.translate(jibL / 2, 0, 0);
   const jibMat = S.mast.clone(); jibMat.map = S.mast.map.clone(); jibMat.map.repeat.set(jibL / 1.6, 1); jibMat.map.needsUpdate = true;
   const jib = new THREE.Mesh(jibGeo, jibMat); jib.position.y = 2.6; jib.castShadow = true; head.add(jib);
-  const cj = new THREE.Mesh(new THREE.BoxGeometry(cjL, 1.2, 1.4), S.yellow); cj.position.set(-cjL / 2, 2.6, 0); head.add(cj);
-  const cw = new THREE.Mesh(new THREE.BoxGeometry(3, 2.4, 2), S.concrete); cw.position.set(-cjL + 1.5, 1.4, 0); head.add(cw);
-  const peak = new THREE.Mesh(new THREE.ConeGeometry(1.1, 7, 4), S.yellow); peak.position.y = 6.5; head.add(peak);
-  const tie = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1, 4), S.dark);
-  const tieLen = Math.hypot(jibL * 0.6, 6.5); tie.scale.y = tieLen; tie.position.set(jibL * 0.3, 6.6, 0); tie.rotation.z = Math.atan2(jibL * 0.6, 6.5); head.add(tie);
+  // 拉杆：前拉杆到臂架前部，后拉杆到平衡臂端
+  const rod = (ax, ay, bx, by) => {
+    const dx = bx - ax, dy = by - ay, g = new THREE.CylinderGeometry(0.07, 0.07, Math.hypot(dx, dy), 5);
+    g.applyMatrix4(_m4.makeRotationZ(Math.atan2(-dx, dy)));
+    g.translate((ax + bx) / 2, (ay + by) / 2, 0);
+    return g;
+  };
+  head.add(merged([rod(0, 10, jibL * 0.62, 3.4), rod(0, 10, -cjL * 0.82, 3.1)], S.dark, false));
   const trolley = new THREE.Group(); trolley.position.set(30, 2, 0); head.add(trolley);
+  trolley.add(merged([box(1.6, 0.5, 1.8, 0, -0.3, 0)], S.dark, false));               // 小车
   const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1, 4), S.dark); cable.position.y = -0.5; trolley.add(cable);
-  const load = new THREE.Mesh(new THREE.BoxGeometry(5, 0.6, 1.2), S.rebar); trolley.add(load);
+  const load = new THREE.Group(); trolley.add(load);
+  load.add(merged([box(0.7, 0.9, 0.5, 0, 0.5, 0)], S.yellow, false));                   // 吊钩滑轮组
+  load.add(merged([box(5.4, 0.5, 1.3, 0, -0.2, 0)], S.rebar));                          // 吊着的钢筋束
   const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.9, 8, 6), S.lamp); lamp.position.set(0, 0, 0); head.add(lamp);
   const lamp2 = new THREE.Mesh(new THREE.SphereGeometry(0.6, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff2a1a, toneMapped: false }));
   lamp2.position.set(jibL, 3.4, 0); head.add(lamp2);
@@ -107,28 +233,155 @@ function makeCrane(height) {
 }
 
 // ---------------------------------------------------------------- excavator
+// 整机按"行走机构 / 上车 / 动臂 / 斗杆 / 铲斗"五段建，每段按材质合并成一个网格：
+// 颜色写进顶点色，所以一台机器只有 6 个 draw call，却能有履带板、链轮、油缸、斗齿这些细节。
+// 深色件不用纯黑：场景只有半球环境光，背光面会压成一片死黑，看不出履带板和斗齿的层次
+const PAINT = { yellow: 0xf0b323, dark: 0x6a6f76, black: 0x4a4d52, steel: 0xb4b9bf, white: 0xe9e9e6, orange: 0xff8a1e, lamp: 0xfff4d6, belt: 0x5a5d62 };
+const _col = new THREE.Color();
+function tint(geo, hex) {
+  _col.set(hex);
+  const n = geo.attributes.position.count, a = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { a[i * 3] = _col.r; a[i * 3 + 1] = _col.g; a[i * 3 + 2] = _col.b; }
+  geo.setAttribute('color', new THREE.BufferAttribute(a, 3));
+  return geo;
+}
+// tapered box between two points of the XY plane: wa/wb in-plane thickness at a/b, da/db z width
+function beamGeo(ax, ay, bx, by, wa, da, wb = wa, db = da, z = 0) {
+  const len = Math.hypot(bx - ax, by - ay), ang = Math.atan2(by - ay, bx - ax);
+  const g = new THREE.BoxGeometry(1, len, 1); g.translate(0, len / 2, 0);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const top = pos.getY(i) > len / 2;
+    pos.setXYZ(i, pos.getX(i) * (top ? wb : wa), pos.getY(i), pos.getZ(i) * (top ? db : da));
+  }
+  g.applyMatrix4(_m4.compose(_v.set(ax, ay, z), _q.setFromEuler(_e.set(0, 0, ang - Math.PI / 2)), _one));
+  g.computeVertexNormals();
+  return g;
+}
+// hydraulic cylinder between two points: dark barrel, bright rod
+function hyd(ax, ay, bx, by, r, z) {
+  const mx = ax + (bx - ax) * 0.62, my = ay + (by - ay) * 0.62;
+  return [tint(beamGeo(ax, ay, mx, my, r * 2, r * 2, r * 2, r * 2, z), PAINT.dark), tint(beamGeo(mx, my, bx, by, r * 1.1, r * 1.1, r * 1.1, r * 1.1, z), PAINT.steel)];
+}
+function excavatorGeos() {
+  if (shared.excGeo) return shared.excGeo;
+  const P = PAINT, t = tint;
+  // 行走机构：两条履带（上下链轨、链轨板、驱动轮/引导轮）、履带架、回转支承
+  const under = [t(box(2.5, 0.5, 1.9, 0, 0.72, 0), P.dark), t(cyl(0.98, 0.26, 0, 1.03, 0, 'y', 20), P.dark)];
+  for (const sz of [-1.25, 1.25]) {
+    under.push(t(box(3.3, 0.1, 0.7, 0, 0.9, sz), P.belt), t(box(3.3, 0.1, 0.7, 0, 0.06, sz), P.belt), t(box(3.3, 0.42, 0.46, 0, 0.48, sz * 0.8), P.dark));
+    for (const ex of [-1.65, 1.65]) {
+      under.push(t(cyl(0.45, 0.7, ex, 0.475, sz, 'z', 14), P.belt), t(cyl(0.22, 0.78, ex, 0.475, sz, 'z', 10), P.steel), t(cyl(0.09, 0.84, ex, 0.475, sz, 'z', 8), P.black));
+      for (let k = -2; k <= 2; k++) {
+        const a = (k / 2) * 1.1 + (ex > 0 ? 0 : Math.PI);
+        under.push(t(box(0.2, 0.06, 0.74, ex + Math.cos(a) * 0.47, 0.475 + Math.sin(a) * 0.47, sz, 0, 0, a + Math.PI / 2), P.black));
+      }
+    }
+    for (let i = 0; i < 12; i++) under.push(t(box(0.2, 0.06, 0.74, -1.54 + i * 0.28, 0.97, sz), P.black), t(box(0.2, 0.06, 0.74, -1.54 + i * 0.28, 0.02, sz), P.black));
+    under.push(t(box(1.3, 0.1, 0.16, 0, 0.72, sz + Math.sign(sz) * 0.4), P.dark));
+  }
+  // 上车：平台、发动机罩、散热格栅、配重、油箱、驾驶室
+  const upper = [
+    t(box(4.6, 0.3, 3.0, -0.4, 0.15, 0), P.yellow), t(box(2.2, 1.35, 2.9, -1.5, 0.98, 0), P.yellow), t(box(1.8, 0.16, 2.5, -1.5, 1.73, 0), P.yellow), t(box(0.9, 0.06, 1.3, -1.5, 1.84, 0.5), P.dark),
+    t(box(0.08, 0.9, 1.7, -2.62, 1.0, 0.3), P.black), t(box(1.0, 1.3, 2.2, -3.05, 0.95, 0), P.dark),
+    t(box(1.3, 1.0, 1.05, 0.2, 0.8, -0.98), P.yellow), t(box(0.8, 0.1, 0.8, 0.2, 1.35, -0.98), P.dark),
+    t(box(0.9, 1.0, 0.12, 1.5, 0.65, -0.13), P.dark), t(box(0.9, 1.0, 0.12, 1.5, 0.65, -0.97), P.dark),
+    t(box(1.7, 0.95, 1.3, 0.5, 0.78, 0.85), P.white), t(box(1.8, 0.12, 1.42, 0.5, 2.46, 0.85), P.white), t(box(1.0, 0.06, 0.9, 0.5, 2.55, 0.85), P.dark),
+    t(cyl(0.09, 0.18, -0.15, 2.6, 1.3, 'y', 10), P.orange), t(box(0.12, 0.14, 0.22, 1.38, 2.36, 0.4), P.lamp), t(box(0.12, 0.14, 0.22, 1.38, 2.36, 1.3), P.lamp),
+    t(box(0.5, 0.07, 0.3, 0.9, 0.32, 1.62), P.dark), t(box(0.5, 0.07, 0.3, 0.9, 0.02, 1.62), P.dark),
+    t(cyl(0.035, 1.3, 1.2, 0.95, 1.56, 'y', 6), P.steel), t(cyl(0.035, 1.3, 0.2, 0.95, 1.56, 'y', 6), P.steel), t(box(1.05, 0.06, 0.06, 0.7, 1.6, 1.56), P.steel),
+    t(box(0.05, 0.28, 0.16, 1.5, 2.0, 1.55), P.black), t(cyl(0.025, 0.5, 1.42, 2.05, 1.5, 'x', 6), P.steel), t(box(0.06, 0.3, 0.08, 0.5, 1.05, 1.52), P.black),
+    t(cyl(0.09, 0.95, -1.95, 2.25, -0.95, 'y', 10), P.black), t(cyl(0.14, 0.08, -1.95, 2.75, -0.95, 'y', 10), P.black),
+  ];
+  for (const [x, z] of [[-0.3, 0.25], [1.3, 0.25], [-0.3, 1.45], [1.3, 1.45]]) upper.push(t(box(0.1, 1.2, 0.1, x, 1.82, z), P.dark));
+  for (const z of [-1.1, -0.6, 1.1]) upper.push(t(box(1.2, 0.05, 0.12, -1.5, 1.84, z), P.black));
+  for (const s of [-1, 1]) upper.push(t(box(1.0, 1.3, 0.75, -2.9, 0.95, s * 1.28, 0, s * 0.6, 0), P.dark));
+  // 动臂：两段折臂、销轴、两根动臂油缸、斗杆油缸、软管、臂灯
+  const boom = [
+    t(beamGeo(0, 0, 2.3, 2.0, 0.55, 0.6, 0.78, 0.6), P.yellow), t(beamGeo(2.3, 2.0, 4.6, 3.0, 0.78, 0.6, 0.46, 0.5), P.yellow), t(cyl(0.4, 0.62, 2.3, 2.0, 0, 'z', 12), P.yellow),
+    t(cyl(0.3, 0.7, 0, 0, 0, 'z', 14), P.dark), t(cyl(0.26, 0.66, 4.6, 3.0, 0, 'z', 12), P.dark),
+    ...hyd(0.45, -0.3, 1.75, 1.25, 0.13, 0.45), ...hyd(0.45, -0.3, 1.75, 1.25, 0.13, -0.45), ...hyd(2.2, 2.5, 4.6, 3.45, 0.13, 0),
+    t(beamGeo(0.5, 0.7, 2.2, 2.35, 0.07, 0.07, 0.07, 0.07, 0.2), P.black), t(beamGeo(0.5, 0.7, 2.2, 2.35, 0.07, 0.07, 0.07, 0.07, -0.2), P.black),
+    t(box(0.2, 0.16, 0.16, 2.5, 1.5, 0.36), P.lamp),
+  ];
+  // 斗杆：上端耳板接斗杆油缸，下端接铲斗，背面是铲斗油缸
+  const stick = [
+    t(beamGeo(0, 0.5, 0, -3.0, 0.62, 0.5, 0.36, 0.42), P.yellow), t(cyl(0.24, 0.6, 0, 0, 0, 'z', 12), P.dark), t(cyl(0.2, 0.52, 0, -3.0, 0, 'z', 12), P.dark),
+    ...hyd(0.5, 0.3, 0.42, -2.25, 0.12, 0),
+  ];
+  // 铲斗：弧形斗壁、两侧板、刃板、斗齿、连杆
+  const prof = [[0, 0], [0.42, -0.75], [0.12, -1.22], [-0.82, -1.02], [-0.5, -0.05]];
+  const shell = (i) => t(beamGeo(prof[i][0], prof[i][1], prof[i + 1][0], prof[i + 1][1], 0.07, 1.1, 0.07, 1.1), P.dark);
+  const side = (z) => { const g = new THREE.ExtrudeGeometry(new THREE.Shape(prof.map(([x, y]) => new THREE.Vector2(x, y))), { depth: 0.06, bevelEnabled: false }); g.translate(0, 0, z); return t(g, P.dark); };
+  const bucket = [shell(0), shell(1), shell(2), t(beamGeo(0, 0, -0.5, -0.05, 0.1, 1.1), P.dark), side(0.5), side(-0.56), t(beamGeo(-0.72, -1.05, -0.94, -1.0, 0.1, 1.16), P.steel),
+    t(box(0.5, 0.34, 0.07, -0.02, 0.05, 0.36), P.dark), t(box(0.5, 0.34, 0.07, -0.02, 0.05, -0.36), P.dark), t(box(0.3, 0.3, 0.07, -0.5, 0.0, 0.36), P.dark), t(box(0.3, 0.3, 0.07, -0.5, 0.0, -0.36), P.dark),
+    t(beamGeo(-0.5, 0.0, 0.1, 0.62, 0.09, 0.06, 0.09, 0.06, 0.36), P.steel), t(beamGeo(-0.5, 0.0, 0.1, 0.62, 0.09, 0.06, 0.09, 0.06, -0.36), P.steel)];
+  for (let k = -2; k <= 2; k++) bucket.push(t(beamGeo(-0.9, -1.0, -1.24, -0.93, 0.13, 0.15, 0.04, 0.1, k * 0.23), P.steel));
+  const flat = (parts) => mergeGeometries(parts.map((p) => (p.index ? p.toNonIndexed() : p)), false);
+  // 远景用的简化整机（坐标相对上车回转中心）：全场有六十多台挖掘机同时在基坑里，远看只是一个小黄点，
+  // 细节版放在远处是白费三角形和绘制调用
+  const far = [
+    t(box(4.6, 0.95, 3.2, 0, -0.67, 0), P.dark), t(box(4.5, 1.5, 2.9, -0.9, 0.8, 0), P.yellow), t(box(1.6, 1.9, 1.25, 0.7, 1.45, 0.85), P.white),
+    t(beamGeo(1.5, 1.0, 6.1, 4.0, 0.7, 0.6, 0.5, 0.5, -0.55), P.yellow), t(beamGeo(6.1, 4.0, 7.15, 0.85, 0.5, 0.45, 0.36, 0.4, -0.55), P.yellow),
+    t(box(1.2, 0.95, 1.1, 7.15, 0.35, -0.55), P.dark),
+  ];
+  shared.excGeo = { under: flat(under), upper: flat(upper), boom: flat(boom), stick: flat(stick), bucket: flat(bucket), far: flat(far), glass: box(1.62, 1.18, 1.22, 0.5, 1.84, 0.85) };
+  return shared.excGeo;
+}
+// 镜头到挖掘机小于这个距离（米）才用细节版。游戏默认机位离最近的基坑约 390m，总览时全部用简化版；
+// 玩家推近镜头或镜头对准某个工区（半径 150–260m）时，范围内的挖掘机换成细节版。
+const EXC_NEAR = 300;
 function makeExcavator() {
   const S = sharedMats();
+  const G = excavatorGeos();
   const g = new THREE.Group();
-  const tr = new THREE.Mesh(new THREE.BoxGeometry(4.6, 1, 3.4), S.dark); tr.position.y = 0.5; g.add(tr);
-  const body = new THREE.Group(); body.position.y = 1; g.add(body);
-  const cab = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2, 2.8), S.yellow); cab.position.set(-0.4, 1, 0); body.add(cab);
-  const arm = new THREE.Group(); arm.position.set(1.2, 1.6, 0); body.add(arm);
-  const boom = new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.5, 0.5), S.yellow); boom.position.x = 2.2; arm.add(boom);
-  const stick = new THREE.Mesh(new THREE.BoxGeometry(0.4, 3, 0.4), S.yellow); stick.position.set(4.4, -1.4, 0); arm.add(stick);
-  g.castShadow = true;
-  g.traverse((o) => { o.castShadow = true; });
-  g.userData = { body, arm };
+  const mesh = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = m.receiveShadow = mat !== S.glass; return m; };
+  const under = mesh(G.under, S.paint); g.add(under);
+  const body = new THREE.Group(); body.position.y = 1.15; g.add(body);
+  const near = new THREE.Group(); body.add(near);
+  near.add(mesh(G.upper, S.paint), mesh(G.glass, S.glass));
+  const arm = new THREE.Group(); arm.position.set(1.5, 1.0, -0.55); near.add(arm);
+  arm.add(mesh(G.boom, S.paint));
+  const stick = new THREE.Group(); stick.position.set(4.6, 3.0, 0); stick.rotation.z = -0.35; arm.add(stick);
+  stick.add(mesh(G.stick, S.paint));
+  const bucket = new THREE.Group(); bucket.position.set(0, -3.0, 0); stick.add(bucket);
+  bucket.add(mesh(G.bucket, S.paint));
+  // 简化版跟着上车转，机身和斗杆的大致姿态一致
+  const far = mesh(G.far, S.paint); far.visible = false; body.add(far);
+  g.scale.setScalar(1.1);
+  g.userData = { body, arm, stick, bucket, under, near, far, isNear: true, wp: new THREE.Vector3() };
   return g;
+}
+// 按镜头距离切换细节：只改可见性。游戏里阴影是缓存的，所以切换后要告诉调用方重算一次阴影。
+function updateExcavatorLOD(exc, camera) {
+  const near = camera.position.distanceToSquared(exc.userData.wp) < EXC_NEAR * EXC_NEAR;
+  if (near === exc.userData.isNear) return false;
+  exc.userData.isNear = near;
+  exc.userData.under.visible = near;
+  exc.userData.near.visible = near;
+  exc.userData.far.visible = !near;
+  return true;
+}
+// 场景里有相机时（update 的 env.camera）逐台切换；没有相机时全部用细节版。返回是否有机器换了细节级别。
+function updateExcavators(excavators, camera) {
+  if (!camera) return false;
+  let changed = false;
+  for (const exc of excavators) if (exc.visible && updateExcavatorLOD(exc, camera)) changed = true;
+  return changed;
 }
 function makeTruck(color) {
   const S = sharedMats();
   const g = new THREE.Group();
-  const bed = new THREE.Mesh(new THREE.BoxGeometry(5.2, 1.6, 2.4), new THREE.MeshStandardMaterial({ color, roughness: 0.6 })); bed.position.set(-1, 1.6, 0); g.add(bed);
-  const cab = new THREE.Mesh(new THREE.BoxGeometry(2, 2.2, 2.4), S.white); cab.position.set(2.6, 1.6, 0); g.add(cab);
-  const ch = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.6, 2.2), S.dark); ch.position.set(0.3, 0.6, 0); g.add(ch);
-  const hl = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.4, 2), new THREE.MeshBasicMaterial({ color: 0xfff5d0, toneMapped: false })); hl.position.set(3.65, 1.1, 0); g.add(hl);
-  g.traverse((o) => { o.castShadow = true; });
+  const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.1 });
+  // 货厢：底板 + 两侧板 + 后板 + 前挡板
+  g.add(merged([box(5.6, 0.35, 2.5, -1.2, 1.25, 0), box(5.6, 1.3, 0.14, -1.2, 2.05, 1.2), box(5.6, 1.3, 0.14, -1.2, 2.05, -1.2),
+    box(0.14, 1.3, 2.5, -3.95, 2.05, 0), box(0.14, 1.6, 2.5, 1.55, 2.2, 0)], paint));
+  g.add(merged([box(2.0, 1.9, 2.4, 2.7, 1.95, 0)], S.white));
+  g.add(merged([box(2.04, 0.8, 2.44, 2.7, 2.35, 0)], S.glass, false));
+  const dark = [box(8.0, 0.5, 2.0, 0, 0.85, 0)];
+  for (const wx of [-3.0, -1.6, 2.7]) for (const wz of [-1.1, 1.1]) dark.push(cyl(0.55, 0.45, wx, 0.55, wz, 'z', 12));
+  g.add(merged(dark, S.dark));
+  const hl = merged([box(0.1, 0.3, 0.5, 3.72, 1.3, 0.8), box(0.1, 0.3, 0.5, 3.72, 1.3, -0.8)], S.lamp, false); g.add(hl);
   g.userData.hl = hl;
   return g;
 }
@@ -1575,11 +1828,11 @@ function buildPart(b, p, U, root) {
   // skeleton (concrete frame), slabs and scaffold net
   const sk = skeletonTexture().clone(); sk.needsUpdate = true;
   sk.repeat.set(1, 1);
-  const skMat = clipMat({ map: sk, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.95, color: 0xdedad0 }, u.skClip);
+  const skMat = clipMat({ map: sk, alphaTest: 0.3, side: THREE.DoubleSide, roughness: 0.95, color: 0xdedad0 }, u.skClip);
   const skBox = new THREE.Mesh(boxUV(p.w - 0.4, p.d - 0.4, H, 7, b.fh, b.gf), [skMat, skMat, HIDDEN, HIDDEN, skMat, skMat]);
   skBox.castShadow = true;
   if (b.style !== 'ship' && b.style !== 'stand') grp.add(skBox);
-  const slabGeo = new THREE.BoxGeometry(p.w, 0.35, p.d);
+  const slabGeo = tileBox(p.w, 0.35, p.d, 12);
   const slabs = [];
   for (let i = 1; i <= b.floors; i++) {
     const y = b.gf + (i - 1) * b.fh;
@@ -1590,20 +1843,21 @@ function buildPart(b, p, U, root) {
     const net = new THREE.Mesh(boxUV(p.w + 2.4, p.d + 2.4, H + 2.5, 4, 1.6, 1.6, true), [netMat, netMat, HIDDEN, HIDDEN, netMat, netMat]);
     if (!['ship', 'stand', 'gym'].includes(b.style)) grp.add(net);
 
-  // pit
+  // pit: textured walls and floor, crown beam with edge rails, then the raft foundation with its rebar mat
   const pitDepth = H > 20 ? 7 : 4.5;
   const pit = new THREE.Group(); grp.add(pit);
   const pw = p.w + 6, pd = p.d + 6;
-  const pitWalls = new THREE.Mesh(new THREE.BoxGeometry(pw, 1, pd), [S.dirtDark, S.dirtDark, S.dirt, S.dirt, S.dirtDark, S.dirtDark]);
-  pitWalls.material = pitWalls.material.map((m) => { const c = m.clone(); c.side = THREE.BackSide; return c; });
-  pitWalls.geometry.translate(0, -0.5, 0);
+  const pitWalls = new THREE.Mesh(pitGeometry(pw, pd), [S.pitWall, S.pitFloor]);
   pitWalls.receiveShadow = true;
   pit.add(pitWalls);
-  const found = new THREE.Mesh(new THREE.BoxGeometry(p.w + 2, 1, p.d + 2), S.concrete); found.geometry.translate(0, -0.5, 0); found.receiveShadow = true; pit.add(found);
-  const mound = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 7), S.dirt); mound.position.set(pw / 2 + 8, 0, 0); mound.castShadow = true; grp.add(mound);
+  pit.add(merged([pitRimGeometry(pw, pd)], S.concrete));
+  pit.add(merged([pitRailGeometry(pw, pd)], S.yellow, false));
+  const found = new THREE.Mesh(tileBox(p.w + 2, 1, p.d + 2, 12), S.concrete); found.geometry.translate(0, -0.5, 0); found.receiveShadow = true; pit.add(found);
+  const rebar = new THREE.Mesh(tilePlane(p.w + 1.6, p.d + 1.6, 2.4), S.rebarMat); pit.add(rebar);
+  const mound = new THREE.Mesh(moundGeometry(), S.mound); mound.position.set(pw / 2 + 9, 0, 0); mound.castShadow = true; mound.receiveShadow = true; grp.add(mound);
   const exc = makeExcavator(); grp.add(exc);
 
-  return { grp, skBox, slabs, net, pit, pitWalls, found, pitDepth, mound, exc, pw, pd, part: p };
+  return { grp, skBox, slabs, net, pit, pitWalls, found, rebar, pitDepth, mound, exc, pw, pd, part: p };
 }
 
 // box geometry with UVs scaled so one texture repeat == one bay x one floor (skeleton/net)
@@ -1626,8 +1880,7 @@ function makeFence(U) {
   const S = sharedMats();
   const g = new THREE.Group();
   const pts = SITE.campus.map(([x, y]) => new THREE.Vector2(ux(x), uz(y)));
-  const fenceMat = new THREE.MeshStandardMaterial({ color: 0x2f62b0, roughness: 0.7 });
-  const stripe = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 });
+  const fenceMat = new THREE.MeshStandardMaterial({ map: hoardingTexture(), roughness: 0.7 });
   const slogans = ['安全第一 质量为本', '精心施工 筑梦福软', '厚德笃行 励学强技', '百年大计 质量第一', '文明施工 和谐共建'];
   let si = 0;
   const segs = [];
@@ -1636,9 +1889,10 @@ function makeFence(U) {
     if (L < 1) continue;
     const ang = Math.atan2(b.y - a.y, b.x - a.x);
     const m = new THREE.Mesh(new THREE.BoxGeometry(L, 2.6, 0.2), fenceMat); m.geometry.translate(L / 2, 1.3, 0);
-    m.position.set(a.x, 0, a.y); m.rotation.y = -ang; g.add(m);
-    const st = new THREE.Mesh(new THREE.BoxGeometry(L, 0.3, 0.22), stripe); st.geometry.translate(L / 2, 2.2, 0); st.position.copy(m.position); st.rotation.y = -ang; g.add(st);
-    segs.push(m, st);
+    // 压型钢板的肋每 8m 一个贴图周期
+    const uv = m.geometry.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setX(k, (uv.getX(k) * L) / 8);
+    m.position.set(a.x, 0, a.y); m.rotation.y = -ang; m.castShadow = true; g.add(m);
+    segs.push(m);
     for (let t = 30; t < L - 30; t += 120) {
       const ban = new THREE.Mesh(new THREE.PlaneGeometry(16, 1.5), new THREE.MeshStandardMaterial({ map: bannerTexture(slogans[si++ % slogans.length]), side: THREE.DoubleSide, roughness: 0.8 }));
       ban.position.set(a.x + Math.cos(ang) * t, 1.25, a.y + Math.sin(ang) * t); ban.rotation.y = -ang;
@@ -1726,28 +1980,61 @@ function makeWallFence() {
 function makeCamp() {
   const S = sharedMats();
   const g = new THREE.Group();
-  const roofBlue = new THREE.MeshStandardMaterial({ color: 0x2b5fa8, roughness: 0.6 });
-  const wall = new THREE.MeshStandardMaterial({ color: 0xeeeeea, roughness: 0.8 });
+  const roofBlue = new THREE.MeshStandardMaterial({ map: corrugatedTexture('#2b5fa8'), roughness: 0.55, metalness: 0.2 });
+  const wall = new THREE.MeshStandardMaterial({ map: containerTexture(), roughness: 0.8 });
+  const endWall = new THREE.MeshStandardMaterial({ map: corrugatedTexture('#eeeeea'), roughness: 0.8 });
+  // 每间板房是一间带门窗的集装箱：四个立面按材质合并成两个网格，屋顶一个；整片临建再按这三类各实例化一次，
+  // 这样 72 间板房只有 3 次绘制（逐间分开是 360 次）。
+  const body = new THREE.BoxGeometry(6, 2.8, 3).toNonIndexed();
+  // BoxGeometry 的面顺序是 +x -x +y -y +z -z，每个面 6 个顶点；只取需要的立面
+  const faces = (indices) => mergeGeometries(indices.map((i) => {
+    const g = new THREE.BufferGeometry();
+    for (const name of ['position', 'normal', 'uv']) {
+      const a = body.attributes[name];
+      g.setAttribute(name, new THREE.BufferAttribute(a.array.slice(i * 6 * a.itemSize, (i + 1) * 6 * a.itemSize), a.itemSize));
+    }
+    return g;
+  }), false);
+  const longGeo = faces([4, 5]), endGeo = faces([0, 1]);
+  const units = [];
   const add = (x, z, rows, cols, rot = 0) => {
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) for (let lv = 0; lv < 2; lv++) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(6, 2.8, 3), wall); m.position.set(x + c * 6.4, 1.4 + lv * 2.9, z + r * 7); m.rotation.y = rot; m.castShadow = true; g.add(m);
-      const rf = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.25, 3.2), roofBlue); rf.position.set(x + c * 6.4, 2.95 + lv * 2.9, z + r * 7); g.add(rf);
+      const m = new THREE.Matrix4().compose(new THREE.Vector3(x + c * 6.4, 1.4 + lv * 2.9, z + r * 7), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rot), new THREE.Vector3(1, 1, 1));
+      units.push({ m, day: 6 + ((units.length * 2) % 20) });   // 沿用原来逐间进场的时间：第 6 天起每间依次出现
     }
   };
   add(ux(560), uz(760), 3, 6);
   add(ux(1240), uz(470), 2, 5);
   add(ux(170), uz(250), 2, 4);
-  // project sign board
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(30, 4), new THREE.MeshStandardMaterial({ map: bannerTexture('福州软件职业技术学院 · 新校区建设项目部', '#1d4f9a'), roughness: 0.7 }));
+  units.sort((a, b) => a.day - b.day);
+  const days = units.map((u) => u.day);
+  const inst = (geo, mat) => {
+    const im = new THREE.InstancedMesh(geo, mat, units.length);
+    units.forEach((u, i) => im.setMatrixAt(i, u.m));
+    im.castShadow = true; im.receiveShadow = true; g.add(im);
+    return im;
+  };
+  // 屋顶板和板房共用同一组实例矩阵，所以几何体自己要先抬到板房顶面（板房中心到顶 1.4m，再留 0.15m 檐口）
+  const walls = [inst(longGeo, wall), inst(endGeo, endWall), inst(tileBox(6.3, 0.22, 3.3, 1.6).translate(0, 1.55, 0), roofBlue)];
+  // project sign board：文字两端留白，板宽按标语实际宽度定
+  const signText = '福州软件职业技术学院 · 新校区建设项目部';
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(34, 3.2), new THREE.MeshStandardMaterial({ map: bannerTexture(signText, '#1d4f9a'), roughness: 0.7 }));
   sign.position.set(ux(600), 9, uz(758) - 0.3); sign.rotation.y = 0; g.add(sign);
+  // 板房按进场天数逐间显示：用实例数控制，不拆成更多绘制
+  const update = (siteDay) => {
+    let n = 0;
+    while (n < days.length && days[n] < siteDay) n++;
+    for (const im of walls) im.count = n;
+    sign.visible = siteDay > 10;
+  };
   // material yard on the sports field: rebar bundles & formwork stacks
   const yard = new THREE.Group();
   for (let i = 0; i < 70; i++) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(9 + rand() * 4, 0.6 + rand() * 1.2, 2 + rand() * 2), rand() < 0.5 ? S.rebar : new THREE.MeshStandardMaterial({ color: 0xc89a5a, roughness: 0.9 }));
-    m.position.set(ux(1060 + rand() * 120), 0.5, uz(400 + rand() * 280)); m.rotation.y = rand() < 0.5 ? 0 : Math.PI / 2; m.castShadow = true; yard.add(m);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(9 + rand() * 4, 0.6 + rand() * 1.2, 2 + rand() * 2), rand() < 0.5 ? S.rebar : S.plywood);
+    m.position.set(ux(1060 + rand() * 120), 0.5, uz(400 + rand() * 280)); m.rotation.y = rand() < 0.5 ? 0 : Math.PI / 2; m.castShadow = true; m.receiveShadow = true; yard.add(m);
   }
   g.add(yard);
-  return { g, yard };
+  return { g, yard, update };
 }
 
 // ---------------------------------------------------------------- landmarks: flag platform, fountain, school gate
@@ -2083,6 +2370,61 @@ function makeLandmarks(U) {
 }
 
 // ---------------------------------------------------------------- public API
+function makeSiteTraffic(root, count = 14) {
+  // trucks on a haul loop
+  const loop = [[757, 900], [757, 720], [560, 720], [560, 240], [960, 240], [960, 720], [757, 720]].map(([x, y]) => new THREE.Vector3(ux(x), 0, uz(y)));
+  const loop2 = [[960, 520], [1560, 520], [1560, 300], [1245, 300], [1245, 845], [1000, 845]].map(([x, y]) => new THREE.Vector3(ux(x), 0, uz(y)));
+  const paths = [new THREE.CatmullRomCurve3(loop, true, 'catmullrom', 0.1), new THREE.CatmullRomCurve3(loop2, true, 'catmullrom', 0.1)];
+  const trucks = [];
+  for (let i = 0; i < count; i++) {
+    const t = makeTruck([0xd4882b, 0x2f6fb5, 0xe2c044, 0x9c3b2e][i % 4]);
+    t.userData.path = paths[i % 2]; t.userData.off = rand(); t.userData.speed = 0.012 + rand() * 0.006;
+    root.add(t); trucks.push(t);
+  }
+  return trucks;
+}
+
+function updateSiteTraffic(trucks, siteDay, t, night) {
+  // trucks
+  trucks.forEach((tr, i) => {
+    const on = siteDay > 6 + i * 2 && siteDay < 600 - i * 3;
+    tr.visible = on;
+    if (!on) return;
+    const path = tr.userData.path;
+    const u = (tr.userData.off + t * tr.userData.speed) % 1;
+    const p = path.getPointAt(u), q = path.getTangentAt(u);
+    tr.position.copy(p);
+    tr.rotation.y = Math.atan2(-q.z, q.x);
+    tr.userData.hl.visible = night > 0.3;
+  });
+
+}
+
+// 惊蛰短章只覆盖场平，不实例化这一段不会出现的楼、基坑、塔吊与网架。
+export function createEarlySiteConstruction(U) {
+  const root = new THREE.Group();
+  root.name = 'early-site-construction';
+  const fence = makeFence(U);
+  const marks = makeLandmarks(U);
+  const camp = makeCamp();
+  root.add(fence.g, marks.g, camp.g);
+  const trucks = makeSiteTraffic(root, 5);
+  const excavators = [];   // 早期工地没有基坑和挖掘机；保留空数组让调用处一致
+  function update(day, t, env) {
+    const siteDay = env.siteDay ?? (typeof day === 'number' ? day : 0);
+    marks.update(siteDay, t, env.night);
+    const fk = lin(siteDay, 2, 16);
+    fence.g.visible = fk > 0;
+    fence.segs.forEach((mesh, i) => { mesh.visible = (i / fence.segs.length) < fk; });
+    camp.g.visible = siteDay > 6;
+    camp.update(siteDay);
+    camp.yard.visible = siteDay > 11;
+    updateExcavators(excavators, env.camera);
+    updateSiteTraffic(trucks, siteDay, t, env.night);
+  }
+  return { root, update, pitCount: 0, lodChanged: false };
+}
+
 export function createConstruction(U) {
   const S = sharedMats();
   const root = new THREE.Group();
@@ -2169,16 +2511,7 @@ export function createConstruction(U) {
   const marks = makeLandmarks(U); root.add(marks.g);
   const camp = makeCamp(); root.add(camp.g);
 
-  // trucks on a haul loop
-  const loop = [[757, 900], [757, 720], [560, 720], [560, 240], [960, 240], [960, 720], [757, 720]].map(([x, y]) => new THREE.Vector3(ux(x), 0, uz(y)));
-  const loop2 = [[960, 520], [1560, 520], [1560, 300], [1245, 300], [1245, 845], [1000, 845]].map(([x, y]) => new THREE.Vector3(ux(x), 0, uz(y)));
-  const paths = [new THREE.CatmullRomCurve3(loop, true, 'catmullrom', 0.1), new THREE.CatmullRomCurve3(loop2, true, 'catmullrom', 0.1)];
-  const trucks = [];
-  for (let i = 0; i < 14; i++) {
-    const t = makeTruck([0xd4882b, 0x2f6fb5, 0xe2c044, 0x9c3b2e][i % 4]);
-    t.userData.path = paths[i % 2]; t.userData.off = rand(); t.userData.speed = 0.012 + rand() * 0.006;
-    root.add(t); trucks.push(t);
-  }
+  const trucks = makeSiteTraffic(root);
   // night welding sparks
   const sparkN = 400;
   const sparkGeo = new THREE.BufferGeometry(); sparkGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(sparkN * 3), 3));
@@ -2193,6 +2526,8 @@ export function createConstruction(U) {
 
   // pits for the ground shader
   const pitList = parts.filter((p) => p.part).map((p) => p);
+  const excavators = parts.map((P) => P.exc);
+  let lodChanged = false;   // 本次 update 是否有挖掘机换了细节级别（游戏循环据此重算阴影）
 
   function update(day, t, env) {
     const night = env.night;
@@ -2230,14 +2565,20 @@ export function createConstruction(U) {
         P.found.visible = bd > s.fd0 && !isLink;
         P.found.scale.y = Math.max(0.01, (kFd * 0.85 + 0.15 * (bd >= s.st0 ? 1 : 0)) * depth);
         P.found.position.y = -depth + P.found.scale.y;
+        P.rebar.visible = P.found.visible && kSt < 0.5;
+        P.rebar.position.y = P.found.position.y + 0.04;
         const moundK = bd < s.fd0 ? kEx : 1 - lin(bd, s.fd0, s.fd0 + 20);
         P.mound.visible = !isLink && moundK > 0.01 && P.part.w * P.part.d > 1500;
         P.mound.scale.set(Math.max(0.01, moundK) * 10, Math.max(0.01, moundK) * 5, Math.max(0.01, moundK) * 10);
-        P.mound.position.y = P.mound.scale.y / 2;
+        P.mound.position.y = 0;
         P.exc.visible = !isLink && bd > s.ex0 && bd < s.fd0 + 4;
         P.exc.position.set(Math.sin(t * 0.2 + b.seed * 9) * P.pw * 0.25, -depth, Math.cos(t * 0.15) * P.pd * 0.2);
+        // 世界坐标：挖掘机挂在带旋转的楼栋分组里，判断镜头距离要用世界位置
+        P.exc.userData.wp.copy(P.exc.position).applyAxisAngle(Y_AXIS, P.grp.rotation.y).add(P.grp.position);
         P.exc.userData.body.rotation.y = Math.sin(t * 0.8 + b.seed * 6) * 1.2;
         P.exc.userData.arm.rotation.z = Math.sin(t * 1.3 + b.seed) * 0.3 - 0.2;
+        P.exc.userData.stick.rotation.z = -0.35 + Math.sin(t * 1.3 + b.seed + 1.1) * 0.35;
+        P.exc.userData.bucket.rotation.z = 0.1 + Math.sin(t * 1.3 + b.seed + 2.2) * 0.6;
         P.slabs.forEach((sl, i) => {
           const isGymRoof = b.style === 'gym' && i === P.slabs.length - 1;
           sl.visible = !isGymRoof && kSt > 0 && sl.position.y <= Hs + 0.1 && kFa < 1;
@@ -2271,6 +2612,7 @@ export function createConstruction(U) {
       }
     }
     for (let i = pi; i < U.pits.value.length; i++) U.pitInfo.value[i].set(0, 0, 0, 0);
+    updateExcavators(excavators, env.camera);
 
     // gym truss
     const gymDay = dayOf(gym);
@@ -2310,23 +2652,13 @@ export function createConstruction(U) {
     // 永久围墙：施工围挡拆除前（第 610 天起）建成
     wallFence.g.visible = siteDay > 610;
     camp.g.visible = siteDay > 6 && siteDay < 640;
-    camp.g.children.forEach((c, i) => { if (c !== camp.yard) c.visible = siteDay > 6 + (i % 20); });
+    camp.update(siteDay);
     camp.yard.visible = siteDay > 150 && siteDay < 548;
+    lodChanged = updateExcavators(excavators, env.camera);
     lights.visible = siteDay > 20 && siteDay < 640;
     lights.children.forEach((l) => { if (l.material === S.lamp) l.visible = night > 0.3; });
 
-    // trucks
-    trucks.forEach((tr, i) => {
-      const on = siteDay > 6 + i * 2 && siteDay < 600 - i * 3;
-      tr.visible = on;
-      if (!on) return;
-      const path = tr.userData.path;
-      const u = (tr.userData.off + t * tr.userData.speed) % 1;
-      const p = path.getPointAt(u), q = path.getTangentAt(u);
-      tr.position.copy(p);
-      tr.rotation.y = Math.atan2(-q.z, q.x);
-      tr.userData.hl.visible = night > 0.3;
-    });
+    updateSiteTraffic(trucks, siteDay, t, night);
 
     // sparks at structure tops at night
     const sp = sparks.geometry.attributes.position;
@@ -2349,7 +2681,7 @@ export function createConstruction(U) {
     sp.needsUpdate = true;
     sparks.material.opacity = night;
   }
-  return { root, update, pitCount: pitList.length };
+  return { root, update, pitCount: pitList.length, get lodChanged() { return lodChanged; } };
 }
 
 

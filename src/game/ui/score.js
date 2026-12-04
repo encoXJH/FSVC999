@@ -1,5 +1,6 @@
 import { generateStoneCandidates } from '../ai/chronicle.js';
 import { saveStone } from '../save.js';
+import { createProjectResults } from './project-results.js';
 import { TERM_SCORE_TEXT } from '../data/solar-terms.js';
 
 const DIMENSIONS = Object.freeze([
@@ -7,7 +8,7 @@ const DIMENSIONS = Object.freeze([
   ['cost', '成本', 150], ['heart', '人心', 100],
 ]);
 
-export function showScore(content, state) {
+export function showScore(content, state, { quick = false, onBook } = {}) {
   const overlay = document.createElement('section');
   overlay.id = 'score-screen';
   overlay.className = 'score-screen';
@@ -28,6 +29,10 @@ export function showScore(content, state) {
   title.className = 'score-ending-title';
   title.textContent = content.title;
   page.append(kicker, grade, total, title);
+  if (content.result?.id !== 'fail' && (content.comparison || content.projectMoments?.length || quick || onBook)) {
+    page.classList.add('has-project-results');
+    page.appendChild(createProjectResults(content, { quick, onBook }));
+  }
 
   const dimensions = document.createElement('div');
   dimensions.className = 'score-dimensions';

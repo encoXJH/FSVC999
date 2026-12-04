@@ -339,7 +339,7 @@ export const EVENTS = Object.freeze({
     trigger: { day: 510 },
     text: '台风"格美"预警，3 天后登陆。',
     variants: [
-      { if: 'typhoon1==full', text: '老陈在对讲里说："经理，格美要来了。不用你开口，去年那套，我们已经在做了。"', modifyA: { cash: -80, morale: 2 } },
+      { if: 'typhoon1==full', text: '老陈在对讲里说："经理，格美要来了。去年那张清单我翻出来了。要不要照着做，等你一句话。"', modifyA: { cash: -80, morale: 2 } },
       { if: 'typhoon1==none && typhoonDamage>0', text: '去年杜苏芮刮倒了半个材料棚。这次，所有人都在看你。' },
       { if: 'default', text: '塔吊在风里轻轻晃。老陈问："这回怎么弄？"' },
     ],

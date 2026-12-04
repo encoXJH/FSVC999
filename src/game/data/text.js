@@ -1,4 +1,6 @@
 // src/game/data/text.js — 04-STORY §5 教程/闲话/政策评语、§8 离线模板
+import { ECHO_CHAPTER } from './echo-trial.js';
+
 export const TUTORIAL = Object.freeze([
   { id: 'G1', trigger: 'E01_end', text: '经理，场地交给你了。对讲机里说“招两个土方队，开始场地准备”，或者到「现场调度」的土方队那一行点两次 ＋。队伍不会马上到，行里会写最早哪天进场。', dispatch: 'earth' },
   { id: 'G2', trigger: 'first_radio', text: '收到。队伍 5 天后进场。时间可以按空格暂停，按 1、2、3 调速度。', highlight: 'speed' },
@@ -174,6 +176,10 @@ export const START_TEXT = Object.freeze({
   tagline: '跟着二十四节气，把一片空地建成校园',
   confirmReplace: '开始新局？新局保存时会覆盖目前的存档。',
   loading: '正在准备工地…',
+  chapterUnavailable: '这个试玩章节不存在或没有完整安装。',
+  startupFailed: '工地没能打开',
+  startupHint: '请从主页重试。正式存档没有被替换。',
+  startupHome: '返回主页',
 });
 
 export const VIEWER_TEXT = Object.freeze({
@@ -247,8 +253,6 @@ export const STONE_CANDIDATES = Object.freeze({
   general: ['楼记得', '一层一层托起来', '致所有建设者', '九百九十九个清晨', '慢就是快', '吃饱了才有力气', '给五十年后的你们', '我们来过', '一砖一瓦皆有人', '请替我们好好读书'],
 });
 
-export const EVENT_DRESSED_LABEL = 'AI 润色';
-
 export const ERROR_TEXT = Object.freeze({
   title: '出了点小问题',
   description: '本局进度已尝试自动保存。点击继续游戏，可以从当前画面接着玩。',
@@ -266,6 +270,7 @@ export const CHAPTER_PICKER_TEXT = Object.freeze({
 });
 
 export const DEMO_CHAPTERS = Object.freeze([
+  ECHO_CHAPTER,
   { id: 'opening', name: '工地起步', day: 1, description: '从一片空地开始，给工地安排第一批施工队。' },
   { id: 'typhoon', name: '台风将至', day: 148, description: '台风预警响起。决定是否停工、给塔吊降臂。' },
   { id: 'gaokao', name: '高考请假', day: 451, description: '老陈想请假陪女儿高考。工期正紧，你怎么安排？' },

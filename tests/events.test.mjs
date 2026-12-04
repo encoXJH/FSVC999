@@ -6,7 +6,6 @@ import { check, applyChoice, getActiveEvent, enqueue, enqueueCustom, fireAcciden
 import { createState } from '../src/game/state.js';
 import { PACKAGES } from '../src/game/data/packages.js';
 import { radio } from '../src/game/ai/radio.js';
-import { setAiMode } from '../src/game/ai/llm.js';
 
 describe('events', () => {
   it('遍历每个事件的每个选项，不抛错', () => {
@@ -71,7 +70,6 @@ describe('events', () => {
     s.day = 147;
     s.events.active = 'E04';
     s.events.activeSpeaker = 'zhou';
-    setAiMode('offline');
     const result = await radio(s, '全面防台，塔吊全部降臂，停工两天');
     assert.equal(s.events.active, null);
     assert.equal(s.flags.typhoon1, 'full');

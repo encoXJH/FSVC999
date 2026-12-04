@@ -171,7 +171,7 @@ export const CREDITS = Object.freeze({
 音乐整合          周锦斌
 音效整合          her3`,
   tools: `—— 技术与工具 ——
-游戏内 AI         {llmName}
+游戏运行          本地规则与纪念册模板
 三维引擎          three.js`,
   final: '每一栋楼，都有人把它一层一层托起来。',
 });

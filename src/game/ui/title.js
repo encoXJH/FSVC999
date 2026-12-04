@@ -1,4 +1,5 @@
 // src/game/ui/title.js — 游戏主页与显式的影片入口
+import { ECHO_CHAPTER, ECHO_TEXT } from '../data/echo-trial.js';
 import { FILM_TEXT, START_TEXT } from '../data/text.js';
 import { attachTitleFilm } from './title-film.js';
 import { createChapterPicker } from './title-chapters.js';
@@ -17,22 +18,22 @@ export function showTitle({ hasSave = false, shouldConfirmNew = () => hasSave, s
     overlay.appendChild(video);
     const content = document.createElement('div');
     content.className = 'title-content';
-    content.style.cssText = 'box-sizing:border-box;min-height:100%;padding:28px 16px;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;z-index:1;';
+
     overlay.appendChild(content);
     const title = document.createElement('div');
     title.textContent = '999天';
-    title.style.cssText = 'font-size:clamp(56px,8vw,88px);letter-spacing:.12em;text-shadow:0 4px 24px #000;';
+    title.className = 'title-heading';
     const subtitle = document.createElement('div');
     subtitle.textContent = '一座校园的诞生';
-    subtitle.style.cssText = 'font-size:clamp(20px,2.1vw,28px);letter-spacing:.25em;margin:8px 0 10px;text-shadow:0 2px 12px #000;';
+    subtitle.className = 'title-subheading';
     const tagline = document.createElement('div');
     tagline.className = 'title-tagline';
     tagline.textContent = START_TEXT.tagline;
-    tagline.style.cssText = 'font-size:clamp(13px,1.2vw,16px);letter-spacing:.3em;margin:0 0 26px;color:#f3c873;text-shadow:0 2px 10px #000;';
+
     content.append(title, subtitle, tagline);
 
     const stone = document.createElement('div');
-    stone.style.cssText = 'min-height:32px;margin-bottom:20px;color:#eee;font-size:18px;text-align:center;text-shadow:0 2px 8px #000;';
+    stone.className = 'title-stone';
     const stoneTexts = stones.length ? stones.map((s) => s.text) : ['楼记得'];
     let stoneIndex = 0;
     stone.textContent = `校石题字 · ${stoneTexts[0]}`;
@@ -46,14 +47,15 @@ export function showTitle({ hasSave = false, shouldConfirmNew = () => hasSave, s
     }
 
     const buttons = document.createElement('div');
-    buttons.style.cssText = 'display:flex;flex-direction:column;flex-shrink:0;gap:10px;width:min(240px,80vw);';
+    buttons.className = 'title-actions';
     content.appendChild(buttons);
-    const addButton = (text, fn, primary = false) => {
+    const addButton = (text, fn, primary = false, parent = buttons) => {
       const b = document.createElement('button');
+      b.type = 'button';
       b.textContent = text;
       b.className = primary ? 'title-button primary' : 'title-button';
       b.addEventListener('click', fn);
-      buttons.appendChild(b);
+      parent.appendChild(b);
       return b;
     };
     function newGame() {
@@ -62,13 +64,20 @@ export function showTitle({ hasSave = false, shouldConfirmNew = () => hasSave, s
     }
     if (hasSave) addButton('继续', () => finish({ action: 'continue' }), true);
     addButton(START_TEXT.standard, newGame, !hasSave);
-    addButton('设置', () => onSettings?.());
+    if (chapters.some((chapter) => chapter.id === ECHO_CHAPTER.id)) {
+      const feature = createFeaturedChapter((chapter) => finish({ action: 'chapter', chapter }));
+      buttons.appendChild(feature);
+    }
+    const secondary = document.createElement('div');
+    secondary.className = 'title-secondary';
+    buttons.appendChild(secondary);
+    addButton('设置', () => onSettings?.(), false, secondary);
     const film = attachTitleFilm({ overlay, content, video, src: ORIGINAL_FILM, onChange: onFilmChange,
       onFallback: () => finish({ action: 'film' }),
     });
-    addButton(FILM_TEXT.watch, (event) => film.open(event.currentTarget));
-    addButton('探探学校', () => finish({ action: 'viewer' }));
-    if (chapters.length) buttons.appendChild(createChapterPicker(overlay, chapters, (chapter) => finish({ action: 'chapter', chapter })));
+    addButton(FILM_TEXT.watch, (event) => film.open(event.currentTarget), false, secondary);
+    addButton('探探学校', () => finish({ action: 'viewer' }), false, secondary);
+    if (chapters.length) secondary.appendChild(createChapterPicker(overlay, chapters, (chapter) => finish({ action: 'chapter', chapter })));
 
     document.body.appendChild(overlay);
     document.getElementById('ui').style.display = 'none';
@@ -78,4 +87,23 @@ export function showTitle({ hasSave = false, shouldConfirmNew = () => hasSave, s
       resolve(choice);
     }
   });
+}
+
+export function createFeaturedChapter(onSelect) {
+  const card = document.createElement('button');
+  card.type = 'button';
+  card.className = 'title-feature';
+  card.setAttribute('aria-label', `${ECHO_TEXT.recommended}：${ECHO_CHAPTER.name}`);
+  const field = (className, text) => {
+    const span = document.createElement('span');
+    span.className = className;
+    span.textContent = text;
+    return span;
+  };
+  const arrow = field('title-feature-arrow', '→');
+  arrow.setAttribute('aria-hidden', 'true');
+  card.append(field('title-feature-kicker', ECHO_TEXT.recommended), field('title-feature-name', ECHO_CHAPTER.name),
+    field('title-feature-note', ECHO_TEXT.preview), arrow);
+  card.addEventListener('click', () => onSelect(ECHO_CHAPTER.id));
+  return card;
 }

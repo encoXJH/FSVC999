@@ -4,9 +4,9 @@ import { pickVoice, speechProfile, REFERENCE_VOICE } from '../src/game/data/voic
 import { createAudio } from '../src/game/audio.js';
 
 const VOICES = [
-  { name: 'Microsoft Huihui - Chinese (Simplified, PRC)', lang: 'zh-CN' },
-  { name: 'Microsoft Kangkang - Chinese (Simplified, PRC)', lang: 'zh-CN' },
-  { name: 'Microsoft Yaoyao - Chinese (Simplified, PRC)', lang: 'zh-CN' },
+  { name: 'Microsoft Huihui - Chinese (Simplified, PRC)', lang: 'zh-CN', localService: true },
+  { name: 'Microsoft Kangkang - Chinese (Simplified, PRC)', lang: 'zh-CN', localService: true },
+  { name: 'Microsoft Yaoyao - Chinese (Simplified, PRC)', lang: 'zh-CN', localService: true },
 ];
 
 test('参考音频特征已记录为可复核数值', () => {
@@ -42,8 +42,9 @@ test('角色音高节奏符合参考男声的低慢基调', () => {
 
 test('朗读实际选用 Kangkang 并应用降调减速参数', (t) => {
   const utterances = [];
+  let voices = [{ name: 'Microsoft Kangkang - Cloud', lang: 'zh-CN', localService: false }, ...VOICES];
   const fakeSynthesis = {
-    getVoices: () => VOICES,
+    getVoices: () => voices,
     addEventListener() {},
     cancel() {},
     speak(utter) { utterances.push(utter); },
@@ -75,4 +76,8 @@ test('朗读实际选用 Kangkang 并应用降调减速参数', (t) => {
   assert.equal(utterances[0].rate, 0.82);
   assert.equal(utterances[0].pitch, 0.72);
   assert.equal(audio.getDebug().speech.voice, VOICES[1].name);
+  audio.stopSpeech();
+  voices = [{ name: '仅远程嗓音', lang: 'zh-CN', localService: false }, { name: '未知来源', lang: 'zh-CN' }];
+  audio.speak('li', '没有已知本机嗓音时不调用浏览器朗读。');
+  assert.equal(utterances.length, 1);
 });

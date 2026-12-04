@@ -1,17 +1,21 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-let server, base;
+let server, base, unexpectedUpstream;
+let upstreamHits = 0;
 
 before(async () => {
   const port = 18000 + Math.floor(Math.random() * 1000);
   base = `http://127.0.0.1:${port}`;
+  unexpectedUpstream = createServer((req, res) => { upstreamHits++; res.end('{}'); });
+  await new Promise((resolve, reject) => unexpectedUpstream.listen(0, '127.0.0.1', resolve).once('error', reject));
   server = spawn(process.execPath, [join(ROOT, 'server.mjs')], {
-    env: { ...process.env, PORT: String(port), LLM_API_KEY: '' },
+    env: { ...process.env, PORT: String(port), LLM_API_KEY: 'legacy-test-only', LLM_BASE_URL: `http://127.0.0.1:${unexpectedUpstream.address().port}` },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   server.stderr.on('data', (d) => console.error('[server]', String(d)));
@@ -24,13 +28,14 @@ before(async () => {
   assert.ok(ok, 'server should start');
 });
 
-after(() => { server?.kill(); });
+after(() => { server?.kill(); unexpectedUpstream?.close(); });
 
 test('GET / returns html', async () => {
   const r = await fetch(base + '/');
   assert.equal(r.status, 200);
   const text = await r.text();
   assert.ok(text.includes('<html'), 'should return html');
+  assert.match(text, /http-equiv="Content-Security-Policy" content="connect-src 'self'"/);
 });
 
 test('path traversal is rejected', async () => {
@@ -47,12 +52,11 @@ test('path traversal is rejected', async () => {
   assert.ok([403, 404].includes(result), `expected 403 or 404, got ${result}`);
 });
 
-test('/api/llm/status without key returns offline, no key leaked', async () => {
+test('旧联网环境变量不能启用状态接口或外部服务', async () => {
   const r = await fetch(base + '/api/llm/status');
-  assert.equal(r.status, 200);
-  const data = await r.json();
-  assert.equal(data.online, false);
-  assert.ok(!JSON.stringify(data).toLowerCase().includes('sk-'), 'should not leak key');
+  assert.equal(r.status, 404);
+  assert.deepEqual(await r.json(), { ok: false, error: 'not_found' });
+  assert.equal(upstreamHits, 0);
 });
 
 test('静态资源不暴露 .env、本地参考录音或合成缓存', async () => {
@@ -104,11 +108,13 @@ test('离线 TTS 返回真实音频并缓存', async () => {
   assert.equal(prototypeKey.status, 400);
 });
 
-test('POST /api/llm with invalid kind returns 400', async () => {
+test('旧代理连有效格式的请求也不会处理或转发', async () => {
   const r = await fetch(base + '/api/llm', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ kind: 'evil', messages: [{ role: 'user', content: 'hi' }] }),
+    body: JSON.stringify({ kind: 'radio', messages: [{ role: 'user', content: 'hi' }] }),
   });
-  assert.equal(r.status, 400);
+  assert.equal(r.status, 404);
+  assert.deepEqual(await r.json(), { ok: false, error: 'not_found' });
+  assert.equal(upstreamHits, 0);
 });

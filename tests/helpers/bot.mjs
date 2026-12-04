@@ -6,6 +6,7 @@ import { TRADES } from '../../src/game/data/trades.js';
 import { POLICIES } from '../../src/game/data/policies.js';
 import { execute } from '../../src/game/commands.js';
 import { getActiveEvent, applyChoice, eventById } from '../../src/game/events.js';
+import { rescueForTerm, rescueTransplant } from '../../src/game/term-consequences.js';
 import { computeScore, ending, finalSettlement, earlyLateBonus } from '../../src/game/scoring.js';
 
 function crewTotal(state, trade) {
@@ -54,6 +55,24 @@ function quizOption(state, event, unlocked) {
 }
 function hasActivePhase(state, ids) {
   return Object.entries(state.packages).some(([id, p]) => !p.doneDay && ids.includes(PACKAGES[id].phases[p.phaseIdx]));
+}
+
+// 机器人也会看风险预警：激进策略花应急费抢工，稳健策略加安全投入，随机策略不额外兜底。
+function respondToConsequences(state, outputs, strategy) {
+  if (strategy === 'random') return;
+  for (const output of outputs) {
+    if (output.type !== 'termConsequence' || output.outcome !== 'risk') continue;
+    // 只处理玩家此时也能补救的预警，不在已结算的事故之后补买措施。
+    const rescue = rescueForTerm(state, output.term);
+    if (!rescue) continue;
+    if (rescue.key === 'safety') {
+      if (strategy !== 'rush') execute(state, { op: 'set_policy', key: 'safety', value: 'high' });
+    } else if (rescue.key === 'transplant_care') {
+      rescueTransplant(state);
+    } else {
+      execute(state, { op: 'emergency', key: rescue.key });
+    }
+  }
 }
 
 function balanced(state) {
@@ -139,6 +158,7 @@ export function runBot(strategy, seed, maxDays = 1199, hooks = {}) {
     else if (strategy === 'cautious') cautious(state);
     else randomCommands(state);
     const outputs = stepDay(state);
+    respondToConsequences(state, outputs, strategy);
     hooks.beforeEvents?.(state);
     answerEvents(state, strategy);
     for (const o of outputs) {

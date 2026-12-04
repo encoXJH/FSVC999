@@ -1,8 +1,12 @@
 // src/game/ui/almanac.js — 节气册：二十四节气图鉴 + 寻迹手记（10-JIEQI §7）
 import { TERMS, TERM_ORDER, SEASON_NAMES, ALMANAC_TEXT as A, TERM_CARD_TEXT as T } from '../data/solar-terms.js';
 import { TRAIL_CLUES, TRAIL_TEXT } from '../data/trail.js';
+import { TRAIL_SCENE_TEXT as S } from '../data/trail-scene.js';
+import { trailSceneStatus } from '../trail-scene.js';
 import { TERM_EVENTS, termEventId, termSummary } from '../term-cards.js';
 import { cardOccurrence, currentTerm } from '../solar-terms.js';
+import { PACKAGES } from '../data/packages.js';
+import { TERM_SITE_ADDITIONS, TERM_CONSEQUENCE_TEXT as C } from '../data/term-consequences.js';
 import { dateOf } from '../state.js';
 
 function el(tag, className, text) {
@@ -14,7 +18,7 @@ function el(tag, className, text) {
 
 const fill = (template, values) => template.replace(/\{(\w+)\}/g, (_, key) => values[key] ?? '');
 
-export function createAlmanac(root, state, { onClose } = {}) {
+export function createAlmanac(root, state, { onClose, onTrailLocate, onTrailRelation } = {}) {
   let mask = null;
   let selected = null;
 
@@ -53,6 +57,27 @@ export function createAlmanac(root, state, { onClose } = {}) {
       labelled('almanac-line', T.answerLabel, event.options.find((option) => option.correct).label),
       el('p', 'almanac-explain', term.card.explain),
     );
+    const consequence = record.consequence;
+    if (consequence) {
+      const text = consequence.outcome === 'ok' ? event.card.consequence?.safe
+        : consequence.outcome === 'rescued' ? event.card.consequence?.rescued
+          : consequence.outcome === 'miss' ? `${event.card.consequence?.riskText || ''}${event.card.consequence?.accidentText ? ` ${event.card.consequence.accidentText}` : ''}`
+            : consequence.outcome === 'risk' ? event.card.consequence?.riskWarning
+              : consequence.outcome === 'missed' ? C.missed
+                : consequence.correct ? event.card.consequence?.ready : event.card.consequence?.risk;
+      if (text) {
+        const name = PACKAGES[consequence.pkg]?.name || event.card.consequence?.targetName || '';
+        detail.append(labelled('almanac-line almanac-consequence', C.label, text.replaceAll('{pkg}', name)));
+      }
+      if (consequence.waitDays) {
+        const handedOff = Number.isFinite(consequence.handoffExtra);
+        detail.appendChild(el('p', 'almanac-pending', fill(handedOff ? TERM_SITE_ADDITIONS.curingHandoff : TERM_SITE_ADDITIONS.curingWait,
+          { days: handedOff ? consequence.handoffExtra : consequence.waitDays })));
+      }
+      if (consequence.rescue && !consequence.outcome) {
+        detail.appendChild(el('p', 'almanac-pending', C.remedy.replace('{action}', C[consequence.rescue] || consequence.rescue)));
+      }
+    }
   }
 
   function render() {
@@ -115,10 +140,36 @@ export function createAlmanac(root, state, { onClose } = {}) {
       }
       trail.appendChild(list);
       if (summary.trailDone) trail.appendChild(el('p', 'almanac-epilogue', TRAIL_TEXT.epilogue));
+      if (onTrailLocate) trail.appendChild(sceneJournal());
     }
 
     box.append(head, main, trail);
     return box;
+  }
+
+  function sceneJournal() {
+    const section = el('section', 'almanac-trail-scene');
+    const status = trailSceneStatus(state);
+    section.append(el('h4', '', S.title), el('p', 'almanac-pending', S.help));
+    for (const spot of status.spots) {
+      const row = el('div', 'almanac-trail-spot');
+      row.appendChild(el('span', '', spot.available ? spot.title : S.locked));
+      if (spot.available) {
+        if (spot.observed) row.appendChild(el('span', 'almanac-score', S.checked));
+        const locate = el('button', '', S.locate);
+        locate.setAttribute('aria-label', `${S.locate}：${spot.title}`);
+        locate.addEventListener('click', () => onTrailLocate(spot.id));
+        row.appendChild(locate);
+      }
+      section.appendChild(row);
+    }
+    if (status.complete) section.appendChild(el('p', 'almanac-epilogue', `${S.plaque}：${S.plaqueText}`));
+    else if (status.canResolve) {
+      const relation = el('button', '', S.relation);
+      relation.addEventListener('click', onTrailRelation);
+      section.appendChild(relation);
+    } else section.appendChild(el('p', 'almanac-pending', S.relationLocked));
+    return section;
   }
 
   function open() {

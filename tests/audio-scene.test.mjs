@@ -41,7 +41,11 @@ function audioFixture(t, stalledKeys = []) {
       return {
         connect: (to) => to,
         disconnect() {},
-        gain: { value: 1, setTargetAtTime() {}, cancelScheduledValues() {}, setValueAtTime() {}, linearRampToValueAtTime() {} },
+        gain: {
+          value: 1,
+          setTargetAtTime(value) { this.value = value; },
+          cancelScheduledValues() {}, setValueAtTime() {}, linearRampToValueAtTime() {},
+        },
       };
     }
     createBufferSource() {
@@ -54,6 +58,7 @@ function audioFixture(t, stalledKeys = []) {
     }
   }
   const speechSynthesis = {
+    getVoices: () => [{ name: '本地中文', lang: 'zh-CN', localService: true }],
     speak(utterance) { spoken.push(utterance.text); },
     cancel() { canceled++; },
   };
@@ -161,6 +166,23 @@ test('游览只播放所选天气声，关闭或返回主页会立即停止', as
   assert.ok(opened.every((node) => node.stopped));
 });
 
+test('朗读开始压低背景声，结束恢复；独立语音滑杆仍控制实际增益', async (t) => {
+  const { audio, unlock } = audioFixture(t);
+  unlock();
+  audio.setScene('build');
+  audio.update(rainState());
+  audio.speak('li', '请检查临时用电。');
+  await waitFor(() => audio.getDebug().gains?.voice > 1);
+  assert.equal(audio.getDebug().gains.voice, 1.35);
+  assert.ok(Math.abs(audio.getDebug().gains.music - 0.22) < 1e-9);
+  assert.equal(audio.getDebug().speechActive, 'radio');
+  audio.applySettings({ master: 1, music: 1, sfx: 1, voice: 0.5, speech: true });
+  assert.equal(audio.getDebug().gains.voice, 0.675);
+  assert.ok(Math.abs(audio.getDebug().gains.music - 0.22) < 1e-9);
+  audio.stopSpeech();
+  assert.equal(audio.getDebug().gains.music, 1);
+  assert.equal(audio.getDebug().gains.voice, 0.675);
+});
 test('下雨素材未载入时切回晴天，迟到的音轨不开始播放', async (t) => {
   const { audio, opened, stalls, requests } = audioFixture(t, [RAIN]);
   audio.setScene('viewer');

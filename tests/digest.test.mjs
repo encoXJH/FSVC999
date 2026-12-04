@@ -4,7 +4,6 @@ import assert from 'node:assert';
 import { digest } from '../src/game/digest.js';
 import { createState } from '../src/game/state.js';
 import { advisor } from '../src/game/ai/advisor.js';
-import { setAiMode } from '../src/game/ai/llm.js';
 
 describe('digest', () => {
   it('第 300 天状态摘要长度 ≤ 1200 字', () => {
@@ -47,7 +46,6 @@ describe('digest', () => {
   });
 
   it('局势分析使用 metrics 和真实 ST 塔吊分配', async () => {
-    setAiMode('offline');
     const s = createState(7);
     s.day = 1000;
     s.metrics.morale = 40;
@@ -62,6 +60,5 @@ describe('digest', () => {
     assert.ok(result.reply.includes('安全只有 50'));
     assert.ok(result.reply.includes('缺 4 台塔吊'));
     assert.ok(!result.reply.includes('undefined') && !result.reply.includes('NaN'));
-    setAiMode('auto');
   });
 });

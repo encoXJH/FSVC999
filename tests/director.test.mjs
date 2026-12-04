@@ -30,22 +30,14 @@ describe('director', () => {
     assert.ok(s.events.active.startsWith('R'));
   });
 
-  it('AI 在线时只登记 pending，不同步调用 LLM', () => {
-    const s = createState(1);
-    // 找到会走 AI 分支的种子
-    let found = false;
-    for (let seed = 1; seed < 30 && !found; seed++) {
-      const x = createState(seed);
-      x.day = 100;
-      x.aiOnline = true;
-      x.events.recent = [{ id: 'E01', title: '开工', day: 1 }];
-      const r = directorTick(x);
-      if (r?.type === 'aiPending') {
-        assert.ok(x.pendingAiEvent);
-        assert.equal(x.events.active, null);
-        found = true;
-      }
-    }
-    assert.ok(found, '前 30 个种子应至少有一个走 AI 分支');
+  it('旧存档的联网和待生成标记既不改变本地事件，也不会卡住', () => {
+    const state = createState(8);
+    state.day = 100;
+    const legacy = JSON.parse(JSON.stringify(state));
+    legacy.aiOnline = true;
+    legacy.pendingAiEvent = { day: 99 };
+    assert.deepEqual(directorTick(legacy), directorTick(state));
+    assert.deepEqual(legacy.rng, state.rng);
+    assert.equal(legacy.events.active, state.events.active);
   });
 });

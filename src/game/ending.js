@@ -5,6 +5,9 @@ import { dateOf } from './state.js';
 import { evalCond } from './cond.js';
 import { DEADLINE } from './data/config.js';
 import { termSummary, termBadges } from './term-cards.js';
+import { RESULT_TEXT } from './data/project-results.js';
+import { TRAIL_SCENE_TEXT } from './data/trail-scene.js';
+import { termChronicleFacts } from './term-consequences.js';
 
 const DIMENSION_MAX = Object.freeze({ duration: 300, quality: 250, safety: 200, cost: 150, heart: 100 });
 const NPC_IDS = ['li', 'chen', 'fang', 'huang', 'zhou', 'zheng'];
@@ -130,7 +133,6 @@ function buildCredits(state, result, epilogues, production) {
     cranePeak: state.stats.cranePeak,
   });
   const tools = fill(CREDITS.tools, {
-    llmName: production.llmName || (state.aiOnline ? 'AI 大模型' : '离线模板'),
   });
   const later = `—— 后来 ——\n${epilogues.map((e) => e.text).join('\n\n')}`;
   return [
@@ -140,12 +142,30 @@ function buildCredits(state, result, epilogues, production) {
   ].join('\n\n');
 }
 
+function projectMoments(state, terms) {
+  const highlights = terms.length ? [terms.at(-1)] : [];
+  const trail = state.trail?.scene?.completeDay;
+  const storm = state.stats.typhoonReports?.typhoon1;
+  if (trail && state.facts.some((fact) => fact.day === trail && fact.text === TRAIL_SCENE_TEXT.fact)) {
+    highlights.push({ day: trail, text: TRAIL_SCENE_TEXT.fact });
+  } else if (Number.isFinite(storm?.day) && Number.isFinite(storm?.loss) && storm.loss >= 0) {
+    highlights.push({ day: storm.day, text: fill(RESULT_TEXT.storm, { loss: storm.loss }) });
+  }
+  if (!highlights.length) {
+    const candidates = state.facts.filter((fact) => Number.isFinite(fact.day) && typeof fact.text === 'string');
+    highlights.push(...candidates.sort((a, b) => (b.w ?? b.weight ?? 0) - (a.w ?? a.weight ?? 0) || a.day - b.day).slice(0, 2));
+  }
+  return highlights.sort((a, b) => a.day - b.day).map(({ day, text }) => /^第\s*\d+\s*天/u.test(text)
+    ? text : fill(RESULT_TEXT.datedFact, { day, text }));
+}
+
 export function buildEnding(state, { stones = [], production = {} } = {}) {
   const result = ending(state);
   const score = computeScore(state);
   const facts = topFacts(state);
   const key = result.id === 'B' ? `B_${result.variant}` : result.id === 'C' ? `C_${result.variant}` : result.id;
   const epilogues = selectEpilogues(state);
+  const termFacts = termChronicleFacts(state);
   return {
     result,
     days: state.milestones.M4.day || state.day,
@@ -154,7 +174,11 @@ export function buildEnding(state, { stones = [], production = {} } = {}) {
     title: ENDINGS[key].title,
     text: endingText(state, result, facts, score),
     epilogues,
-    chronicle: buildChronicle(state, result, facts),
+    chronicle: buildChronicle(state, result, state.trail?.scene?.completeDay
+      ? [...facts.filter((fact) => !fact.includes(TRAIL_SCENE_TEXT.fact)).slice(0, 2), `第${state.trail.scene.completeDay}天，${TRAIL_SCENE_TEXT.fact}`]
+      : facts),
+    termFacts,
+    projectMoments: projectMoments(state, termFacts),
     credits: buildCredits(state, result, epilogues, production),
     achievements: achievements(state, { stones }),
     terms: { ...termSummary(state), badges: termBadges(state) },
