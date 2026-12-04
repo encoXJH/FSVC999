@@ -282,11 +282,11 @@ slow 72 bpm, heartfelt, documentary ending song, building to an emotional final 
 | `assets/game/audio/amb_night_insects.mp3` | 环境音 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 夏夜虫鸣，30 秒循环 |
 | `assets/game/audio/sfx_radio_click.mp3` | 音效 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 对讲机按键，0.16 秒 |
 | `assets/game/audio/sfx_radio_static.mp3` | 音效 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 电流噪声，0.45 秒 |
-| `assets/game/audio/sfx_type.mp3` | 音效 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 打字机轻响，0.06 秒 |
-| `assets/game/audio/sfx_event.mp3` | 音效 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 事件弹窗，0.8 秒 |
+| `assets/game/audio/sfx_type.mp3` | 音效 | Freesound | Jummit | CC0 | https://freesound.org/people/Jummit/sounds/528561/ | Soft UI Button Click；裁到 0.1 秒、提升 9.6 dB，2026-12-04 下载（页面标注 CC0，未取得作者书面确认） |
+| `assets/game/audio/sfx_event.mp3` | 音效 | Freesound | Qvantor | CC0 | https://freesound.org/people/Qvantor/sounds/879787/ | Soft Notification；裁到 1.0 秒并淡出、提升 4.7 dB，2026-12-04 下载（页面标注 CC0，未取得作者书面确认） |
 | `assets/game/audio/sfx_pkg_done.mp3` | 音效 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 工程包完工，1.8 秒 |
 | `assets/game/audio/sfx_milestone.mp3` | 音效 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 里程碑，3 秒 |
-| `assets/game/audio/sfx_alarm.mp3` | 音效 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 双音预警，1.3 秒 |
+| `assets/game/audio/sfx_alarm.mp3` | 音效 | Freesound | MichaelAtOz | CC0 | https://freesound.org/people/MichaelAtOz/sounds/427961/ | AlerTwo；切掉 120 Hz 以下、补 0.25 秒静音、提升 9.2 dB，2026-12-04 下载（页面标注 CC0，未取得作者书面确认） |
 | `assets/game/video/home.mp4` | 主页视频 | 用户提供 `final_v2.mp4`，项目内 ffmpeg 压缩 | 用户 | 用户提供素材，正式发布前确认授权 | — | 127 秒，1920×1080，60fps，目标 4Mbps，H.264 + AAC，56.6MB |
 | `assets/game/tts/zh_CN-huayan-medium.onnx` | 离线语音模型 | Piper / rhasspy 官方模型库 | huayan 数据集作者 | 按原模型许可，发布前复核 | https://huggingface.co/rhasspy/piper-voices | 约 63MB，配套同名 `.onnx.json`，仅本地推理 |
 | …… | | | | | | |

@@ -1,6 +1,6 @@
 // 原创合成游戏音频：node scripts/make-audio.mjs
 // 仅生成素材时使用 lamejs 编码 MP3；运行时仍由 Web Audio 解码，不引入任何前端依赖。
-import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Mp3Encoder } from '@breezystack/lamejs';
@@ -258,10 +258,17 @@ function encode(track, kbps) {
 }
 
 const files = [];
+// 这三个通知音已换成 Freesound 的 CC0 素材（见 07 第 7 节），脚本只登记、不再覆盖，
+// 否则 `npm run audio` 会把下载的素材改回合成蜂鸣。删掉 assets/game/audio/ 里的同名文件才会重新生成。
+const DOWNLOADED = new Set(['sfx_event.mp3', 'sfx_alarm.mp3', 'sfx_type.mp3']);
 function emit(name, track, kbps) {
+  files.push(name);
+  if (DOWNLOADED.has(name) && existsSync(join(OUT, name))) {
+    console.log(`${name.padEnd(24)} 保留已下载的 CC0 素材，未重新合成`);
+    return;
+  }
   const data = encode(track, kbps);
   writeFileSync(join(OUT, name), data);
-  files.push(name);
   console.log(`${name.padEnd(24)} ${track.duration.toFixed(1)}s ${(data.length / 1024).toFixed(0)}KB`);
 }
 

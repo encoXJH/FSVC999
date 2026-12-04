@@ -1,21 +1,21 @@
 # AGENTS.md：写给所有参与本项目的 AI 编程助手
 
-> 你正在把一个 Three.js 校园三维模型，改造成 AI 原生游戏《999天：一座校园的诞生》。
+> 你正在把一个 Three.js 校园三维模型，改造成独立离线游戏《999天：一座校园的诞生》。
 > 动手前必须读完本文件，再读 `docs/game/PROGRESS.md`，以及 `docs/game/06-TASKS.md` 里你当前任务卡"必读"一栏列出的章节。
 
 ## 1. 项目一句话
 
-玩家扮演总包项目经理，用**对讲机（自然语言或语音）**指挥一群有记忆、有性格的 AI 工友，在 999 天内把一片空地建成真实的福州软件职业技术学院新校区。竣工时，AI 为这一局写下专属的"竣工纪念册"。
+玩家扮演总包项目经理，用**本地文字对讲机**指挥一群有记忆、有性格的工友，在 999 天内把一片空地建成真实的福州软件职业技术学院新校区。竣工时，从该局真实记录生成专属的"竣工纪念册"。
 
 ## 2. 黄金规则（违反任何一条都视为任务失败）
 
-1. **规则管数值，AI 管理解和叙事。** LLM 不能直接修改游戏数值。它只能输出结构化指令或文本，指令必须经 `src/game/commands.js` 校验后，由规则引擎执行。
-2. **没网也必须能完整通关。** 没有 API Key、断网、超时或 LLM 返回非法内容时，自动降级到离线解析器和模板文本，游戏不能卡死。
+1. **不接入在线 AI。** 文字对讲用本地解析器，合法指令经 `src/game/commands.js` 校验后执行；事件和纪念册依据本地规则与事实。
+2. **必须独立运行。** 资源与依赖准备齐后，断网能完整通关；不配置 API Key，不请求外部服务。
 3. **不破坏原有的影片模式和查看器模式。** `?mode=film` 播放原 127 秒影片，`?mode=viewer` 是静态查看器，两者都必须保持可用。
 4. **不引入构建工具和前端框架。** 保持原生 ES Modules 加 importmap，不用 React、Vue、Vite 或 TypeScript 编译。新增依赖前必须先说明理由。
 5. **模拟核心是纯函数。** `src/game/sim.js` 及其依赖不能访问 DOM、Three.js、`Math.random` 或 `Date.now`。随机数只能来自 `state.rng`（带种子），同一种子加同一操作序列，必须得到同样结果。
 6. **数据与内容放在 `src/game/data/`，不写死在逻辑里。** 数值、事件文本、角色设定都以 `docs/game/03-DATA.md` 和 `docs/game/04-STORY.md` 为唯一来源。
-7. **API Key 只能放在服务器端的 `.env`。** 前端代码、仓库和日志里都不能出现 Key。`.env` 必须写进 `.gitignore`。
+7. **不使用 API Key。** `.env` 只可用于可选本机端口或本地朗读；不公开旧环境文件。
 8. **每个任务都要交付验证证据。** 要么是测试通过的输出，要么是截图，要么是可复现的操作步骤。不能只说"完成了"。
 9. **小步提交。** 一个任务卡对应一个或多个提交。提交信息格式为 `T05: 渲染桥接 - 按建筑虚拟日驱动施工动画`。
 10. **结束前更新 `docs/game/PROGRESS.md`。** 写清做了什么、怎么验证的、遗留问题、下一步建议。
@@ -24,7 +24,6 @@
 
 ```bash
 npm install                 # 安装 three 等依赖；如镜像源不可用，加 --registry=https://registry.npmjs.org
-cp .env.example .env        # 可选：填入 LLM_API_KEY；不填就是离线模式
 npm start                   # node server.mjs，默认 http://127.0.0.1:8000/
 npm test                    # node --test tests/
 npm run balance             # node scripts/balance.mjs，数值平衡报告
@@ -48,8 +47,8 @@ URL 参数：`?mode=game`（默认）、`?mode=film`、`?mode=viewer`、`?seed=1
 ## 5. 目标目录结构
 
 ```text
-server.mjs                 静态服务和 /api/llm 代理（只用 node:http，零依赖）
-.env.example               LLM_BASE_URL / LLM_API_KEY / LLM_MODEL / PORT
+server.mjs                 静态服务与可选本机朗读
+.env.example               PORT / TTS_REFERENCE_DIR / TTS_PYTHON
 src/game/
   boot.js                  模式路由与游戏入口
   rng.js state.js sim.js   随机数、状态和每日推进（纯逻辑）
@@ -57,13 +56,12 @@ src/game/
   commands.js parser-offline.js
   events.js director.js npc.js memory.js
   effects.js cond.js       事件效果解释器、条件表达式解析（不用 eval）
-  digest.js                给 LLM 的状态摘要
+  digest.js                调试用的状态摘要
   solar-terms.js term-cards.js steward.js   节气历法、节气卡与寻迹规则、托管调度（10-JIEQI）
   intro.js tutorial.js ending.js demo.js
   visual-bridge.js         state → dayOf(b) / siteDay / env
   camera.js picking.js save.js audio.js
-  ai/llm.js ai/prompts.js ai/radio.js ai/talk.js ai/advisor.js ai/dress.js
-  ai/director-gen.js ai/chronicle.js ai/validate.js
+  ai/radio.js ai/talk.js ai/advisor.js ai/chronicle.js  # 本地行为（保留目录名）
   ui/*.js ui/game.css
   data/config.js           03 第 1、4、6–10、13 节的常量与公式参数
   data/packages.js trades.js policies.js climate.js weather-script.js
@@ -84,8 +82,7 @@ tmp/                       截图和临时文件，已写进 .gitignore
 ## 7. 禁止事项
 
 - 不要删除或大改 `timeline.js` 里的影片数据。
-- 不要让 LLM 输出的内容直接 `innerHTML`，一律先转义。
-- 不要在游戏循环里每帧调用 LLM。LLM 只在玩家发出对讲、对话、事件包装、导演生成和结局这些时机调用。
+- 不要恢复在线 AI 请求、供应商代理、模型配置入口或可能联网的浏览器语音识别。
 - 不要使用真实人物姓名。文档里的角色都是虚构的；学校领导和真实员工不能出现在游戏里。
 - 不要为了让测试变绿而删除或弱化测试。
 
@@ -93,7 +90,7 @@ tmp/                       截图和临时文件，已写进 .gitignore
 
 - 数值：以 `03-DATA.md` 为准。
 - 面向玩家的文字（事件、台词、结局、字幕）：以 `04-STORY.md` 为准。
-- 提示词、JSON 协议、离线解析：以 `05-AI-PROMPTS.md` 为准。
+- 本地对讲语料：参考 `05-AI-PROMPTS.md` 的离线部分；旧在线协议仅为历史设计。
 - 接口、文件划分、状态结构：以 `02-TECH.md` 为准。
 - `01-GDD.md` 只说明设计意图，和上面几份冲突时让位。
 
@@ -105,7 +102,7 @@ tmp/                       截图和临时文件，已写进 .gitignore
 - `docs/game/02-TECH.md`：技术架构和接口（怎么做）
 - `docs/game/03-DATA.md`：数值表（唯一数据源）
 - `docs/game/04-STORY.md`：角色、事件文本、结局字幕（唯一内容源）
-- `docs/game/05-AI-PROMPTS.md`：游戏内 LLM 提示词和 JSON 协议
+- `docs/game/05-AI-PROMPTS.md`：旧在线设计留档；本地对讲语料可参考
 - `docs/game/06-TASKS.md`：任务卡（你当前要做的那一张）
 - `docs/game/07-ASSETS.md`：美术、音频素材清单和文件命名（需要接入素材时读）
 - `docs/game/10-JIEQI.md`：节气卡、学科小挑战、寻迹解谜和托管（主题改造，新增内容以它为准）
