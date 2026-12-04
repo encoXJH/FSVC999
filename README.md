@@ -157,7 +157,7 @@ node scripts/pack.mjs            # 生成 dist/999days-v1.0.zip
 
 仓库地址：[encoXJH/FSVC999](https://github.com/encoXJH/FSVC999) · 当前游戏分支：[`FSVC-game`](https://github.com/encoXJH/FSVC999/tree/FSVC-game)
 
-本地独立版验证：`npm test` **302/302**、平衡 **10/10**；隔离浏览器禁止外网请求，从普通新局跑到第 876 天竣工，读档和纪念册正常。上述改动尚未提交或发布；自动验收不代替真人盲测和目标集显设备复核。
+本地独立版验证（2026-12-04）：`npm test` **302/302**、平衡 **10/10**（四策略各 100 种子）；影片与查看器模式可加载出图；三个通知音在浏览器里可加载、解码、播放。完整对局、读档和纪念册的浏览器验收记录在 `docs/game/PROGRESS.md`；自动验收不代替真人盲测和目标集显设备复核。
 
 ## 合规与致谢
 
