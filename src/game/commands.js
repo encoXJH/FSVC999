@@ -5,6 +5,7 @@ import { POLICIES, EMERGENCY } from './data/policies.js';
 import { changeAffinity } from './npc.js';
 import { TERM_SITE_ADDITIONS } from './data/term-consequences.js';
 import { noteRescue, noteSafetyRescue } from './term-consequences.js';
+import { canOrderConcrete, orderConcrete } from './concrete.js';
 
 const CREW_TRADES = ['earth', 'structure', 'finish'];
 const SPEAKERS = ['li', 'chen', 'fang', 'huang', 'zhou', 'zheng'];
@@ -18,6 +19,7 @@ const ACTION_FIELDS = Object.freeze({
   lock: ['op', 'pkg', 'trade', 'n'],
   unlock: ['op', 'pkg'],
   assign_crane: ['op', 'pkg', 'n'],
+  order_concrete: ['op'],
   set_policy: ['op', 'key', 'value'],
   emergency: ['op', 'key'],
   answer_event: ['op', 'option'],
@@ -74,6 +76,8 @@ function checkActionSchema(cmd, online) {
     case 'assign_crane':
       if (!hasOwn(PACKAGES, cmd.pkg)) return bad('bad_pkg', `没有 ${cmd.pkg} 这个工程包`);
       if (!isInt(cmd.n, 0, TRADES.crane.max)) return bad('bad_n', `指派的塔吊数必须是 0–${TRADES.crane.max} 的整数`);
+      break;
+    case 'order_concrete':
       break;
     case 'set_policy': {
       const def = hasOwn(POLICIES, cmd.key) ? POLICIES[cmd.key] : null;
@@ -160,6 +164,11 @@ export function validate(state, cmd) {
       if (!PACKAGES[cmd.pkg]) return { ok: false, code: 'bad_pkg', human: `没有 ${cmd.pkg} 这个工程包` };
       return { ok: true };
     }
+    case 'order_concrete': {
+      const check = canOrderConcrete(state);
+      if (!check.ok) return { ok: false, code: check.reason, human: check.reason === 'full' ? '在途的混凝土订单已经够多了，等进场再订' : '场地堆不下了，等用掉一些再订' };
+      return { ok: true };
+    }
     case 'set_policy': {
       const def = POLICIES[cmd.key];
       if (!def) return { ok: false, code: 'bad_policy', human: `没有 ${cmd.key} 这项政策` };
@@ -240,6 +249,11 @@ function apply(state, cmd, options = {}) {
       const want = Math.max(0, Math.min(cmd.n, total));
       state.packages[cmd.pkg].craneLock = want;
       return { ok: true, summary: want > 0 ? `${want} 台塔吊优先吊 ${PACKAGES[cmd.pkg].name}` : `${PACKAGES[cmd.pkg].name} 不再优先用塔吊` };
+    }
+    case 'order_concrete': {
+      const result = orderConcrete(state);
+      if (!result.ok) return { ok: false, code: result.reason, human: '现在订不了' };
+      return { ok: true, summary: `已订混凝土，第 ${result.at} 天进场` };
     }
     case 'set_policy': {
       state.policies[cmd.key] = cmd.value;

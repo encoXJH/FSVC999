@@ -19,6 +19,7 @@ function expand(short) {
     case 'set_policy': return { op, key: parts[1], value: parts[2] };
     case 'emergency': return { op, key: parts[1] };
     case 'answer_event': return { op, option: parts[1] };
+    case 'order_concrete': return { op };
     case 'camera': return { op, target: parts[1] };
     case 'speed': return { op, value: Number(parts[1]) };
     case 'lock': return { op, pkg: parts[1], trade: parts[2], n: Number(parts[3]) };
@@ -55,6 +56,8 @@ const CORPUS = [
   ['台风要来了，塔吊全部降臂', ['emergency typhoon_prep']],
   ['送点凉茶防暑', ['emergency heat_break']],
   ['基坑抽水', ['emergency pump']],
+  ['订混凝土', ['order_concrete']],
+  ['再进一批料', ['order_concrete']],
   ['回南天先除湿', ['emergency dehumid']],
   ['混凝土做好保温', ['emergency winter_cure']],
   ['选A', ['answer_event B'], 'E04'],

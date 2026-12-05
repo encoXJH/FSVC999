@@ -34,6 +34,16 @@ export const CHEN_PENALTY = 0.8;         // 老陈好感 ≤−30
 // 游戏不会因为玩家没指挥而停工，只是主动指挥的人快很多。
 export const DISPATCH_IDLE = 0.9;        // 未指派队伍的工作效率
 export const DISPATCH_IDLE_CRANE = 0.9;  // 未指派塔吊的效率（乘在塔吊系数上）
+// T24 混凝土：主体（ST）和网架（TR）施工要消耗混凝土，没库存就停工。
+// 下单不扣钱：钱仍按原来的材料费在施工时扣，这里只改"什么时候能干"。
+export const CONCRETE_ORDER_WU = 30;      // 每张订单的量（按工作量计）：实测每天用 5–11，约够 3–6 天
+export const CONCRETE_LEAD_DAYS = 2;      // 下单到进场的天数
+export const CONCRETE_MAX_ORDERS = 2;     // 同时在途的订单上限
+export const CONCRETE_STORAGE_WU = 180;   // 场地能堆的量（库存 + 在途）
+export const CONCRETE_RESERVE_WU = 60;    // 开工时仓库里的应急料
+export const CONCRETE_EMERGENCY_WU = 20;  // 没人下单、库存空了时的紧急采购：量小
+export const CONCRETE_EMERGENCY_COST = 5;  // 紧急采购每批的加急费（万）：不作为的人不会停工，只是多花钱
+export const POUR_RAIN_QUALITY = -10;     // 大雨及以上浇筑主体，当天计入的质量扣分（与冒雨施工同一档）
 
 // §5 政策（详见 policies.js）
 // §6 指标动态

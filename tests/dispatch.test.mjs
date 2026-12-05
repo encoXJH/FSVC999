@@ -10,6 +10,7 @@ import { execute } from '../src/game/commands.js';
 import { directWork, directWorkIfDue } from '../src/game/dispatch.js';
 import { listNeeds, packageNeed, idleResources } from '../src/game/needs.js';
 import { runBot } from './helpers/bot.mjs';
+import { CONCRETE_ORDER_WU, CONCRETE_RESERVE_WU } from '../src/game/data/config.js';
 
 // 基础阶段的两栋楼（P02、P03）：前置只要求场平完成，工作面上限 3 + 1。
 // P04 要教学主楼进入主体阶段、P05 要教学主楼主体过半，这里不满足，所以不放进场景。
@@ -321,4 +322,32 @@ test('调度面板：没有待办时显示空状态', (t) => {
   panel.update(allocate(s));
   assert.equal(root.querySelectorAll('.dispatch-need').length, 0);
   assert.match(root.querySelector('.dispatch-empty').textContent, /没有要派活/);
+});
+
+test('调度面板：显示混凝土库存，下单按钮回调；不能下单时禁用', (t) => {
+  const { root } = installDom(t);
+  const s = site(6);
+  const ordered = [];
+  const panel = createDispatchPanel(root, s, { onOrder: () => ordered.push(1) });
+  panel.update(allocate(s));
+  assert.match(root.querySelector('.dispatch-concrete-text').textContent, new RegExp(`混凝土：库存 ${CONCRETE_RESERVE_WU} · 还没开始用`));
+  assert.equal(root.querySelector('.dispatch-order').disabled, false);
+  root.querySelector('.dispatch-order').click();
+  assert.deepEqual(ordered, [1]);
+  // 下单后（在途 1 张）：显示在途，按钮仍可用（上限 2 张）
+  s.concrete.orders.push({ at: s.day + 2, amount: CONCRETE_ORDER_WU });
+  panel.update(allocate(s));
+  assert.match(root.querySelector('.dispatch-concrete-text').textContent, new RegExp(`在途 ${CONCRETE_ORDER_WU}`));
+  // 在途满 2 张：按钮禁用
+  s.concrete.orders.push({ at: s.day + 2, amount: CONCRETE_ORDER_WU });
+  panel.update(allocate(s));
+  assert.equal(root.querySelector('.dispatch-order').disabled, true);
+  // 用过料之后显示"够用几天"：库存 60、昨天用 20 → 3 天
+  s.concrete.lastUse = 20;
+  panel.update(allocate(s));
+  assert.match(root.querySelector('.dispatch-concrete-text').textContent, /够用 3 天/);
+  // 库存用完：显示"已用完"
+  s.concrete.stock = 0;
+  panel.update(allocate(s));
+  assert.match(root.querySelector('.dispatch-concrete-text').textContent, /已用完/);
 });

@@ -57,7 +57,8 @@ import { ERROR_TEXT, FILM_TEXT } from './data/text.js';
 import { createDemo, DEMO_CHAPTERS } from './demo.js';
 import { ECHO_CHAPTER, ECHO_SCENE, ECHO_SHOTS, ECHO_TEXT, ECHO_TRIAL } from './data/echo-trial.js';
 import { ACCEPTANCE_TEXT } from './data/acceptance-text.js';
-import { PROGRESS_WITHHOLD_BELOW } from './data/config.js';
+import { DISPATCH_TEXT as SCHEDULE_TEXT } from './data/dispatch-text.js';
+import { PROGRESS_WITHHOLD_BELOW, CONCRETE_LEAD_DAYS } from './data/config.js';
 import { echoTrialFinished, echoTrialChoice, echoTrialExcerpt } from './echo-trial.js';
 import { createEchoSiteView } from './echo-site-view.js';
 import { taskFor, faultyTools } from './term-tasks.js';
@@ -67,6 +68,7 @@ import { phaseWu, packageWu } from './effects.js';
 import { missingWorkTrade } from './alloc.js';
 import { COMPACT_PANEL_TEXT, DISPATCH_TEXT, SITE_GUIDANCE, START_TEXT, STEWARD_TEXT } from './data/text.js';
 
+const fill = (template, values) => String(template).replace(/\{(\w+)\}/g, (_, key) => values[key] ?? '');
 const entry = resolveEntry(location.search, performance.getEntriesByType('navigation')[0]?.type);
 const q = entry.params;
 if (entry.nextSearch !== null) {
@@ -708,6 +710,19 @@ async function startGame() {
       if (r.ok) { tutorialCheck(state); saveNow(); }
       dispatchPanel.update(allocate(state));
     },
+    onPriority(pkgId, level) {
+      const r = execute(state, { op: 'set_priority', pkg: pkgId, level });
+      toast.show(r.ok ? r.summary : r.human);
+      if (r.ok) saveNow();
+      dispatchPanel.update(allocate(state));
+    },
+    onOrder() {
+      const r = execute(state, { op: 'order_concrete' });
+      if (r.ok) radio.addLine('system', fill(SCHEDULE_TEXT.concrete.ordered, { day: state.day + CONCRETE_LEAD_DAYS }));
+      toast.show(r.ok ? r.summary : r.human);
+      if (r.ok) saveNow();
+      dispatchPanel.update(allocate(state));
+    },
   });
 
   const compactPanels = addCompactPanelControls(gameUi, hudMain);
@@ -845,6 +860,7 @@ async function startGame() {
   let consequenceResume = null;
   let echoArriving = false, echoFocused = null;
   let progressWithheld = false;   // 上一次进度款是否被扣发，用来只在状态变化时播报
+  let concreteShortSaid = false, rainPourSaid = false;   // 缺料和大雨浇筑各只提醒一次
   const consequenceCard = createConsequenceCard(gameUi, {
     onContinue(output) { showNextConsequence(output); },
     onRemedy(output, remedy) {
@@ -1477,6 +1493,17 @@ async function startGame() {
           // 预警音是柔和的双音（−17 LUFS），按原音量 0.65 播放会被紧张音乐盖住，改为与其他通知音同档
           else if (output.type === 'accident' || output.type === 'weatherWarn') audio.play('sfx_alarm.mp3', 'sfx', 1);
           if (output.type === 'notice' && output.text) radio.addLine('system', output.text, { typewriter: true });
+          // 混凝土：进场、缺料、紧急采购、大雨浇筑各播报一次
+          if (output.type === 'concreteArrived') radio.addLine('system', fill(SCHEDULE_TEXT.concrete.arrived, { n: Math.round(output.amount) }));
+          if (output.type === 'concreteShort' && !concreteShortSaid) {
+            concreteShortSaid = true;
+            radio.addLine('system', fill(SCHEDULE_TEXT.concrete.short, { pkg: PACKAGES[output.pkg].name }), { typewriter: true });
+          }
+          if (output.type === 'concreteEmergency') radio.addLine('system', fill(SCHEDULE_TEXT.concrete.emergency, { cost: output.cost }), { typewriter: true });
+          if (output.type === 'rainPour' && !rainPourSaid) {
+            rainPourSaid = true;
+            radio.addLine('li', SCHEDULE_TEXT.concrete.rainPour, { typewriter: true });
+          }
           if (output.type === 'payment' && output.amount > 0) {
             // 信任低到建设方扣款时明确告诉玩家原因；恢复时也说一声（各只说一次）
             const held = state.metrics.trust < PROGRESS_WITHHOLD_BELOW;

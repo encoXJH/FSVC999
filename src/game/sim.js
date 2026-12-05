@@ -5,7 +5,7 @@ import { weatherFor, forecast, typhoonWarn } from './weather.js';
 import { PACKAGES, PHASES, ACCEPT_WAIT } from './data/packages.js';
 import { phaseWu } from './effects.js';
 import { WEATHER } from './data/climate.js';
-import { WORK_SCALE, MORALE_BASE, MORALE_RANGE, SHIFT_MULT, EXCELLENT_MULT, DISPATCH_IDLE, DISPATCH_IDLE_CRANE, MORALE_PULL, MORALE_ANCHOR, SAFETY_PULL, QUALITY_BASE, QUALITY_NOISE, ACC_BASE, ACC_CREW_DIV, ACC_SAFETY_DIV, ACC_SAFETY_MID, SEVERE_RATE, MAJOR_RATE, MAJOR_UNSAFE_RATE, MAJOR_UNSAFE_BELOW, MAJOR_SAFE_MIN, FAIL_MAJOR, ZHOU_BONUS, ZHOU_PENALTY, ACC_LIGHT, ACC_SEVERE, ACC_MAJOR, PRICE, KEY_DAYS, HARD_CAP } from './data/config.js';
+import { WORK_SCALE, MORALE_BASE, MORALE_RANGE, SHIFT_MULT, EXCELLENT_MULT, DISPATCH_IDLE, DISPATCH_IDLE_CRANE, POUR_RAIN_QUALITY, CONCRETE_EMERGENCY_COST, MORALE_PULL, MORALE_ANCHOR, SAFETY_PULL, QUALITY_BASE, QUALITY_NOISE, ACC_BASE, ACC_CREW_DIV, ACC_SAFETY_DIV, ACC_SAFETY_MID, SEVERE_RATE, MAJOR_RATE, MAJOR_UNSAFE_RATE, MAJOR_UNSAFE_BELOW, MAJOR_SAFE_MIN, FAIL_MAJOR, ZHOU_BONUS, ZHOU_PENALTY, ACC_LIGHT, ACC_SEVERE, ACC_MAJOR, PRICE, KEY_DAYS, HARD_CAP } from './data/config.js';
 import { allocate, canWork, craneCoeff, phaseTrades } from './alloc.js';
 import { dailyCost, applyDailyCost, materialCost, progressPayment, checkCashFail } from './economy.js';
 import { checkM1, checkM2, checkM3, checkM4, applyLateTrust } from './milestones.js';
@@ -16,6 +16,7 @@ import { EVENTS } from './data/events.js';
 // 事件系统（T09）和导演（T11 替换桩函数）
 import { check as eventsCheckImpl, fireAccidentEvent, enqueue as enqueueEvent } from './events.js';
 import { acceptanceTick } from './acceptance.js';
+import { needsConcrete, useConcrete, arriveConcrete, ensureEmergency, concreteState } from './concrete.js';
 import { ACCEPTANCE_TEXT } from './data/acceptance-text.js';
 import { directorTick } from './director.js';
 import { passiveTermLine } from './term-cards.js';
@@ -151,11 +152,21 @@ function produce(state, assignments, mods, rng) {
     prod *= mods.prodPkgMult[pkgId] || 1;
     if (phase === 'FA' && state.weather.today.type === 'humid' && state.emergency.dehumid) prod *= 0.7;
 
-    // 累计进度
+    // 累计进度。主体和网架要混凝土：没库存就停工，库存只够一部分就干到用完为止。
     const wu = phaseWu(state, pkgId, phase);
     const before = pkg.prog;
-    pkg.prog = Math.min(wu, pkg.prog + prod);
+    let gain = Math.min(wu - before, prod);
+    let short = false;
+    if (needsConcrete(phase)) {
+      const used = useConcrete(state, Math.max(0, gain));
+      if (used < gain - 1e-9) short = true;
+      gain = used;
+    }
+    pkg.prog = before + Math.max(0, gain);
     const actualProd = Math.max(0, pkg.prog - before);
+    if (short) outputs.push({ type: 'concreteShort', pkg: pkgId, phase });
+    // 大雨及以上实际浇筑了主体或网架：界面据此提醒一次
+    if (actualProd > 0 && needsConcrete(phase) && weather.env.rain >= 1) outputs.push({ type: 'rainPour', pkg: pkgId, wu: actualProd });
     if (actualProd > 0 && !pkg.startDay) pkg.startDay = state.day;
     pkg.wuDone += actualProd;
     state.stats.wuDone += actualProd;
@@ -173,6 +184,8 @@ function produce(state, assignments, mods, rng) {
     if (phase === 'FA' && state.flags.apprentice) q += 4;
     if (state.flags.bribe_taken && ['P02', 'P03', 'P04', 'P05', 'P06', 'P07'].includes(pkgId) && phase === 'ST') q -= 6;
     if (phase === 'FA' && state.weather.today.type === 'humid' && !state.emergency.dehumid) q -= 10;
+    // 大雨及以上浇筑主体或网架：当天计入的质量扣分（T24 混凝土）
+    if (needsConcrete(phase) && weather.env.rain >= 1) q += POUR_RAIN_QUALITY;
     if (phase === 'ST' && state.weather.today.type === 'cold') {
       const protectedPour = actualProd > 0 && coldPour(state, pkgId, outputs);
       if (!protectedPour && !state.emergency.winterCure) q -= 4;
@@ -356,8 +369,11 @@ export function stepDay(state) {
   const warn = typhoonWarn(state.seed, state.day, state.weatherOverride);
   if (warn) outputs.push(warn);
 
-  // 2. 队伍和塔吊到达
+  // 2. 队伍和塔吊到达；混凝土订单到期进场，并清零昨天的用量（界面用它算"还能用几天"）
   arrivals(state);
+  concreteState(state).lastUse = 0;
+  const concreteArrived = arriveConcrete(state);
+  if (concreteArrived > 0) outputs.push({ type: 'concreteArrived', amount: concreteArrived });
 
   // 3. 剧本事件（T09 实现）
   outputs.push(...eventsCheck(state));
@@ -374,6 +390,13 @@ export function stepDay(state) {
 
   // 6. 生产
   outputs.push(...produce(state, assignments, mods, rng));
+  // 库存用完又没有在途订单：自动紧急采购（到货更慢、量更少）。保证没人下单也不会永久停工。
+  if (ensureEmergency(state)) {
+    // 加急费走事件支出，和其他应急费用同一类
+    state.cash -= CONCRETE_EMERGENCY_COST;
+    state.spent.event += CONCRETE_EMERGENCY_COST;
+    outputs.push({ type: 'concreteEmergency', cost: CONCRETE_EMERGENCY_COST });
+  }
 
   // 7. 天气灾害与事故；节气后果以实际生产的工作面为准
   const termOutputs = termConsequenceTick(state, rng, assignments);

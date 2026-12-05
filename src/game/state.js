@@ -4,7 +4,7 @@ import { createRng } from './rng.js';
 import { PACKAGES } from './data/packages.js';
 import { TRADES } from './data/trades.js';
 import { POLICIES } from './data/policies.js';
-import { INIT, START_DATE, PREPAY_RATE, PRICE } from './data/config.js';
+import { INIT, START_DATE, PREPAY_RATE, PRICE, CONCRETE_RESERVE_WU } from './data/config.js';
 
 export function createState(seed = 20230301, playerName = '林经理') {
   // 合同额 = Σ(各包各阶段 WU × 单价)
@@ -51,6 +51,8 @@ export function createState(seed = 20230301, playerName = '林经理') {
     crews, cranes: { n: 0, incoming: [] },
     policies,
     emergency: { typhoonPrepFor: null, heatUntil: 0, pumpUntil: 0, dehumid: false, winterCure: false },
+    // 混凝土库存与在途订单（T24）；旧存档没有时由 concrete.js 补齐
+    concrete: { stock: CONCRETE_RESERVE_WU, orders: [] },
     packages,
     metrics: { morale: INIT.morale, safety: INIT.safety, trust: INIT.trust, quality: 80, qualityAdj: 0 },
     acc: { moraleSum: 0, days: 0 },

@@ -5,6 +5,7 @@ import { TRADES } from './data/trades.js';
 import { DISPATCH_MILESTONES as PLAN } from './data/dispatch-plan.js';
 import { execute } from './commands.js';
 import { directWorkIfDue } from './dispatch.js';
+import { canOrderConcrete, concreteStatus } from './concrete.js';
 import { MANAGER_DECISIONS } from './data/manager-decisions.js';
 import { isManagerDecision } from './manager-decision.js';
 
@@ -62,6 +63,12 @@ export function stewardTick(state) {
   if (!craneNeeded && state.cranes.n > 0) run({ op: 'return_crane', n: state.cranes.n });
   if (!structureNeeded && state.crews.structure.n > 0) run({ op: 'dismiss', trade: 'structure', n: state.crews.structure.n });
   if (!finishNeeded && state.crews.finish.n > 0) run({ op: 'dismiss', trade: 'finish', n: state.crews.finish.n });
+
+  // 混凝土（T24）：库存只够一天或更少、且还能下单时补一张
+  const concrete = concreteStatus(state);
+  if (concrete.daysLeft !== null && concrete.daysLeft < 2 && canOrderConcrete(state).ok) {
+    run({ op: 'order_concrete' });
+  }
 
   // 工地调度（T24）：李工也负责把队伍和塔吊指派到工作面，每 10 天重排一次
   if (directWorkIfDue(state) > 0) done.push('队伍和塔吊已重新排到各工作面');

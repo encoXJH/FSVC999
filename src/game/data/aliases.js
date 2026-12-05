@@ -80,5 +80,8 @@ export const EMERGENCY_WORDS = Object.freeze({
   '保温': 'winter_cure',
 });
 
+// 混凝土订单（T24）。解析前会把中文数字转成阿拉伯数字（"一批" → "1批"），所以用正则而不是固定词。
+export const CONCRETE_PATTERN = /混凝土|订料|进料|浇筑|进\d*批/;
+
 // 否定词
 export const NEGATION_WORDS = ['别', '不要', '停止', '取消'];

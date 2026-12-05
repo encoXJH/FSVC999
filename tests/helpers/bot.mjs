@@ -6,6 +6,7 @@ import { TRADES } from '../../src/game/data/trades.js';
 import { POLICIES } from '../../src/game/data/policies.js';
 import { execute } from '../../src/game/commands.js';
 import { directWorkIfDue } from '../../src/game/dispatch.js';
+import { canOrderConcrete, concreteStatus } from '../../src/game/concrete.js';
 import { getActiveEvent, applyChoice, eventById } from '../../src/game/events.js';
 import { rescueForTerm, rescueTransplant } from '../../src/game/term-consequences.js';
 import { computeScore, ending, finalSettlement, earlyLateBonus } from '../../src/game/scoring.js';
@@ -81,6 +82,14 @@ function respondToConsequences(state, outputs, strategy) {
 
 // 工地调度（T24）：会指挥的玩家用规则层的指派逻辑（与托管同一套），每 10 天重排一次。
 function direct(state) { directWorkIfDue(state); }
+// 混凝土：库存只够一天或更少、且还能下单时补一张。passive 和 random 不下单（靠紧急采购）。
+function reorder(state) {
+  if (strategyNoOrder(state)) return;
+  const c = concreteStatus(state);
+  if (c.daysLeft !== null && c.daysLeft < 2 && canOrderConcrete(state).ok) execute(state, { op: 'order_concrete' });
+}
+let currentStrategy = 'balanced';
+function strategyNoOrder() { return currentStrategy === 'passive' || currentStrategy === 'random'; }
 
 function balanced(state) {
   const structureNeeded = hasActivePhase(state, ['FD', 'ST', 'TR']);
@@ -166,7 +175,9 @@ export function runBot(strategy, seed, maxDays = 1199, hooks = {}) {
     else if (strategy === 'passive') balanced(state);
     else randomCommands(state);
     // passive 是"从不指派"的对照：经营与 balanced 相同，只是不亲自指挥
+    currentStrategy = strategy;
     if (strategy !== 'passive' && strategy !== 'random') direct(state);
+    reorder(state);
     const outputs = stepDay(state);
     respondToConsequences(state, outputs, strategy);
     hooks.beforeEvents?.(state);

@@ -1215,3 +1215,12 @@
 .dispatch-step:disabled { opacity: .35; cursor: default; }
 .dispatch-value { min-width: 22px; text-align: center; font: 14px var(--mono); color: var(--gold); }
 @media (max-width: 700px) { #dispatch-panel { left: 12px; right: 12px; width: auto; max-height: 46vh; bottom: auto; } }
+/* 混凝土（T24）：库存条 + 下单按钮 */
+.dispatch-concrete { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.dispatch-concrete-text { flex: 1; min-width: 0; font-size: 12px; color: var(--text-dim); }
+.dispatch-order { padding: 5px 12px; border: 1px solid var(--gold); background: var(--gold); color: #19120a; font: 700 13px var(--serif); cursor: pointer; white-space: nowrap; }
+.dispatch-order:hover, .dispatch-order:focus-visible { outline: 2px solid var(--gold-dim); outline-offset: 2px; }
+.dispatch-order:disabled { background: none; color: var(--text-dim); border-color: var(--border); cursor: default; outline: none; }
+
+.dispatch-pause { margin: 4px 0 6px; padding: 4px 10px; border: 1px solid var(--border); background: none; color: var(--text); font: 12px var(--serif); cursor: pointer; }
+.dispatch-pause:hover, .dispatch-pause:focus-visible { border-color: var(--gold); outline: none; }

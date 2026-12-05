@@ -7,6 +7,8 @@ import { phaseWu } from '../effects.js';
 import { DISPATCH_TEXT as T } from '../data/dispatch-text.js';
 import { listNeeds, idleResources } from '../needs.js';
 import { phaseTrades } from '../alloc.js';
+import { concreteStatus } from '../concrete.js';
+import { CONCRETE_LEAD_DAYS, CONCRETE_MAX_ORDERS } from '../data/config.js';
 
 const CREW_TRADES = ['earth', 'structure', 'finish'];
 const LOCK_MAX = 5;   // commands.js 对单条指派的上限
@@ -19,7 +21,7 @@ function el(tag, className, text) {
   return node;
 }
 
-export function createDispatchPanel(root, state, { onLocate, onAssign, onClose } = {}) {
+export function createDispatchPanel(root, state, { onLocate, onAssign, onOrder, onPriority, onClose } = {}) {
   const panel = el('div', 'dispatch-panel');
   panel.id = 'dispatch-panel';
   // 收起后只留一个按钮；点楼或点按钮都能打开
@@ -35,8 +37,15 @@ export function createDispatchPanel(root, state, { onLocate, onAssign, onClose }
   close.addEventListener('click', () => { openPkg = null; setOpen(false); onClose?.(); });
   head.append(title, close);
   const todo = el('div', 'dispatch-todo');
+  // 混凝土：库存、在途、还能用几天，下单按钮
+  const concrete = el('div', 'dispatch-concrete');
+  const concreteText = el('div', 'dispatch-concrete-text');
+  const order = el('button', 'dispatch-order', T.concrete.order);
+  order.type = 'button';
+  order.addEventListener('click', () => onOrder?.());
+  concrete.append(concreteText, order);
   const body = el('div', 'dispatch-body');
-  panel.append(head, todo, body);
+  panel.append(head, todo, concrete, body);
   root.appendChild(panel);
 
   let openPkg = null;
@@ -79,7 +88,12 @@ export function createDispatchPanel(root, state, { onLocate, onAssign, onClose }
       : `${T.panel.phase}：${PHASES[phaseId]?.name || phaseId} ${Math.round(pkg.prog / (phaseWu(state, openPkg, phaseId) || 1) * 100)}%`;
     const idle = idleResources(state, assignments);
     const slot = assignments?.[openPkg] || {};
-    body.append(el('div', 'dispatch-pkg', def.name), el('div', 'dispatch-phase', phaseText),
+    const paused = pkg.priority === 'paused';
+    const pauseBtn = el('button', 'dispatch-pause', paused ? T.panel.resume : T.panel.pause);
+    pauseBtn.type = 'button';
+    pauseBtn.title = T.panel.pauseHint;
+    pauseBtn.addEventListener('click', () => onPriority?.(openPkg, paused ? 'normal' : 'paused'));
+    body.append(el('div', 'dispatch-pkg', def.name), el('div', 'dispatch-phase', phaseText), pauseBtn,
       el('p', 'dispatch-hint', fill(T.panel.hint, { idle: Math.round(DISPATCH_IDLE * 100) })));
 
     // 队伍：每个工种一行。只列这一阶段用得上的工种（室外阶段两种都可以）。
@@ -106,11 +120,21 @@ export function createDispatchPanel(root, state, { onLocate, onAssign, onClose }
     const needs = assignments ? listNeeds(state, assignments) : [];
     const idle = assignments ? idleResources(state, assignments) : null;
     // 内容没变就不重画，避免打断点击
-    const key = JSON.stringify([needs.map((n) => [n.id, n.level, n.text, n.fix]), openPkg,
+    const cs0 = concreteStatus(state);
+    const key = JSON.stringify([needs.map((n) => [n.id, n.level, n.text, n.fix]), [Math.round(cs0.stock), cs0.inTransit, cs0.daysLeft, cs0.canOrder], openPkg,
       openPkg ? CREW_TRADES.map((t) => state.packages[openPkg].locks?.[t] || 0).concat(state.packages[openPkg].craneLock || 0) : null,
-      idle, openPkg ? [state.packages[openPkg].phaseIdx, Math.round(state.packages[openPkg].prog), state.packages[openPkg].wait] : null]);
+      idle, openPkg ? [state.packages[openPkg].phaseIdx, Math.round(state.packages[openPkg].prog), state.packages[openPkg].wait, state.packages[openPkg].priority] : null]);
     if (key === lastKey) return;
     lastKey = key;
+
+    // 混凝土状态：库存、在途、够用几天；不能下单时按钮禁用并说明原因
+    const cs = concreteStatus(state);
+    const parts = [fill(T.concrete.stock, { n: Math.round(cs.stock) })];
+    if (cs.inTransit > 0) parts.push(fill(T.concrete.inTransit, { n: Math.round(cs.inTransit) }));
+    parts.push(cs.stock <= 0 ? T.concrete.empty : cs.daysLeft === null ? T.concrete.daysUnknown : fill(T.concrete.daysLeft, { n: cs.daysLeft }));
+    concreteText.textContent = `${T.concrete.title}：${parts.join(' · ')}`;
+    order.disabled = !cs.canOrder;
+    order.title = cs.canOrder ? fill(T.concrete.orderHint, { days: CONCRETE_LEAD_DAYS }) : (cs.orders.length >= CONCRETE_MAX_ORDERS ? T.concrete.full : T.concrete.storage);
 
     todo.replaceChildren();
     if (!needs.length) todo.appendChild(el('div', 'dispatch-empty', T.empty));

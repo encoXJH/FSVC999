@@ -1,6 +1,6 @@
 // src/game/parser-offline.js — 离线自然语言解析器
 // 05-AI-PROMPTS §6.1 算法：规范化 → 分句 → 识别动词 → 匹配别名 → 识别否定词
-import { PKG_ALIASES, GROUP_ALIASES, TRADE_ALIASES, NUM_WORDS, ACTION_WORDS, POLICY_WORDS, EMERGENCY_WORDS, NEGATION_WORDS } from './data/aliases.js';
+import { PKG_ALIASES, GROUP_ALIASES, TRADE_ALIASES, NUM_WORDS, ACTION_WORDS, POLICY_WORDS, EMERGENCY_WORDS, CONCRETE_PATTERN, NEGATION_WORDS } from './data/aliases.js';
 import { getActiveEvent, eventById } from './events.js';
 
 // 规范化：转半角、去空格和语气词、中文数字转阿拉伯数字
@@ -231,6 +231,12 @@ export function parseOffline(text, state) {
       emergencyFound = true;
     }
     if (emergencyFound) continue;
+
+    // 2b. 订混凝土（T24）。放在应急措施之后："混凝土做好保温"先被保温匹配走，不会被订料截走。
+    if (CONCRETE_PATTERN.test(s)) {
+      actions.push({ op: 'order_concrete' });
+      continue;
+    }
 
     // 3. 政策（含否定词）
     let policyFound = false;

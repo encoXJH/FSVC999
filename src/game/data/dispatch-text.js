@@ -24,7 +24,29 @@ export const DISPATCH_TEXT = Object.freeze({
     done: '已完工',
     waiting: '等验收 {n} 天',
     phase: '当前阶段',
+    pause: '暂停这栋楼',
+    resume: '恢复施工',
+    pauseHint: '暂停期间这栋楼不施工。大雨天浇筑主体会扣质量，可以暂停几天等雨停。',
   }),
   // 楼顶气泡
   bubble: Object.freeze({ empty: '缺人', short: '缺塔吊', idle: '未指派' }),
+  // 混凝土（T24）
+  concrete: Object.freeze({
+    title: '混凝土',
+    stock: '库存 {n}',
+    inTransit: '在途 {n}',
+    daysLeft: '够用 {n} 天',
+    daysUnknown: '还没开始用',
+    empty: '已用完',
+    order: '订一批',
+    orderHint: '下单不扣钱，{days} 天后进场；用掉时按材料费扣',
+    full: '在途订单已满',
+    storage: '场地堆不下了',
+    ordered: '已订一批，第 {day} 天进场。',
+    // 对讲播报
+    arrived: '混凝土进场 {n}。',
+    short: '{pkg}没混凝土了，先停工。',
+    emergency: '库存空了，已自动紧急采购一批，加急费 {cost} 万。下单提前备料可以省下这笔钱。',
+    rainPour: '大雨天浇筑，主体质量要打折。能等就等雨停，或先暂停这栋楼。',
+  }),
 });
