@@ -248,10 +248,11 @@ test('托管默认关闭；打开后只通过指令招退队伍，同种子结�
   assert.deepEqual(stewardTick(state), []);
   setSteward(state, true);
   const first = stewardTick(state);
-  assert.equal(first.length, 1);
+  // 第 1 天只有招土方队这一条经营指令；指派要等有可施工的包才有
+  assert.equal(first.filter((line) => !/排到各工作面/.test(line)).length, 1);
   assert.match(first[0], /土方队 ×4/);
   assert.equal(state.crews.earth.incoming.reduce((sum, batch) => sum + batch.n, 0), 4);
-  assert.deepEqual(stewardTick(state), [], '同一天不重复招募');
+  assert.deepEqual(stewardTick(state), [], '同一天不重复招募，也不重复指派');
 });
 
 function runSteward(seed) {
@@ -273,12 +274,15 @@ function runSteward(seed) {
 }
 
 test('只答节气卡、排工全交给托管，也能在合同期内竣工', () => {
+  // 竣工日之前到期的节气卡必须都答过；竣工提前时，排在竣工之后的卡不再出现
+  const dueBefore = (day) => Object.values(QUIZ_EVENTS).filter((event) => event.trigger.day && event.trigger.day < day).length;
   for (const seed of [1, 2, 3]) {
     const state = runSteward(seed);
+    const finishDay = state.milestones.M4.day;
     assert.equal(state.milestones.M4.done, true, `seed ${seed} 未竣工`);
-    assert.ok(state.milestones.M4.day <= DEADLINE, `seed ${seed} 第 ${state.milestones.M4.day} 天竣工`);
-    assert.equal(state.terms.answered, 24, `seed ${seed} 答了 ${state.terms.answered} 张卡`);
-    assert.equal(state.terms.correct, 24);
+    assert.ok(finishDay <= DEADLINE, `seed ${seed} 第 ${finishDay} 天竣工`);
+    assert.equal(state.terms.answered, dueBefore(finishDay), `seed ${seed} 答了 ${state.terms.answered} 张卡`);
+    assert.equal(state.terms.correct, state.terms.answered);
   }
   const again = runSteward(2);
   assert.equal(JSON.stringify(again), JSON.stringify(runSteward(2)), '同种子同操作结果一致');

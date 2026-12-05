@@ -30,6 +30,10 @@ export const CRANE_BASE = 0.3;           // 塔吊不足时效率下限
 export const CRANE_RANGE = 0.7;          // C = 0.3 + 0.7 * min(1, got/need)
 export const CHEN_BONUS = 1.1;           // 老陈好感 ≥60
 export const CHEN_PENALTY = 0.8;         // 老陈好感 ≤−30
+// T24 工地调度：玩家亲自指派的队伍和塔吊满效率；没人指派、自己找活的只有这个比例。
+// 游戏不会因为玩家没指挥而停工，只是主动指挥的人快很多。
+export const DISPATCH_IDLE = 0.9;        // 未指派队伍的工作效率
+export const DISPATCH_IDLE_CRANE = 0.9;  // 未指派塔吊的效率（乘在塔吊系数上）
 
 // §5 政策（详见 policies.js）
 // §6 指标动态
@@ -137,7 +141,8 @@ export const AI_EVENT_LIMITS = Object.freeze({
 
 // §14 平衡目标（T16 用）
 export const BALANCE_GOALS = Object.freeze({
-  balanced: { finish: [900, 960], profit: [0.03, 0.10], minCash: -5000, score: [700, 850] },
+  // T24：会指派的稳健玩法比旧规则快约 20 天，竣工日下限相应放宽
+  balanced: { finish: [880, 960], profit: [0.03, 0.10], minCash: -5000, score: [700, 850] },
   rush: { finish: [720, 820], profit: [-0.05, 0.05], avgAccidents: 2 },
   cautious: { finish: [1000, 1080], profit: [0.05, 0.12] },
   // T22：乱选要付代价。随机玩法不再要求 90% 通关，而是要求大多数种子失败，且失败必须来自选择而非崩溃。

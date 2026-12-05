@@ -47,8 +47,11 @@ export function missingWorkTrade(state) {
 
 // 分配队伍和塔吊
 // 返回 { assignments: { pkgId: { earth: n, structure: n, finish: n, cranes: n } } }
+// 每栋楼另外记下玩家亲自指派了多少（directed）和自己找活的有多少（idle），
+// 生产环节据此算效率：directed 满效率，idle 只有 DISPATCH_IDLE。
 export function allocate(state) {
   const assignments = {};
+  const blank = () => ({ earth: 0, structure: 0, finish: 0, cranes: 0, directed: 0, idle: 0, cranesDirected: 0, cranesIdle: 0 });
   // 可用资源
   const available = {
     earth: state.crews.earth.n,
@@ -62,7 +65,7 @@ export function allocate(state) {
     .filter((id) => canWork(state, id))
     .sort((a, b) => (PRIORITY_ORDER[state.packages[a].priority] - PRIORITY_ORDER[state.packages[b].priority]) || a.localeCompare(b));
 
-  // 先满足 locks
+  // 先满足玩家指派（locks）
   for (const id of workable) {
     const pkg = state.packages[id];
     const def = PACKAGES[id];
@@ -72,15 +75,16 @@ export function allocate(state) {
     for (const trade of trades) {
       const locked = Math.min(pkg.locks[trade] || 0, available[trade] || 0, capLeft);
       if (locked > 0) {
-        assignments[id] = assignments[id] || { earth: 0, structure: 0, finish: 0, cranes: 0 };
-        assignments[id][trade] += locked;
+        const slot = assignments[id] || (assignments[id] = blank());
+        slot[trade] += locked;
+        slot.directed += locked;
         available[trade] -= locked;
         capLeft -= locked;
       }
     }
   }
 
-  // 轮询分配剩余队伍（直到工作面上限）
+  // 轮询分配剩余队伍（直到工作面上限）：这些是没人指派、自己找活的
   for (const id of workable) {
     const pkg = state.packages[id];
     const def = PACKAGES[id];
@@ -91,27 +95,40 @@ export function allocate(state) {
     for (const trade of trades) {
       const want = Math.min(capLeft, available[trade] || 0);
       if (want > 0) {
-        assignments[id] = assignments[id] || { earth: 0, structure: 0, finish: 0, cranes: 0 };
-        assignments[id][trade] += want;
+        const slot = assignments[id] || (assignments[id] = blank());
+        slot[trade] += want;
+        slot.idle += want;
         available[trade] -= want;
         capLeft -= want;
       }
     }
   }
 
-  // 塔吊分配：只给 ST 阶段，按同样顺序，每个包分到需求数为止
-  for (const id of workable) {
-    const pkg = state.packages[id];
+  // 塔吊分配：只给 ST/TR 阶段。先满足玩家指派的（pkg.craneLock），再按同样顺序分到需求数为止。
+  const craneNeed = (id) => {
     const def = PACKAGES[id];
-    const phase = def.phases[pkg.phaseIdx];
-    if (phase !== 'ST' && phase !== 'TR') continue;
-    if (!PHASES[phase]?.crane) continue;
-    const need = def.craneNeed || 0;
+    const phase = def.phases[state.packages[id].phaseIdx];
+    return (phase === 'ST' || phase === 'TR') && PHASES[phase]?.crane ? def.craneNeed || 0 : 0;
+  };
+  for (const id of workable) {
+    const need = craneNeed(id);
     if (need === 0) continue;
-    const got = Math.min(need, cranesLeft);
+    const want = Math.min(need, state.packages[id].craneLock || 0, cranesLeft);
+    if (want > 0) {
+      const slot = assignments[id] || (assignments[id] = blank());
+      slot.cranes += want;
+      slot.cranesDirected += want;
+      cranesLeft -= want;
+    }
+  }
+  for (const id of workable) {
+    const need = craneNeed(id);
+    if (need === 0) continue;
+    const slot = assignments[id] || (assignments[id] = blank());
+    const got = Math.min(need - slot.cranes, cranesLeft);
     if (got > 0) {
-      assignments[id] = assignments[id] || { earth: 0, structure: 0, finish: 0, cranes: 0 };
-      assignments[id].cranes = got;
+      slot.cranes += got;
+      slot.cranesIdle += got;
       cranesLeft -= got;
     }
   }

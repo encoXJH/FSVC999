@@ -5,7 +5,7 @@ import { weatherFor, forecast, typhoonWarn } from './weather.js';
 import { PACKAGES, PHASES, ACCEPT_WAIT } from './data/packages.js';
 import { phaseWu } from './effects.js';
 import { WEATHER } from './data/climate.js';
-import { WORK_SCALE, MORALE_BASE, MORALE_RANGE, SHIFT_MULT, EXCELLENT_MULT, MORALE_PULL, MORALE_ANCHOR, SAFETY_PULL, QUALITY_BASE, QUALITY_NOISE, ACC_BASE, ACC_CREW_DIV, ACC_SAFETY_DIV, ACC_SAFETY_MID, SEVERE_RATE, MAJOR_RATE, MAJOR_UNSAFE_RATE, MAJOR_UNSAFE_BELOW, MAJOR_SAFE_MIN, FAIL_MAJOR, ZHOU_BONUS, ZHOU_PENALTY, ACC_LIGHT, ACC_SEVERE, ACC_MAJOR, PRICE, KEY_DAYS, HARD_CAP } from './data/config.js';
+import { WORK_SCALE, MORALE_BASE, MORALE_RANGE, SHIFT_MULT, EXCELLENT_MULT, DISPATCH_IDLE, DISPATCH_IDLE_CRANE, MORALE_PULL, MORALE_ANCHOR, SAFETY_PULL, QUALITY_BASE, QUALITY_NOISE, ACC_BASE, ACC_CREW_DIV, ACC_SAFETY_DIV, ACC_SAFETY_MID, SEVERE_RATE, MAJOR_RATE, MAJOR_UNSAFE_RATE, MAJOR_UNSAFE_BELOW, MAJOR_SAFE_MIN, FAIL_MAJOR, ZHOU_BONUS, ZHOU_PENALTY, ACC_LIGHT, ACC_SEVERE, ACC_MAJOR, PRICE, KEY_DAYS, HARD_CAP } from './data/config.js';
 import { allocate, canWork, craneCoeff, phaseTrades } from './alloc.js';
 import { dailyCost, applyDailyCost, materialCost, progressPayment, checkCashFail } from './economy.js';
 import { checkM1, checkM2, checkM3, checkM4, applyLateTrust } from './milestones.js';
@@ -112,9 +112,13 @@ function produce(state, assignments, mods, rng) {
     const trades = phaseTrades(phase);
     const crews = trades.reduce((sum, trade) => sum + (assign[trade] || 0), 0);
     if (crews === 0) continue;
+    // 工地调度（T24）：玩家指派的队伍满效率，自己找活的只有 DISPATCH_IDLE。
+    // 分配器没给明细时（老存档、测试里的手写分配）视为全部由玩家指派，效率不变。
+    const directed = assign.directed ?? crews;
+    const idle = assign.idle ?? 0;
 
     // 基础进度 = 队伍数 × 1.0
-    let prod = crews * 1.0 / WORK_SCALE;
+    let prod = (directed + idle * DISPATCH_IDLE) / WORK_SCALE;
     // 天气系数
     const group = phaseDef.id === 'FA' ? 'FINISH' : (phaseDef.id === 'FD' || phaseDef.id === 'ST' || phaseDef.id === 'TR') ? 'STRUCT' : 'EARTH';
     let w = weather.W[group] ?? 1;
@@ -134,9 +138,13 @@ function produce(state, assignments, mods, rng) {
     prod *= tradeMult / crews;
     // 质量政策
     if (state.policies.quality === 'excellent') prod *= EXCELLENT_MULT;
-    // 塔吊系数（ST 阶段）
+    // 塔吊系数（ST 阶段）；玩家指派的塔吊满效率，自己调来的只有 DISPATCH_IDLE_CRANE
     if (phaseDef.crane) {
-      prod *= craneCoeff(state, pkgId, assign.cranes || 0);
+      const cranes = assign.cranes || 0;
+      const cranesDirected = assign.cranesDirected ?? cranes;
+      const cranesIdle = assign.cranesIdle ?? 0;
+      const mix = cranes > 0 ? (cranesDirected + cranesIdle * DISPATCH_IDLE_CRANE) / cranes : 1;
+      prod *= craneCoeff(state, pkgId, cranes) * mix;
       prod *= mods.prodMult.crane;
     }
     // 工程包事件修正

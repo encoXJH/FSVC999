@@ -34,6 +34,8 @@ import { createViewerTools } from './ui/viewer.js';
 import { createSiteObjectives } from './ui/site-objectives.js';
 import { SITE_OBJECTIVE_BRIEFS } from './data/site-objectives.js';
 import { createDispatchReminder } from './ui/dispatch-reminder.js';
+import { createDispatchPanel } from './ui/dispatch.js';
+import { allocate } from './alloc.js';
 import { nextDispatchReminder } from './dispatch-reminders.js';
 import { radio as localRadio } from './ai/radio.js';
 import { getActiveEvent, applyChoice, applyTask, check as checkEvents, eventById, enqueue } from './events.js';
@@ -614,6 +616,8 @@ async function startGame() {
     if (!b) return;
     const center = new THREE.Vector3(b.parts[0].cx, 10, b.parts[0].cz);
     camFly.flyTo(center, 150);
+    // 工地调度（T24）：点楼打开指派面板
+    dispatchPanel.open(hit.pkg);
   });
 
   // 画质档位
@@ -693,6 +697,17 @@ async function startGame() {
   }, (key, value) => {
     const r = execute(state, { op: 'set_policy', key, value });
     toast.show(r.ok ? r.summary : r.human);
+  });
+
+  // 工地调度（T24）：待办列表 + 点楼指派。指派走 commands.execute，和对讲里的指令同一套规则。
+  const dispatchPanel = createDispatchPanel(hudMain, state, {
+    onLocate: (pkgId) => focusPackage(pkgId, 150),
+    onAssign(command) {
+      const r = execute(state, command);
+      toast.show(r.ok ? r.summary : r.human);
+      if (r.ok) { tutorialCheck(state); saveNow(); }
+      dispatchPanel.update(allocate(state));
+    },
   });
 
   const compactPanels = addCompactPanelControls(gameUi, hudMain);
@@ -1553,6 +1568,7 @@ async function startGame() {
       gardenView.update(getConsequence(state, 'guyu'), state.day);
       hud.update();
       packagesPanel.update();
+      dispatchPanel.update(allocate(state));
       metricsPanel.update();
       updateSiteGuidance();
       updateDispatchReminder();

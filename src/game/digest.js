@@ -54,7 +54,8 @@ export function digest(state) {
   lines.push(`【政策 ${policies}】`);
 
   // 第五行：工程（进行中的包 + 下一个可开工的包）
-  const isActive = ([id, p]) => !p.doneDay && (p.wuDone > 0 || p.startDay || Object.values(assignments[id] || {}).some((n) => n > 0));
+  const CREW_KEYS = ['earth', 'structure', 'finish'];
+  const isActive = ([id, p]) => !p.doneDay && (p.wuDone > 0 || p.startDay || CREW_KEYS.some((t) => (assignments[id]?.[t] || 0) > 0) || (assignments[id]?.cranes || 0) > 0);
   const activeIds = new Set(Object.entries(state.packages).filter(isActive).map(([id]) => id));
   const activePkgs = Object.entries(state.packages)
     .filter(isActive)
@@ -63,7 +64,8 @@ export function digest(state) {
       const phaseId = def.phases[p.phaseIdx];
       const phase = PHASE_NAMES[phaseId] || phaseId;
       const progress = Math.round(p.prog / (phaseWu(state, id, phaseId) || 1) * 100);
-      const crews = Object.entries(assignments[id] || {}).filter(([t, n]) => t !== 'cranes' && n > 0).map(([t, n]) => `${TRADES[t]?.name}${n}`).join(',');
+      // 只列三个工种；分配结果里的 directed / idle 等是调度明细，不属于工种
+      const crews = CREW_KEYS.filter((t) => (assignments[id]?.[t] || 0) > 0).map((t) => `${TRADES[t].name}${assignments[id][t]}`).join(',');
       const cranes = assignments[id]?.cranes || 0;
       const priority = PRIORITY_NAMES[p.priority] || '';
       return `${id}${def.name} ${phase}${progress}%(${crews}${crews ? ',' : ''}塔吊${cranes}${priority ? ',' + priority : ''})`;

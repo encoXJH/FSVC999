@@ -22,6 +22,7 @@ export function createState(seed = 20230301, playerName = '林经理') {
     packages[id] = {
       phaseIdx: 0, prog: 0, wait: 0, priority: 'normal',
       locks: { earth: 0, structure: 0, finish: 0 },
+      craneLock: 0,   // 玩家指派给这栋楼的塔吊台数（T24 工地调度）
       pausedUntil: 0, startDay: null, doneDay: null, wuDone: 0, qSum: 0,
     };
   }

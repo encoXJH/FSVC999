@@ -5,6 +5,7 @@ import { PACKAGES } from '../../src/game/data/packages.js';
 import { TRADES } from '../../src/game/data/trades.js';
 import { POLICIES } from '../../src/game/data/policies.js';
 import { execute } from '../../src/game/commands.js';
+import { directWorkIfDue } from '../../src/game/dispatch.js';
 import { getActiveEvent, applyChoice, eventById } from '../../src/game/events.js';
 import { rescueForTerm, rescueTransplant } from '../../src/game/term-consequences.js';
 import { computeScore, ending, finalSettlement, earlyLateBonus } from '../../src/game/scoring.js';
@@ -43,7 +44,7 @@ function answerEvents(state, strategy) {
       // 验收整改：有章法的打法都会逐项返工（没有"求快"选项）；乱选仍随机
       option = unlocked.find((o) => o.key === 'A') || unlocked[0];
     } else {
-      const tag = strategy === 'rush' ? 'fast' : 'safe';
+      const tag = strategy === 'rush' ? 'fast' : 'safe';   // passive 走 safe
       option = unlocked.find((o) => o.tag === tag) || unlocked[0];
     }
     const result = applyChoice(state, event.id, option.key);
@@ -77,6 +78,9 @@ function respondToConsequences(state, outputs, strategy) {
     }
   }
 }
+
+// 工地调度（T24）：会指挥的玩家用规则层的指派逻辑（与托管同一套），每 10 天重排一次。
+function direct(state) { directWorkIfDue(state); }
 
 function balanced(state) {
   const structureNeeded = hasActivePhase(state, ['FD', 'ST', 'TR']);
@@ -159,7 +163,10 @@ export function runBot(strategy, seed, maxDays = 1199, hooks = {}) {
     if (strategy === 'balanced') balanced(state);
     else if (strategy === 'rush') rush(state);
     else if (strategy === 'cautious') cautious(state);
+    else if (strategy === 'passive') balanced(state);
     else randomCommands(state);
+    // passive 是"从不指派"的对照：经营与 balanced 相同，只是不亲自指挥
+    if (strategy !== 'passive' && strategy !== 'random') direct(state);
     const outputs = stepDay(state);
     respondToConsequences(state, outputs, strategy);
     hooks.beforeEvents?.(state);

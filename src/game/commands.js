@@ -17,6 +17,7 @@ const ACTION_FIELDS = Object.freeze({
   set_priority: ['op', 'pkg', 'level'],
   lock: ['op', 'pkg', 'trade', 'n'],
   unlock: ['op', 'pkg'],
+  assign_crane: ['op', 'pkg', 'n'],
   set_policy: ['op', 'key', 'value'],
   emergency: ['op', 'key'],
   answer_event: ['op', 'option'],
@@ -65,10 +66,14 @@ function checkActionSchema(cmd, online) {
     case 'lock':
       if (!hasOwn(PACKAGES, cmd.pkg)) return bad('bad_pkg', `没有 ${cmd.pkg} 这个工程包`);
       if (!isCrew(cmd.trade)) return bad('bad_trade', `没有 ${cmd.trade} 这个工种`);
-      if (!isInt(cmd.n, 1, 5)) return bad('bad_n', '锁定数量必须是 1–5 的整数');
+      if (!isInt(cmd.n, 0, 5)) return bad('bad_n', '指派数量必须是 0–5 的整数（0 表示取消指派）');
       break;
     case 'unlock':
       if (!hasOwn(PACKAGES, cmd.pkg)) return bad('bad_pkg', `没有 ${cmd.pkg} 这个工程包`);
+      break;
+    case 'assign_crane':
+      if (!hasOwn(PACKAGES, cmd.pkg)) return bad('bad_pkg', `没有 ${cmd.pkg} 这个工程包`);
+      if (!isInt(cmd.n, 0, TRADES.crane.max)) return bad('bad_n', `指派的塔吊数必须是 0–${TRADES.crane.max} 的整数`);
       break;
     case 'set_policy': {
       const def = hasOwn(POLICIES, cmd.key) ? POLICIES[cmd.key] : null;
@@ -151,6 +156,10 @@ export function validate(state, cmd) {
       if (!PACKAGES[cmd.pkg]) return { ok: false, code: 'bad_pkg', human: `没有 ${cmd.pkg} 这个工程包` };
       return { ok: true };
     }
+    case 'assign_crane': {
+      if (!PACKAGES[cmd.pkg]) return { ok: false, code: 'bad_pkg', human: `没有 ${cmd.pkg} 这个工程包` };
+      return { ok: true };
+    }
     case 'set_policy': {
       const def = POLICIES[cmd.key];
       if (!def) return { ok: false, code: 'bad_policy', human: `没有 ${cmd.key} 这项政策` };
@@ -222,7 +231,15 @@ function apply(state, cmd, options = {}) {
     }
     case 'unlock': {
       state.packages[cmd.pkg].locks = { earth: 0, structure: 0, finish: 0 };
+      state.packages[cmd.pkg].craneLock = 0;
       return { ok: true, summary: `解除 ${PACKAGES[cmd.pkg].name} 的锁定` };
+    }
+    case 'assign_crane': {
+      // 指派台数不能超过现有塔吊总数；实际能分到多少由分配器按工作面需求截断
+      const total = state.cranes.n;
+      const want = Math.max(0, Math.min(cmd.n, total));
+      state.packages[cmd.pkg].craneLock = want;
+      return { ok: true, summary: want > 0 ? `${want} 台塔吊优先吊 ${PACKAGES[cmd.pkg].name}` : `${PACKAGES[cmd.pkg].name} 不再优先用塔吊` };
     }
     case 'set_policy': {
       state.policies[cmd.key] = cmd.value;
