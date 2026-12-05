@@ -10,6 +10,10 @@ import { addMemory } from './memory.js';
 import { changeAffinity } from './npc.js';
 import { ACC_LIGHT, PRICE } from './data/config.js';
 import { settleWages } from './economy.js';
+import { submitAcceptance } from './acceptance.js';
+import { ACCEPTANCE_TEXT } from './data/acceptance-text.js';
+
+const ACCEPT_REASON_TEXT = ACCEPTANCE_TEXT.reasons;
 
 // 解析单条效果记法，返回对象
 export function parseEffect(str) {
@@ -296,18 +300,13 @@ export function applyEffect(state, effect) {
     case 'inspect': {
       const Q = state.metrics.quality;
       if (effect.mode === 'final') {
+        // 竣工验收：门槛、整改与复核在 acceptance.js；这里只把结果告诉玩家
         const selfCheck = state._currentOptionEffects?.some((item) => item.type === 'delay' && item.target === 'all' && item.days === 7) ? 7 : 0;
-        const rectification = Q < 75 ? 20 : 0;
-        if (rectification) {
-          state.cash -= 300;
-          state.spent.event += 300;
-        }
-        checkBribeExposure(state, 0.5);
-        const waitDays = selfCheck + rectification;
-        state.flags.E26_passDay = state.day + waitDays;
-        state.flags.E26_passed = waitDays === 0;
+        const result = submitAcceptance(state, selfCheck, 0.5);
         state.npcLines ||= [];
-        state.npcLines.push({ speaker: 'li', text: rectification ? `验收需要整改，${waitDays} 天后正式通过。` : selfCheck ? '自查结束后，第 7 天正式验收。' : '验收通过。' });
+        state.npcLines.push({ speaker: 'li', text: result.passed
+          ? (selfCheck ? '自查结束后，第 7 天正式验收。' : '验收通过。')
+          : `验收没有通过：${result.reasons.map((reason) => ACCEPT_REASON_TEXT[reason]).join('；')}。${result.waitDays} 天后复核。` });
         break;
       }
       if (effect.mode === 'fake') {

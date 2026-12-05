@@ -113,11 +113,13 @@ export function createModal(root, onChoice) {
 
     const options = document.createElement('div');
     options.id = 'modal-options';
-    for (const opt of event.options || []) {
+    (event.options || []).forEach((opt, index) => {
       const btn = document.createElement('button');
       btn.className = 'modal-option';
       btn.type = 'button';
-      btn.textContent = event.decision ? `${opt.key} · ${opt.label}` : opt.label;
+      // 选项顺序由规则层轮换：按钮上的字母是位置（A = 第一个），对讲里说"选 A"选中的就是它
+      const place = 'ABC'[index] || '';
+      btn.textContent = event.decision ? `${place} · ${opt.label}` : opt.label;
       if (decisionView) {
         const mark = document.createElement('span');
         mark.className = 'manager-recommendation';
@@ -151,7 +153,7 @@ export function createModal(root, onChoice) {
         });
       }
       options.appendChild(btn);
-    }
+    });
 
     body.appendChild(options);
     card.appendChild(art);

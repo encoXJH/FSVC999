@@ -518,11 +518,30 @@ export const EVENTS = Object.freeze({
         effects: ['delay all 7', 'quality +2', 'inspect final'],
         reply: { npc: 'li', text: '七天，我把每扇窗都摸一遍。' } },
     ],
+    // 结算规则见 src/game/acceptance.js（信任 ≥ 30 且质量 ≥ 70 才通过；否则整改、20 天后复核）
     settlement: {
       exposeChance: 0.5,
-      'Q>=75': { pass: true },
-      'Q<75': { delay: 20, cash: -300, pass: true },
     },
+  },
+  // T22：验收因信任卡住后的整改通知。建设方指出问题，玩家选择怎么补回信任。
+  // once: false —— 验收卡住期间每一轮复核都会再给一次选择，直到通过。
+  // 补救要付真实代价：每次返工 600 万。连续返工才补信任（+6 / +12 / +18，数值在 data/config.js，
+  // 由 acceptance.js 按连续次数结算）；推诿丢 10 点并打断连续；只做说明小幅加信任（+3）。
+  // 乱选在这里净亏（平均每轮 −0.33 点），信任不会自己回来，要靠连续几轮都选返工。
+  E26R: {
+    id: 'E26R', title: '验收整改通知', speaker: 'zheng', art: 'final_inspection', once: false, hidden: true,
+    text: '验收组把整改通知放到你面前。郑处长没有抬头："不是我不签。前面这些事，你自己说，哪一件让人放心？"',
+    options: [
+      { key: 'A', label: '逐项返工，承担费用', hint: '资金↓ 信任↑（连续返工才涨）', tag: 'safe',
+        effects: ['cash -600', 'quality +2'],
+        reply: { npc: 'zheng', text: '我让人盯着。返工完了再来看。' } },
+      { key: 'B', label: '把问题推给分包和天气', hint: '信任↓↓', tag: 'cheap',
+        effects: ['aff.zheng -8'],
+        reply: { npc: 'zheng', text: '理由我都听过了。' } },
+      { key: 'C', label: '请李工出面，逐栋说明', hint: '信任略升', tag: 'moral',
+        effects: ['aff.li +3'],
+        reply: { npc: 'li', text: '郑处，这几栋的记录都在这儿，我一栋一栋给你讲。' } },
+    ],
   },
 
   // ========== 随机事件池 R01–R12 ==========

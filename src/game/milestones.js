@@ -59,7 +59,8 @@ export function checkM4(state) {
   if (state.milestones.M4.done) return null;
   const allDone = Object.keys(PACKAGES).every((id) => state.packages[id]?.doneDay);
   if (!allDone) return null;
-  if (!state.flags.E26_passed && state.flags.E26_passDay != null && state.day >= state.flags.E26_passDay) state.flags.E26_passed = true;
+  // 自查等待：验收已提交、只是等自查结束（没有卡在门槛上）
+  if (!state.flags.E26_passed && !state.flags.E26_hold && state.flags.E26_passDay != null && state.day >= state.flags.E26_passDay) state.flags.E26_passed = true;
   if (!state.flags.E26_passed) return null;
   state.milestones.M4 = { done: true, day: state.day, onTime: state.day <= MILESTONES.M4.day };
   return { id: 'M4', onTime: state.milestones.M4.onTime };

@@ -78,9 +78,13 @@ test('对讲关键决定只认明确答复；旧联网标记也不能发请求�
     assert.equal((await radio(state, input)).valid, false, input);
     assert.equal(serializeState(state), before);
   }
+  // "第二个"指界面上的第二个按钮；选项顺序由规则层轮换，这里按显示顺序取它的键
+  const shown = getActiveEvent(state);
+  const second = shown.options[1].key;
+  assert.equal(shown.options.map((option) => option.key).join(''), ['B', 'C', 'A'].join(''), '显示顺序应与数据顺序不同');
   const reply = await radio(state, '就第二个吧');
   assert.equal(reply.valid, true);
-  assert.equal(state.flags.typhoon1, 'partial');
+  assert.equal(state.flags.typhoon1, second === 'A' ? 'full' : second === 'B' ? 'partial' : 'none');
   assert.match(reply.text, /经理已拍板/);
   assert.equal(fetch.mock.callCount(), 0);
 });

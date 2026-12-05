@@ -7,7 +7,7 @@ import { PACKAGES } from '../src/game/data/packages.js';
 import { runBot } from './helpers/bot.mjs';
 import { applyEffect, parseEffect } from '../src/game/effects.js';
 import { computeScore } from '../src/game/scoring.js';
-import { applyChoice } from '../src/game/events.js';
+import { applyChoice, enqueue } from '../src/game/events.js';
 import { progressPayment } from '../src/game/economy.js';
 import { finalSettlement } from '../src/game/scoring.js';
 
@@ -288,24 +288,94 @@ test('weather 效果覆盖剧本天气并进入当日模拟', () => {
 });
 
 test('竣工验收记录实际通过日，自查和整改不会被跳过', () => {
-  function completed(seed, quality) {
+  function completed(seed, quality, trust = 60) {
     const s = createState(seed);
     s.day = 800;
+    s.metrics.trust = trust;
     s.metrics.quality = quality;
-    for (const pkg of Object.values(s.packages)) pkg.doneDay = 800;
+    // 完工的包要有真实的工程量和质量账，展示质量才会等于设定值
+    for (const pkg of Object.values(s.packages)) { pkg.doneDay = 800; pkg.wuDone = 100; pkg.qSum = quality * 100; }
+    s.stats.wuDone = 1600;
+    // 第 800 天的工地，M1/M2 早已完成：否则逾期会每天扣信任，干扰验收场景
+    s.milestones.M1 = { done: true, day: 300, onTime: true };
+    s.milestones.M2 = { done: true, day: 560, onTime: true };
     s.events.active = 'E26';
     return s;
   }
-  const rectification = completed(30, 70);
+  // 质量和信任都达标：当场通过，竣工日就是验收日
+  const clean = completed(29, 70, 80);
+  assert.ok(applyChoice(clean, 'E26', 'A').ok);
+  assert.equal(clean.flags.E26_passed, true);
+  stepDay(clean);
+  assert.equal(clean.milestones.M4.day, 800);
+
+  // 质量低于 70：验收不通过，每轮整改把各包质量提高 3 点、扣 300 万，20 天后复核；到 75 才通过
+  const rectification = completed(30, 69, 80);
   assert.ok(applyChoice(rectification, 'E26', 'A').ok);
   assert.equal(rectification.flags.E26_passed, false);
+  assert.deepEqual(rectification.flags.E26_hold.reasons, ['quality']);
+  assert.equal(rectification.flags.E26_passDay, 820);
+  assert.equal(rectification.spent.event, 300);
   stepDay(rectification);
-  assert.equal(rectification.milestones.M4.done, false);
+  assert.equal(rectification.milestones.M4.done, false, '没到复核日不能竣工');
   rectification.day = 820;
   stepDay(rectification);
-  assert.equal(rectification.milestones.M4.day, 820);
+  assert.equal(rectification.flags.E26_passed, false, '72 分还没到 75');
+  rectification.day = 840;
+  stepDay(rectification);
+  assert.equal(rectification.flags.E26_passed, true);
+  assert.equal(rectification.milestones.M4.day, 840);
 
-  const selfCheck = completed(31, 80);
+  // 信任低于 30：建设方不签字；玩家在 E26R 里连续选"逐项返工"把信任补回来后，那一轮复核才通过
+  const untrusted = completed(33, 80, 15);
+  assert.ok(applyChoice(untrusted, 'E26', 'A').ok);
+  assert.deepEqual(untrusted.flags.E26_hold.reasons, ['trust']);
+  stepDay(untrusted);
+  assert.equal(untrusted.milestones.M4.done, false);
+  assert.equal(untrusted.events.queue.includes('E26R') || untrusted.events.active === 'E26R', true, '验收不通过时给出整改选择');
+  // 用规则层自己的入队激活 E26R，和游戏里的路径一致；事件队列里别的待答事件先清掉
+  const answerRemedy = (key) => {
+    untrusted.events.active = null;
+    untrusted.events.queue = untrusted.events.queue.filter((id) => id !== 'E26R');
+    enqueue(untrusted, 'E26R');
+    untrusted.events.lastDay = untrusted.day - 1;
+    return applyChoice(untrusted, 'E26R', key);
+  };
+  assert.ok(answerRemedy('A').ok);
+  assert.equal(untrusted.metrics.trust, 21, '第一次返工 +6');
+  untrusted.day = 820;
+  stepDay(untrusted);
+  assert.equal(untrusted.flags.E26_passed, false, '21 分还不够');
+  assert.equal(untrusted.metrics.trust, 21, '复核不会自动加分，信任只能靠自己的选择补回来');
+  assert.equal(untrusted.events.queue.includes('E26R') || untrusted.events.active === 'E26R', true, '每一轮复核都再给一次整改选择');
+  // 把问题推给分包：信任丢 10 点，并且打断"连续返工"
+  assert.ok(answerRemedy('B').ok);
+  assert.equal(untrusted.metrics.trust, 11);
+  untrusted.day = 840;
+  stepDay(untrusted);
+  assert.equal(untrusted.flags.E26_passed, false);
+  // 只请李工说明：信任小幅 +3，连续返工的记录不变
+  assert.ok(answerRemedy('C').ok);
+  assert.equal(untrusted.metrics.trust, 14);
+  assert.equal(untrusted.flags._remedyStreak, 0, '说明不打断、也不累计连续返工');
+  untrusted.day = 860;
+  stepDay(untrusted);
+  assert.equal(untrusted.flags.E26_passed, false);
+  // 之后连续返工：+6 / +12（连续次数从 0 重新算），到 ≥ 30 的那次复核才通过
+  const gained = [];
+  for (let round = 0; round < 8 && !untrusted.flags.E26_passed; round++) {
+    const before = untrusted.metrics.trust;
+    assert.ok(answerRemedy('A').ok);
+    gained.push(untrusted.metrics.trust - before);
+    untrusted.day += 20;
+    stepDay(untrusted);
+  }
+  assert.deepEqual(gained, [6, 12], '连续返工才涨信任：第二轮比第一轮多');
+  assert.equal(untrusted.metrics.trust, 32);
+  assert.equal(untrusted.flags.E26_passed, true);
+
+  // 自查一周：先停工 7 天，第 7 天才验收
+  const selfCheck = completed(31, 80, 80);
   assert.ok(applyChoice(selfCheck, 'E26', 'B').ok);
   assert.equal(selfCheck.flags.E26_passDay, 807);
   selfCheck.day = 806;
@@ -314,6 +384,21 @@ test('竣工验收记录实际通过日，自查和整改不会被跳过', () =>
   selfCheck.day = 807;
   stepDay(selfCheck);
   assert.equal(selfCheck.milestones.M4.day, 807);
+});
+
+test('信任低于 20 时进度款只发一半，回到 20 以上恢复', () => {
+  const s = createState(34);
+  s.contract = 100000;
+  s.received = 0;
+  s.npcs.zheng.aff = 0;
+  s.metrics.trust = 60;
+  assert.equal(progressPayment(s, 1000), 900);
+  s.metrics.trust = 30;
+  assert.equal(progressPayment(s, 1000), 850, '低于 40 减 5%');
+  s.metrics.trust = 19;
+  assert.equal(progressPayment(s, 1000), 500, '低于 20 建设方扣下一半');
+  s.metrics.trust = 20;
+  assert.equal(progressPayment(s, 1000), 850);
 });
 
 test('进度款和竣工结算累计不超过合同额 97%', () => {

@@ -50,8 +50,9 @@ export const ENDINGS = Object.freeze({
     id: 'fail', title: '《未完成的校园》',
     causes: {
       cash: '第 {day} 天，资金链断了。银行的人来了，供应商的人也来了，工人们拿着欠条站在门口。',
-      accidents: '第 {day} 天，项目被责令停工。三次了。',
+      accidents: '第 {day} 天，项目被责令停工。{n} 次重大事故了。',
       overday: '第 1199 天，这片土地上，仍然立着没有完工的楼。',
+      acceptance: '第 1199 天，楼都盖完了，验收单上始终没有签字。',
     },
     tail: `后来，另一家公司接手了这里。塔吊换了颜色，工人换了一批。
 楼最终会建成的。只是不是由你。

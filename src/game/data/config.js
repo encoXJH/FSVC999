@@ -48,6 +48,10 @@ export const ACC_SAFETY_MID = 70;
 export const SEVERE_RATE = 0.17;         // 重伤
 export const MAJOR_RATE = 0.03;          // 重大
 export const MAJOR_SAFE_MIN = 45;        // safety >= 45 时重大改判重伤
+// T22：安全长期低位时重大事故更容易发生（03-DATA §7）
+export const MAJOR_UNSAFE_RATE = 0.08;   // safety < MAJOR_UNSAFE_BELOW 时重大事故概率
+export const MAJOR_UNSAFE_BELOW = 40;
+export const FAIL_MAJOR = 2;             // 累计重大事故达到此数即失败
 export const ZHOU_BONUS = 0.85;          // 小周好感 ≥60
 export const ZHOU_PENALTY = 1.2;         // 小周好感 ≤−30
 
@@ -63,6 +67,9 @@ export const PREPAY_RATE = 0.1;          // 预付款 = 合同额 × 10%
 export const PROGRESS_RATE = 0.9;        // T16 第 2/5 轮：改善中期现金流，最终仍结算到 97%
 export const PROGRESS_TRUST_BONUS = 0.05;   // 郑处长好感 ≥60
 export const PROGRESS_TRUST_PENALTY = 0.05; // 信任 < 40
+// T22：信任低到建设方停止按合同拨款（03-DATA §8）
+export const PROGRESS_WITHHOLD_BELOW = 20;  // 信任低于此值：进度款比例降到 PROGRESS_WITHHOLD_RATE
+export const PROGRESS_WITHHOLD_RATE = 0.5;
 export const FINAL_RATE = 0.97;          // 竣工结算到 97%
 export const OVERHEAD = 6;               // 管理费/天
 export const MILESTONE_REWARD = 500;     // M1–M3 按期各奖
@@ -73,6 +80,20 @@ export const LATE_PENALTY_MAX = 12000;
 export const INTEREST_RATE = 0.0003;     // 透支日息 0.03%
 export const FAIL_CASH = -25000;         // 资金低于此值持续 30 天失败
 export const FAIL_CASH_DAYS = 30;
+
+// T22 竣工验收门槛（03-DATA §9、04-STORY E26）
+export const ACCEPT_TRUST_MIN = 30;      // 信任低于此值：验收不通过，整改到回升
+export const ACCEPT_QUALITY_MIN = 70;    // 质量低于此值：验收不通过，返工
+export const ACCEPT_QUALITY_PASS = 75;   // 返工后质量达到此值才通过
+export const ACCEPT_REWORK_QUALITY = 3;  // 每轮整改把各工程包已记录的质量提高的点数
+export const ACCEPT_REWORK_COST = 300;   // 每轮质量整改的费用
+export const ACCEPT_RECHECK_DAYS = 20;   // 两次复核之间的天数
+// 验收整改通知（E26R）：连续逐项返工才补信任，第 n 轮取第 n 个值（用完取最后一个）。
+// 返工费用写在事件数据里（cash -600），这里只放依赖"连续次数"的信任值。
+export const REMEDY_REWORK_TRUST = Object.freeze([6, 12, 18]);
+export const REMEDY_PUSHBACK_TRUST = -10;   // 把问题推给分包和天气
+export const REMEDY_EXPLAIN_TRUST = 3;      // 请李工出面逐栋说明：小幅加信任，不打断连续返工的记录
+// 三个选项等概率乱选时每轮期望 = (6 − 10 + 3) / 3 ≈ −0.33：信任不会自己回到门槛，要靠连续几轮都选返工。
 
 // §9 里程碑（详见 milestones.js）
 export const MILESTONES = Object.freeze({
@@ -119,5 +140,6 @@ export const BALANCE_GOALS = Object.freeze({
   balanced: { finish: [900, 960], profit: [0.03, 0.10], minCash: -5000, score: [700, 850] },
   rush: { finish: [720, 820], profit: [-0.05, 0.05], avgAccidents: 2 },
   cautious: { finish: [1000, 1080], profit: [0.05, 0.12] },
-  random: { finishRate: 0.9 },
+  // T22：乱选要付代价。随机玩法不再要求 90% 通关，而是要求大多数种子失败，且失败必须来自选择而非崩溃。
+  random: { maxFinishRate: 0.5, minFailRate: 0.5 },
 });

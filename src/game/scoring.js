@@ -1,6 +1,6 @@
 // src/game/scoring.js — 计分、评级、结局判定
 // 03-DATA §10、01-GDD §16
-import { SCORE, DEADLINE, SEMESTER_DAY, HARD_CAP, EARLY_BONUS_PER_DAY, EARLY_BONUS_MAX, LATE_PENALTY_PER_DAY, LATE_PENALTY_MAX, FINAL_RATE } from './data/config.js';
+import { SCORE, DEADLINE, SEMESTER_DAY, HARD_CAP, FAIL_MAJOR, FAIL_CASH_DAYS, EARLY_BONUS_PER_DAY, EARLY_BONUS_MAX, LATE_PENALTY_PER_DAY, LATE_PENALTY_MAX, FINAL_RATE } from './data/config.js';
 import { ACHIEVEMENTS } from './data/achievements.js';
 import { evalCond } from './cond.js';
 
@@ -55,7 +55,8 @@ export function ending(state) {
   if (state.phase === 'failed') {
     let cause = 'overday';
     if (state.flags._cashFailDays >= 30) cause = 'cash';
-    else if (state.accidents.major >= 3) cause = 'accidents';
+    else if (state.accidents.major >= FAIL_MAJOR) cause = 'accidents';
+    else if (state.flags.E26_hold) cause = 'acceptance';
     return { id: 'fail', cause };
   }
   // 2. C：受贿曝光或重大事故

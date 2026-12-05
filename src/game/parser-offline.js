@@ -1,7 +1,7 @@
 // src/game/parser-offline.js — 离线自然语言解析器
 // 05-AI-PROMPTS §6.1 算法：规范化 → 分句 → 识别动词 → 匹配别名 → 识别否定词
 import { PKG_ALIASES, GROUP_ALIASES, TRADE_ALIASES, NUM_WORDS, ACTION_WORDS, POLICY_WORDS, EMERGENCY_WORDS, NEGATION_WORDS } from './data/aliases.js';
-import { eventById } from './events.js';
+import { getActiveEvent, eventById } from './events.js';
 
 // 规范化：转半角、去空格和语气词、中文数字转阿拉伯数字
 function normalize(text) {
@@ -125,10 +125,12 @@ function hasNegation(s) {
 }
 
 // 事件选项匹配（Jaccard 字符二元组重叠度）
-function matchEventOption(text, event) {
-  if (!event || !event.options) return null;
-  // 直接匹配 A/B/C
-  if (/^选?[ABC]$/i.test(text)) return text.replace('选', '').toUpperCase();
+// event.options 的顺序是界面上的显示顺序（规则层会轮换）："第一个/第二个"和"选 A/选 B"都按显示顺序解析，
+// 玩家看到第一个按钮写着 B，说"选 A"选中的就是它。选项的键只用于程序内部，不对玩家显示。
+function matchPlace(text, event) {
+  // 按位置或字母：字母是界面上的位置标记（A = 第一个按钮），不是选项的键
+  const direct = text.match(/^选?([ABC])$/i);
+  if (direct) return event.options['ABC'.indexOf(direct[1].toUpperCase())]?.key || null;
   const ordinal = { '第一个': 0, '第二个': 1, '第三个': 2, '第1个': 0, '第2个': 1, '第3个': 2, '前面那个': 0, '最后那个': -1 };
   for (const [word, idx] of Object.entries(ordinal)) {
     if (text.includes(word)) {
@@ -136,6 +138,13 @@ function matchEventOption(text, event) {
       return event.options[i]?.key || null;
     }
   }
+  return null;
+}
+
+function matchEventOption(text, event) {
+  if (!event || !event.options) return null;
+  const place = matchPlace(text, event);
+  if (place) return place;
   // 关键词匹配：句子包含选项 label 的关键词
   for (const opt of event.options) {
     const keywords = opt.label.split(/[：:，、\s]+/).filter((w) => w.length >= 1);
@@ -178,11 +187,16 @@ function matchEventOption(text, event) {
 // 主入口：解析玩家输入，返回 { actions, speaker, reply, clarify }
 export function parseOffline(text, state) {
   const normalized = normalize(text);
-  const activeEvent = state.events.active ? eventById(state.events.active) : null;
+  // 界面上的显示顺序（规则层会轮换选项）用来解析"选 A""第二个"；
+  // 数据里的选项（带 effects）用来判断所选方案是否已经包含某项应急措施。
+  const activeEvent = state.events.active ? getActiveEvent(state) : null;
+  const activeOptions = state.events.active ? eventById(state.events.active)?.options || null : null;
 
   // 有 activeEvent 时，先尝试匹配整个输入（不分句）
   if (activeEvent) {
-    const optKey = matchEventOption(normalized, activeEvent);
+    // 明确的"选 A""第二个"优先：不能被句子里其他词的模糊匹配盖掉（"选A。另外防台也要做"）
+    const explicit = splitSentences(normalized).map((s) => matchPlace(s, activeEvent)).find(Boolean);
+    const optKey = explicit || matchEventOption(normalized, activeEvent);
     if (optKey) {
       return { actions: [{ op: 'answer_event', option: optKey }], speaker: 'li', reply: '', clarify: null };
     }
@@ -209,8 +223,8 @@ export function parseOffline(text, state) {
       if (s.includes(word)) emergencyKeys.add(key);
     }
     for (const key of emergencyKeys) {
-      if (activeEvent && actions.some((a) => a.op === 'answer_event')) {
-        const chosenOpt = activeEvent.options.find((o) => o.key === actions[actions.length - 1].option);
+      if (activeOptions && actions.some((a) => a.op === 'answer_event')) {
+        const chosenOpt = activeOptions.find((o) => o.key === actions[actions.length - 1].option);
         if (chosenOpt?.effects?.some((e) => e.includes(key))) { emergencyFound = true; continue; }
       }
       actions.push({ op: 'emergency', key });
@@ -361,11 +375,11 @@ export function parseOffline(text, state) {
 
   // 去重：同一句话里已经有 answer_event，而所选选项的效果本来就包含某个 emergency 时，删掉重复的 emergency
   const hasAnswer = actions.some((a) => a.op === 'answer_event');
-  if (hasAnswer && activeEvent) {
+  if (hasAnswer && activeOptions) {
     const answer = actions.find((a) => a.op === 'answer_event');
-    const chosenOpt = activeEvent.options.find((o) => o.key === answer.option);
+    const chosenOpt = activeOptions.find((o) => o.key === answer.option);
     if (chosenOpt) {
-      const coveredEmergencies = chosenOpt.effects.filter((e) => e.startsWith('emergency')).map((e) => e.split(' ')[1]);
+      const coveredEmergencies = (chosenOpt.effects || []).filter((e) => e.startsWith('emergency')).map((e) => e.split(' ')[1]);
       for (let i = actions.length - 1; i >= 0; i--) {
         if (actions[i].op === 'emergency' && coveredEmergencies.includes(actions[i].key)) actions.splice(i, 1);
       }

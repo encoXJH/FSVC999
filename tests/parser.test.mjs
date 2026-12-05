@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { parseOffline } from '../src/game/parser-offline.js';
 import { createState } from '../src/game/state.js';
+import { getActiveEvent } from '../src/game/events.js';
 
 // 简写 → 完整 action 对象
 function expand(short) {
@@ -56,8 +57,11 @@ const CORPUS = [
   ['基坑抽水', ['emergency pump']],
   ['回南天先除湿', ['emergency dehumid']],
   ['混凝土做好保温', ['emergency winter_cure']],
-  ['选A', ['answer_event A'], 'E04'],
-  ['就第二个吧', ['answer_event B'], 'E04'],
+  ['选A', ['answer_event B'], 'E04'],
+  ['就第二个吧', ['answer_event C'], 'E04'],
+  // 位置答法优先于句子里其他词的模糊匹配：不能被"防台"盖掉
+  ['选A。另外防台也要做', ['answer_event B'], 'E04'],
+  ['选B，先这样', ['answer_event C'], 'E04'],
   ['准老陈的假，准一周', ['answer_event A'], 'E16'],
   ['原址保护', ['answer_event A'], 'E03'],
   ['带我去看体育馆', ['camera P12']],
@@ -85,6 +89,18 @@ const CORPUS = [
 ];
 
 describe('parser-offline', () => {
+  // 位置答法的语料必须全对：它们是玩家看着界面按钮说话的唯一途径，不能被通过率稀释
+  it('位置答法（选 A / 第二个）按界面显示顺序解析，全部通过', () => {
+    for (const [input, expectedKey] of [['选A', 'B'], ['就第二个吧', 'C'], ['选A。另外防台也要做', 'B'], ['选B，先这样', 'C']]) {
+      const state = createState(1, '测试');
+      state.events.active = 'E04';
+      const shown = getActiveEvent(state).options.map((option) => option.key);
+      assert.deepEqual(shown, ['B', 'C', 'A'], 'E04 的显示顺序由规则层轮换');
+      const { actions } = parseOffline(input, state);
+      assert.deepEqual(actions, [{ op: 'answer_event', option: expectedKey }], input);
+    }
+  });
+
   it('05 §6.2 语料通过率 ≥ 85%', () => {
     const failures = [];
     let pass = 0;

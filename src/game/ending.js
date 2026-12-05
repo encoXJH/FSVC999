@@ -3,7 +3,7 @@ import { ENDINGS, WEAKEST_PHRASES, EPILOGUES, CREDITS, CHRONICLE } from './data/
 import { computeScore, grade, ending, achievements } from './scoring.js';
 import { dateOf } from './state.js';
 import { evalCond } from './cond.js';
-import { DEADLINE } from './data/config.js';
+import { DEADLINE, FAIL_MAJOR } from './data/config.js';
 import { termSummary, termBadges } from './term-cards.js';
 import { RESULT_TEXT } from './data/project-results.js';
 import { TRAIL_SCENE_TEXT } from './data/trail-scene.js';
@@ -32,7 +32,7 @@ function endingText(state, result, facts, score) {
   const n = state.milestones.M4.day || state.day;
   if (result.id === 'fail') {
     const cause = ENDINGS.fail.causes[result.cause] || ENDINGS.fail.causes.overday;
-    return `${fill(cause, { day: state.day })}\n${ENDINGS.fail.tail}`;
+    return `${fill(cause, { day: state.day, n: FAIL_MAJOR })}\n${ENDINGS.fail.tail}`;
   }
   const key = result.id === 'B' ? `B_${result.variant}` : result.id === 'C' ? `C_${result.variant}` : result.id;
   const def = ENDINGS[key];

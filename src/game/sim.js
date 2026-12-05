@@ -5,7 +5,7 @@ import { weatherFor, forecast, typhoonWarn } from './weather.js';
 import { PACKAGES, PHASES, ACCEPT_WAIT } from './data/packages.js';
 import { phaseWu } from './effects.js';
 import { WEATHER } from './data/climate.js';
-import { WORK_SCALE, MORALE_BASE, MORALE_RANGE, SHIFT_MULT, EXCELLENT_MULT, MORALE_PULL, MORALE_ANCHOR, SAFETY_PULL, QUALITY_BASE, QUALITY_NOISE, ACC_BASE, ACC_CREW_DIV, ACC_SAFETY_DIV, ACC_SAFETY_MID, SEVERE_RATE, MAJOR_RATE, MAJOR_SAFE_MIN, ZHOU_BONUS, ZHOU_PENALTY, ACC_LIGHT, ACC_SEVERE, ACC_MAJOR, PRICE, KEY_DAYS, HARD_CAP } from './data/config.js';
+import { WORK_SCALE, MORALE_BASE, MORALE_RANGE, SHIFT_MULT, EXCELLENT_MULT, MORALE_PULL, MORALE_ANCHOR, SAFETY_PULL, QUALITY_BASE, QUALITY_NOISE, ACC_BASE, ACC_CREW_DIV, ACC_SAFETY_DIV, ACC_SAFETY_MID, SEVERE_RATE, MAJOR_RATE, MAJOR_UNSAFE_RATE, MAJOR_UNSAFE_BELOW, MAJOR_SAFE_MIN, FAIL_MAJOR, ZHOU_BONUS, ZHOU_PENALTY, ACC_LIGHT, ACC_SEVERE, ACC_MAJOR, PRICE, KEY_DAYS, HARD_CAP } from './data/config.js';
 import { allocate, canWork, craneCoeff, phaseTrades } from './alloc.js';
 import { dailyCost, applyDailyCost, materialCost, progressPayment, checkCashFail } from './economy.js';
 import { checkM1, checkM2, checkM3, checkM4, applyLateTrust } from './milestones.js';
@@ -14,7 +14,9 @@ import { POLICIES } from './data/policies.js';
 import { EVENTS } from './data/events.js';
 
 // 事件系统（T09）和导演（T11 替换桩函数）
-import { check as eventsCheckImpl, fireAccidentEvent } from './events.js';
+import { check as eventsCheckImpl, fireAccidentEvent, enqueue as enqueueEvent } from './events.js';
+import { acceptanceTick } from './acceptance.js';
+import { ACCEPTANCE_TEXT } from './data/acceptance-text.js';
 import { directorTick } from './director.js';
 import { passiveTermLine } from './term-cards.js';
 import { TERM_CONSEQUENCE_RULES } from './data/term-consequences.js';
@@ -279,11 +281,12 @@ function accidentCheck(state, assignments, mods, rng) {
   p *= mods.accMult * termAccidentMultiplier(state, assignments);
   if (!rng.chance(p)) return outputs;
 
-  // 判定严重度
+  // 判定严重度：安全长期低位时重大事故概率由 3% 升到 8%（03 §7）
   const roll = rng.next();
+  const majorRate = state.metrics.safety < MAJOR_UNSAFE_BELOW ? MAJOR_UNSAFE_RATE : MAJOR_RATE;
   let level = 'light';
-  if (roll < MAJOR_RATE && state.metrics.safety < MAJOR_SAFE_MIN) level = 'major';
-  else if (roll < MAJOR_RATE + SEVERE_RATE) level = 'severe';
+  if (roll < majorRate && state.metrics.safety < MAJOR_SAFE_MIN) level = 'major';
+  else if (roll < majorRate + SEVERE_RATE) level = 'severe';
 
   const pkgId = Object.keys(assignments).find((id) => ['earth', 'structure', 'finish'].some((trade) => (assignments[id][trade] || 0) > 0));
   const effect = applyAccident(state, level, pkgId);
@@ -387,7 +390,18 @@ export function stepDay(state) {
     outputs.push({ type: 'payment', amount });
   }
 
-  // 11. 里程碑
+  // 11. 竣工验收复核（卡在门槛上时每 20 天一次），然后是里程碑
+  const recheck = acceptanceTick(state);
+  if (recheck) {
+    const key = recheck.passed ? 'passed' : recheck.reasons.length > 1 ? 'both' : recheck.reasons[0];
+    state.npcLines ||= [];
+    state.npcLines.push({ speaker: recheck.passed ? 'li' : recheck.reasons[0] === 'quality' ? 'li' : 'zheng', text: ACCEPTANCE_TEXT.recheck[key] });
+    outputs.push({ type: 'acceptance', ...recheck });
+  }
+  if (state.flags._acceptanceNeedsDecision) {
+    state.flags._acceptanceNeedsDecision = false;
+    enqueueEvent(state, 'E26R');
+  }
   for (const check of [checkM1, checkM2, checkM3, checkM4]) {
     const m = check(state);
     if (m) {
@@ -421,13 +435,14 @@ export function stepDay(state) {
     state.phase = 'failed';
     outputs.push({ type: 'failed', cause: 'cash' });
   }
-  if (state.accidents.major >= 3) {
+  if (state.accidents.major >= FAIL_MAJOR) {
     state.phase = 'failed';
     outputs.push({ type: 'failed', cause: 'accidents' });
   }
   if (state.day >= HARD_CAP && !state.milestones.M4.done) {
+    // 超期时如果验收正卡在门槛上，原因记为验收未通过，和单纯没干完区分开
     state.phase = 'failed';
-    outputs.push({ type: 'failed', cause: 'overday' });
+    outputs.push({ type: 'failed', cause: state.flags.E26_hold ? 'acceptance' : 'overday' });
   }
 
   // state.day 是下一天；失败则保留实际失败日供统计与结局使用。

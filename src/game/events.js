@@ -9,6 +9,8 @@ import { PACKAGES as PACKAGES_FOR_EVENTS } from './data/packages.js';
 import { WEATHER } from './data/climate.js';
 import { restoreRng, monthOf } from './state.js';
 import { QUIZ_EVENTS, recordQuiz } from './term-cards.js';
+import { taskFor, judgeWiring, wiringLabel } from './term-tasks.js';
+import { settleRemedy } from './acceptance.js';
 
 // 剧本事件只读；AI 自定义事件同时写入 state，避免读档后注册表丢失
 // 节气卡和寻迹线索（10-JIEQI）也是事件，走同一套触发、排队和结算
@@ -239,6 +241,21 @@ function carryPackageToChains(state, before, pkgId) {
   }
 }
 
+// 选项的显示顺序按"事件标识 + 第几次触发"轮换（T22）。
+// 目的是让"每次都点第一个"不再等于固定结果；选项键不变，按键作答的调用方不受影响。
+// 顺序由这两样决定：固定、可复现，同一种子同一天的结果相同。
+export function optionOrder(eventId, fireCount) {
+  let sum = fireCount;
+  for (const ch of eventId) sum += ch.codePointAt(0);
+  return sum;
+}
+
+function rotateOptions(options, eventId, fireCount) {
+  if (options.length < 2) return options;
+  const shift = optionOrder(eventId, fireCount) % options.length;
+  return options.map((_, index) => options[(index + shift) % options.length]);
+}
+
 // 激活事件；无选项的事件立即结算，绝不留下零按钮的活跃状态
 function activate(state, eventId, context = {}) {
   const events = ensureEventState(state);
@@ -248,7 +265,8 @@ function activate(state, eventId, context = {}) {
   const resolved = resolveDefinition(state, event);
   const pkgId = selectPackage(state, event, context);
   const text = interpolate(state, resolved.text, pkgId);
-  const options = prepareOptions(state, resolved.options, pkgId);
+  const fireCount = events.fireCounts[eventId] ?? (events.fired[eventId] !== undefined ? 1 : 0);
+  const options = rotateOptions(prepareOptions(state, resolved.options, pkgId), eventId, fireCount);
   const effects = prepareEffects(state, resolved.effects, pkgId);
   const reply = prepareReply(state, resolved.reply, pkgId);
   const pendingBefore = state.pendingEvents?.length || 0;
@@ -404,6 +422,8 @@ export function applyChoice(state, eventId, key, speechText = '') {
   const pendingBefore = state.pendingEvents?.length || 0;
   if (eventEffects.length) applyEffects(state, eventEffects, eventEffects);
   applyEffects(state, option.effects, option.effects);
+  // 验收整改通知：信任按"连续返工次数"结算（规则在 acceptance.js），事件数据里不写固定值
+  if (eventId === 'E26R') settleRemedy(state, key);
   if (eventId === 'E12') {
     const q = state.metrics.quality;
     const key = q >= 85 ? 'Q>=85' : q >= 75 ? 'Q>=75' : 'Q<75';
@@ -433,6 +453,28 @@ export function applyChoice(state, eventId, key, speechText = '') {
   if (quiz) return { ok: true, reply, quiz };
   if (isManagerDecision(eventId)) return { ok: true, reply, decision: option.label };
   return { ok: true, reply };
+}
+
+// 动手题：玩家交出接线结果，规则层判定后按对错走与选项完全相同的结算。
+// 效果、回响记录、记忆和存档字段都由 applyChoice 决定，这里只决定"算对还是算错"并记下实际接法。
+export function applyTask(state, eventId, wiring) {
+  const events = ensureEventState(state);
+  const event = definitionFor(state, eventId);
+  const task = event?.card?.task ? taskFor(event.card.term) : null;
+  if (!task) return { ok: false, error: '这张卡不是动手题' };
+  if (events.active !== eventId) return { ok: false, error: '现在没有这道题' };
+  const judged = judgeWiring(task, wiring && typeof wiring === 'object' ? wiring : {});
+  if (!judged.ok) return { ok: false, incomplete: true, error: '还有端子空着，先接完再通电。' };
+  const options = Array.isArray(events.activeOptions) ? events.activeOptions : event.options;
+  const option = options.find((item) => item.correct === judged.correct);
+  if (!option) return { ok: false, error: '选项不存在' };
+  const result = applyChoice(state, eventId, option.key);
+  if (!result.ok) return result;
+  const term = event.card.term;
+  const record = { day: state.day, wiring: judged.wiring, label: wiringLabel(task, judged.wiring), correct: judged.correct };
+  (state.termTasks ||= {})[term] = record;
+  if (state.terms?.log?.[term]) state.terms.log[term].task = record;
+  return { ...result, quiz: { ...result.quiz, answer: wiringLabel(task, task.solution), task: { ...judged, label: record.label } } };
 }
 
 // 事故触发事件（E14 重伤、E14M 重大、R_COLLAPSE 坍塌）
@@ -486,7 +528,8 @@ export function getActiveEvent(state) {
   if (!Array.isArray(options)) {
     const resolved = resolveDefinition(state, event);
     const pkgId = events.activePkg || selectPackage(state, event);
-    options = prepareOptions(state, resolved.options, pkgId);
+    const fireCount = events.fireCounts[event.id] ?? (events.fired[event.id] !== undefined ? 1 : 0);
+    options = rotateOptions(prepareOptions(state, resolved.options, pkgId), event.id, fireCount);
     text ??= interpolate(state, resolved.text, pkgId);
   }
   return {

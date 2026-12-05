@@ -3,6 +3,7 @@ import { dateOf } from '../state.js';
 import { PACKAGES } from '../data/packages.js';
 import { packageWu } from '../effects.js';
 import { COMPLETION_STATUS_TEXT as COMPLETION } from '../data/text.js';
+import { ACCEPTANCE_TEXT as ACCEPTANCE } from '../data/acceptance-text.js';
 import { TERM_HUD_TEXT as TERM_TEXT, ALMANAC_TEXT } from '../data/solar-terms.js';
 import { termStatus } from '../term-cards.js';
 import { stewardOn } from '../steward.js';
@@ -99,7 +100,13 @@ export function createHud(root, state, onSpeed, { onSettings, onHome, onAlmanac,
     let completion = '';
     if (complete && !state.milestones.M4.done) {
       const passDay = state.flags.E26_passDay;
-      if (state.flags.E26_passed || (passDay != null && passDay <= state.day)) completion = COMPLETION.settling;
+      const hold = state.flags.E26_hold;
+      if (hold && !state.flags.E26_passed) {
+        // 验收卡在门槛上：告诉玩家卡在哪一项、还有几天复核（T22）
+        const reasons = hold.reasons || [];
+        const kind = reasons.includes('trust') && reasons.includes('quality') ? 'holdBoth' : reasons.includes('trust') ? 'holdTrust' : 'holdQuality';
+        completion = fill(ACCEPTANCE.status[kind], { days: Math.max(0, (passDay ?? state.day) - state.day) });
+      } else if (state.flags.E26_passed || (passDay != null && passDay <= state.day)) completion = COMPLETION.settling;
       else if (passDay != null) completion = COMPLETION.waiting.replace('{days}', passDay - state.day);
       else completion = COMPLETION.pending;
     }

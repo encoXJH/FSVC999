@@ -62,3 +62,34 @@ describe('digest', () => {
     assert.ok(!result.reply.includes('undefined') && !result.reply.includes('NaN'));
   });
 });
+
+// T22：信任过低或验收卡住时，李工先说这件事
+describe('advisor 信任提醒', () => {
+  it('信任低于 20 时先提醒进度款要扣', async () => {
+    const s = createState(1, '测试');
+    s.day = 300;
+    s.metrics.trust = 12;
+    const result = await advisor(s);
+    assert.match(result.reply, /建设方的信任只有 12/);
+    assert.match(result.suggestions[0].text, /按期交付节点/);
+  });
+
+  it('验收卡在签字上时先说卡在哪、几天后复核', async () => {
+    const s = createState(1, '测试');
+    s.day = 910;
+    s.metrics.trust = 15;
+    s.flags.E26_hold = { reasons: ['trust'], since: 890 };
+    s.flags.E26_passDay = 930;
+    const result = await advisor(s);
+    assert.match(result.reply, /竣工验收卡在签字上/);
+    assert.match(result.suggestions[0].text, /20 天后复核/);
+  });
+
+  it('信任正常时不提这件事', async () => {
+    const s = createState(1, '测试');
+    s.day = 300;
+    s.metrics.trust = 60;
+    const result = await advisor(s);
+    assert.doesNotMatch(result.reply, /信任/);
+  });
+});

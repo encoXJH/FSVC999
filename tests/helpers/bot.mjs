@@ -39,6 +39,9 @@ function answerEvents(state, strategy) {
       state.rng = rng.state;
     } else if (event.kind) {
       option = quizOption(state, event, unlocked);
+    } else if (event.id === 'E26R') {
+      // 验收整改：有章法的打法都会逐项返工（没有"求快"选项）；乱选仍随机
+      option = unlocked.find((o) => o.key === 'A') || unlocked[0];
     } else {
       const tag = strategy === 'rush' ? 'fast' : 'safe';
       option = unlocked.find((o) => o.tag === tag) || unlocked[0];

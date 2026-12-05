@@ -227,7 +227,7 @@ describe('events', () => {
     assert.equal(s.events.activePkg, 'P07');
     assert.ok(s.events.activeText.includes(PACKAGES.P07.name));
     assert.ok(!s.events.activeText.includes('{pkg}'));
-    assert.ok(s.events.activeOptions[1].effects.includes('delay P07 6'));
+    assert.ok(s.events.activeOptions.find((option) => option.key === 'B').effects.includes('delay P07 6'));
     const day = s.day;
     assert.ok(applyChoice(s, 'E07', 'B').ok);
     assert.equal(s.packages.P07.pausedUntil, day + 5);

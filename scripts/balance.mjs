@@ -56,9 +56,9 @@ function goalText(strategy, metric) {
   return `${goal[0]}–${goal[1]}`;
 }
 
-function evaluate(strategy, metrics, completionRate) {
+function evaluate(strategy, metrics, completionRate, failureRate) {
   const goal = BALANCE_GOALS[strategy];
-  const checks = { finish: null, profit: null, minCash: null, score: null, accidents: null, completion: null };
+  const checks = { finish: null, profit: null, minCash: null, score: null, accidents: null, completion: null, failure: null };
   if (goal.finish) checks.finish = inRange(metrics.finish.mean, goal.finish);
   if (goal.profit) checks.profit = inRange(metrics.profit.mean, goal.profit);
   if (strategy === 'balanced') {
@@ -66,7 +66,11 @@ function evaluate(strategy, metrics, completionRate) {
     checks.score = inRange(metrics.score.mean, goal.score);
   }
   if (strategy === 'rush') checks.accidents = metrics.accidents.mean >= goal.avgAccidents;
-  if (strategy === 'random') checks.completion = completionRate >= goal.finishRate;
+  if (strategy === 'random') {
+    // 乱选不该通关：竣工率要低于上限，失败率要高于下限（目标见 03-DATA §14）
+    checks.completion = completionRate <= goal.maxFinishRate;
+    checks.failure = failureRate >= goal.minFailRate;
+  }
   return checks;
 }
 
@@ -103,7 +107,7 @@ for (const strategy of STRATEGIES) {
   reports.push({
     strategy,
     metrics,
-    checks: evaluate(strategy, metrics, completionRate),
+    checks: evaluate(strategy, metrics, completionRate, results.filter((r) => r.phase === 'failed').length / SEEDS),
     completed,
     completionRate,
     failures: results.filter((r) => r.phase === 'failed').length,

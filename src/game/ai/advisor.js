@@ -1,6 +1,11 @@
 // src/game/ai/advisor.js — 局势分析（05 §5）
 import { ADVISOR_CREW, ADVISOR_FORMAT, SITE_GUIDANCE } from '../data/text.js';
+import { ACCEPTANCE_TEXT } from '../data/acceptance-text.js';
+import { PROGRESS_WITHHOLD_BELOW } from '../data/config.js';
 import { PACKAGES } from '../data/packages.js';
+
+const TRUST = ACCEPTANCE_TEXT.advisor;
+const fill = (template, values) => template.replace(/\{(\w+)\}/g, (_, key) => values[key] ?? '');
 import { allocate, canWork, phaseTrades } from '../alloc.js';
 import { TRADES } from '../data/trades.js';
 import { packageProgress } from '../effects.js';
@@ -25,6 +30,21 @@ function advisorOffline(state, bottlenecks) {
 // 瓶颈检测（04 §8.3 规则）
 function detectBottlenecks(state) {
   const results = [];
+  const trust = Math.round(state.metrics.trust);
+  const hold = state.flags.E26_hold;
+
+  // 规则 0（最优先）：验收卡在门槛上，或信任低到建设方扣发进度款
+  if (hold && !state.flags.E26_passed) {
+    const reasons = hold.reasons || [];
+    const reason = reasons.includes('trust') && reasons.includes('quality') ? '返工和签字' : reasons.includes('trust') ? '签字' : '返工';
+    results.push({
+      desc: fill(TRUST.hold, { reason }),
+      advice: fill(TRUST.holdAdvice, { days: Math.max(0, (state.flags.E26_passDay ?? state.day) - state.day) }),
+      actions: [],
+    });
+  } else if (state.metrics.trust < PROGRESS_WITHHOLD_BELOW) {
+    results.push({ desc: fill(TRUST.lowTrust, { t: trust }), advice: TRUST.lowTrustAdvice, actions: [] });
+  }
 
   // 规则 1：离开学还有 d 天，宿舍和食堂才完成 p%
   const dormProgress = ['P06', 'P07', 'P14'].reduce((a, id) => a + packageProgress(state, id), 0) / 3;

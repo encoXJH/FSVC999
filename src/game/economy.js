@@ -3,7 +3,7 @@
 import { PACKAGES } from './data/packages.js';
 import { TRADES, SPRING_FESTIVAL_DISCOUNT } from './data/trades.js';
 import { POLICIES } from './data/policies.js';
-import { PRICE, MATERIAL_RATE, PROGRESS_RATE, PROGRESS_TRUST_BONUS, PROGRESS_TRUST_PENALTY, FINAL_RATE, OVERHEAD, INTEREST_RATE, FAIL_CASH, FAIL_CASH_DAYS } from './data/config.js';
+import { PRICE, MATERIAL_RATE, PROGRESS_RATE, PROGRESS_TRUST_BONUS, PROGRESS_TRUST_PENALTY, PROGRESS_WITHHOLD_BELOW, PROGRESS_WITHHOLD_RATE, FINAL_RATE, OVERHEAD, INTEREST_RATE, FAIL_CASH, FAIL_CASH_DAYS } from './data/config.js';
 import { monthOf } from './state.js';
 
 // 春节期间（腊月廿三到正月十五，约第 330–350 和 685–705 天）日费折扣
@@ -79,11 +79,18 @@ export function materialCost(phase, wu, mult = 1) {
   return wu * (PRICE[phase] || 0) * MATERIAL_RATE * mult;
 }
 
-// 进度款结算（每 30 天）
-export function progressPayment(state, wuValue) {
+// 进度款比例：信任低到建设方停止按合同拨款（03-DATA §8）
+export function progressRate(state) {
   let rate = PROGRESS_RATE;
   if (state.npcs.zheng.aff >= 60) rate += PROGRESS_TRUST_BONUS;
   if (state.metrics.trust < 40) rate -= PROGRESS_TRUST_PENALTY;
+  if (state.metrics.trust < PROGRESS_WITHHOLD_BELOW) rate = Math.min(rate, PROGRESS_WITHHOLD_RATE);
+  return rate;
+}
+
+// 进度款结算（每 30 天）
+export function progressPayment(state, wuValue) {
+  const rate = progressRate(state);
   const remaining = Math.max(0, state.contract * FINAL_RATE - state.received);
   const amount = Math.round(Math.min(wuValue * rate, remaining) * 100) / 100;
   state.cash += amount;

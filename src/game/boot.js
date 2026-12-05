@@ -36,7 +36,7 @@ import { SITE_OBJECTIVE_BRIEFS } from './data/site-objectives.js';
 import { createDispatchReminder } from './ui/dispatch-reminder.js';
 import { nextDispatchReminder } from './dispatch-reminders.js';
 import { radio as localRadio } from './ai/radio.js';
-import { getActiveEvent, applyChoice, check as checkEvents, eventById, enqueue } from './events.js';
+import { getActiveEvent, applyChoice, applyTask, check as checkEvents, eventById, enqueue } from './events.js';
 import { showTitle } from './ui/title.js';
 import { playIntro } from './intro.js';
 import { configureTutorial, tutorialCheck } from './tutorial.js';
@@ -53,9 +53,12 @@ import { readStones, readSave, writeSave, clearSave, clearSaveIfUnchanged, loadS
 import { createAudio } from './audio.js';
 import { ERROR_TEXT, FILM_TEXT } from './data/text.js';
 import { createDemo, DEMO_CHAPTERS } from './demo.js';
-import { ECHO_CHAPTER, ECHO_SCENE, ECHO_TEXT, ECHO_TRIAL } from './data/echo-trial.js';
+import { ECHO_CHAPTER, ECHO_SCENE, ECHO_SHOTS, ECHO_TEXT, ECHO_TRIAL } from './data/echo-trial.js';
+import { ACCEPTANCE_TEXT } from './data/acceptance-text.js';
+import { PROGRESS_WITHHOLD_BELOW } from './data/config.js';
 import { echoTrialFinished, echoTrialChoice, echoTrialExcerpt } from './echo-trial.js';
 import { createEchoSiteView } from './echo-site-view.js';
+import { taskFor, faultyTools } from './term-tasks.js';
 import { showEchoTrial } from './ui/echo-trial.js';
 import { createDebugPanel } from './ui/debug.js';
 import { phaseWu, packageWu } from './effects.js';
@@ -518,7 +521,7 @@ async function startGame() {
   tooltip.style.cssText = 'position:fixed;pointer-events:none;background:rgba(8,12,18,.85);color:#f3c873;padding:6px 12px;border-radius:4px;font:14px/1.5 "Noto Serif SC",serif;display:none;z-index:12';
   document.body.appendChild(tooltip);
   const picker = createPicker(core.camera, pickBoxes, (hit) => {
-    if (!hit) { tooltip.style.display = 'none'; return; }
+    if (!hit || taskOpen) { tooltip.style.display = 'none'; return; }
     const pkg = hit.pkg ? state.packages[hit.pkg] : null;
     const def = hit.pkg ? PACKAGES[hit.pkg] : null;
     const phase = pkg && def ? def.phases[pkg.phaseIdx] : null;
@@ -583,17 +586,26 @@ async function startGame() {
   }
   const canvas = core.renderer.domElement;
   const gardenView = createTermGardenView(core.scene);
-  const echoView = echoTrial ? createEchoSiteView(core.scene) : null;
+  // 临时配电点：惊蛰动手题的接线现场与雨中回响共用。它是剧情摆件，只在题目和回响镜头里显示；
+  // 那块地第 40 天起是校门楼的基坑，所以正式局用完就要收起来。
+  const echoView = createEchoSiteView(core.scene);
+  let taskOpen = false;
   const trailView = demoMode ? null : createTrailSceneView(core.scene, core.camera, canvas);
   let canvasPointerDown = null;
   core.renderer.domElement.addEventListener('pointerdown', (e) => {
     canvasPointerDown = { x: e.clientX, y: e.clientY, button: e.button };
   });
   document.addEventListener('click', (e) => {
-    if (echoTrial || e.target !== canvas || e.button !== 0 || !canvasPointerDown) return;
+    if (e.target !== canvas || e.button !== 0 || !canvasPointerDown) return;
     const down = canvasPointerDown;
     canvasPointerDown = null;
-    if (down.button !== 0 || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
+    if (down.button !== 0 || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;   // 拖动镜头不算点选
+    // 接线题进行中：点三维配电箱上的器材或端子，与点面板按钮等效。
+    if (taskOpen) {
+      termCard.pickInScene(echoView.pick(e.clientX, e.clientY, canvas.getBoundingClientRect(), core.camera));
+      return;
+    }
+    if (echoTrial) return;
     if (homeVisible || endingStarted || state.events.active || modal.visible || camFly.flying) return;
     if (inspectTrailAt(e.clientX, e.clientY)) return;
     const hit = picker.lastHit;
@@ -622,14 +634,12 @@ async function startGame() {
   const gameUi = document.createElement('div');
   gameUi.id = 'game-ui';
   let echoCue = null;
-  if (echoTrial) {
-    gameUi.classList.add('echo-chapter');
-    echoCue = document.createElement('div');
-    echoCue.id = 'echo-site-cue';
-    echoCue.setAttribute('role', 'status');
-    echoCue.hidden = true;
-    gameUi.appendChild(echoCue);
-  }
+  gameUi.classList.toggle('echo-chapter', echoTrial);
+  echoCue = document.createElement('div');
+  echoCue.id = 'echo-site-cue';
+  echoCue.setAttribute('role', 'status');
+  echoCue.hidden = true;
+  gameUi.appendChild(echoCue);
   document.body.appendChild(gameUi);
   const objectives = !chapterTrial && !demoMode && !debug && !q.has('jump')
     ? createSiteObjectives(gameUi, state, { focus: (id) => focusPackage(id, 160) }) : null;
@@ -717,6 +727,18 @@ async function startGame() {
     metricsPanel.setGuide(reminder?.trade ?? null);
   }
 
+  // 动手题：规则层按接线结果判定，结算与选项完全相同；三维配电箱同步画线，通电后按结果亮灯。
+  function chooseTask(eventId, wiring) {
+    const r = applyTask(state, eventId, wiring);
+    if (r.ok) {
+      audio.stopSpeech('event');
+      radio.addLine('system', [r.quiz.verdict, r.quiz.effect || r.quiz.explain].filter(Boolean).join('：'));
+      tutorialCheck(state);
+      saveNow();
+    }
+    return r;
+  }
+
   function chooseEvent(eventId, key, speech = '') {
     const r = applyChoice(state, eventId, key, speech);
     if (r.ok) {
@@ -742,7 +764,20 @@ async function startGame() {
   }
   // 剧本事件用原弹窗，节气卡和寻迹线索用节气卡；对外仍是一个 modal
   const eventModal = createModal(gameUi, chooseEvent);
-  const termCard = createTermCard(gameUi, chooseEvent);
+  const termCard = createTermCard(gameUi, chooseEvent, {
+    onTask: chooseTask,
+    onWiring(wiring, picked, submitted, judged) {
+      if (!taskOpen) return;
+      echoView.setWiring(wiring, submitted ? judged.faults.map((fault) => fault.tool) : null);
+      // 手里拿着器材时亮出可以接的端子；空手时亮出还没用上的器材
+      const lit = new Set();
+      if (picked) for (const terminal of taskTerminals) lit.add(`terminal:${terminal.id}`);
+      else for (const tool of taskTools) if (!wiring[tool.id]) lit.add(`tool:${tool.id}`);
+      echoView.setHighlight(lit);
+      if (submitted) echoView.show(judged.correct ? 'ok' : 'risk');
+    },
+  });
+  const taskTools = [], taskTerminals = [];
   const trailCard = createTrailSceneCard(gameUi, { onClose: () => { trailApproach = false; } });
   const almanac = createAlmanac(gameUi, state, trailView ? {
     onTrailLocate(id) {
@@ -793,7 +828,8 @@ async function startGame() {
   });
   const consequenceQueue = [];
   let consequenceResume = null;
-  let echoArriving = false, echoFocused = false;
+  let echoArriving = false, echoFocused = null;
+  let progressWithheld = false;   // 上一次进度款是否被扣发，用来只在状态变化时播报
   const consequenceCard = createConsequenceCard(gameUi, {
     onContinue(output) { showNextConsequence(output); },
     onRemedy(output, remedy) {
@@ -811,22 +847,73 @@ async function startGame() {
     termCard.hide();
     almanac.close();
     trailCard.close();
+    closeTask();
   }
+  // 打开动手题：显示配电箱、镜头正对箱体。无人演示按选项键作答，不走这里。
+  // 常规镜头最近 40 米；配电点显示期间允许贴近到十几米，接线时点得准端子，雨里也看得清线和闸刀。
+  let siteMinDistance = null;
+  function allowCloseUp() {
+    if (siteMinDistance === null) siteMinDistance = cameraRig.controls.minDistance;
+    cameraRig.controls.minDistance = 6;
+  }
+  function restoreDistance() {
+    if (siteMinDistance === null) return;
+    cameraRig.controls.minDistance = siteMinDistance;
+    siteMinDistance = null;
+  }
+  function openTask(ev) {
+    taskOpen = true;
+    taskTools.length = 0; taskTerminals.length = 0;
+    for (const tool of ev.card.task.tools) taskTools.push(tool.id);
+    for (const terminal of ev.card.task.terminals) taskTerminals.push(terminal.id);
+    echoView.setWiring({});
+    echoView.setHighlight(null);
+    echoView.showTask();
+    shadowDirty = true;
+    allowCloseUp();
+    const shot = echoView.framing(window.innerWidth < 700 ? ECHO_SHOTS.narrow : ECHO_SHOTS.wide);
+    camFly.flyTo(shot.frame, 0, ECHO_SHOTS.wide.seconds, shot.from);
+  }
+  function closeTask() {
+    if (!taskOpen) return;
+    taskOpen = false;
+    echoView.setHighlight(null);
+    if (!echoTrial) echoView.hide();
+    shadowDirty = true;
+    if (echoView.outcome() === undefined) restoreDistance();
+  }
+  // 把玩家当时的接法摆回配电点。隐患未排除时错的线是红色；补救后现场已按补救方案重接，线恢复器材本色，
+  // 只留指示灯和闸刀表示结果。返回是否真的显示或换了状态（用来决定要不要重算阴影）。
+  function showJingzheSite(outcome) {
+    const record = state.termTasks?.jingzhe;
+    const before = echoView.outcome();
+    const unsafe = record && ['risk', 'miss'].includes(outcome);
+    echoView.setWiring(record?.wiring || {}, unsafe ? faultyTools(taskFor('jingzhe'), record.wiring) : null);
+    echoView.show(outcome);
+    return before !== outcome;
+  }
+  // 惊蛰回响先落到配电点：显示玩家的接法，镜头转过去，等镜头到了再出回响卡。
+  // 每一条回响（先预警、后补救兑现或事故）都重新走一遍；镜头已在配电点时不再飞。
+  // 短章有"雨前决定 / 雨中现场 / 记住结果"三步提示；正式局只在回响卡上标出这是现场。
   function stageEchoSite(output) {
-    if (echoFocused) return true;
-    if (!echoArriving) {
-      echoArriving = true;
+    if (echoFocused === output) return true;
+    if (echoArriving !== output) {
+      // 新的一条回响：先把现场摆成它的结果；镜头已经在配电点时不再飞
+      const hadSite = echoView.outcome() !== undefined;
+      echoArriving = output;
       closeSceneOverlays();
-      echoView.show(output.outcome);
-      echoCue.textContent = ECHO_TEXT.arriving;
+      allowCloseUp();
+      if (showJingzheSite(output.outcome)) shadowDirty = true;
+      echoCue.textContent = hadSite ? `${ECHO_TEXT.scene} · ${ECHO_TEXT.statuses[output.outcome].light}` : ECHO_TEXT.arriving;
       echoCue.hidden = false;
+      if (hadSite) { echoFocused = output; return true; }
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const radius = window.innerWidth < 700 ? ECHO_SCENE.narrowRadius : ECHO_SCENE.radius;
-      camFly.flyTo(echoView.center, radius, reduced ? 0.14 : ECHO_SCENE.seconds);
+      const shot = echoView.framing(window.innerWidth < 700 ? ECHO_SHOTS.narrow : ECHO_SHOTS.wide);
+      camFly.flyTo(shot.frame, 0, reduced ? 0.14 : ECHO_SCENE.seconds, shot.from);
       return false; // 队列保持未消费，模拟继续暂停，直到镜头实际抵达。
     }
     if (camFly.flying) return false;
-    echoFocused = true;
+    echoFocused = output;
     return true;
   }
   function echoPresentation(output, status) {
@@ -844,8 +931,9 @@ async function startGame() {
   function showNextConsequence(output) {
     if (consequenceCard.visible) return;
     const queued = consequenceQueue[0];
-    const trialStatus = echoTrial && queued?.term === 'jingzhe' ? ECHO_TEXT.statuses[queued.outcome] : null;
-    if (trialStatus && !stageEchoSite(queued)) return;
+    const isJingzhe = queued?.term === 'jingzhe' && !demoMode;
+    const trialStatus = echoTrial && isJingzhe ? ECHO_TEXT.statuses[queued.outcome] : null;
+    if (isJingzhe && !stageEchoSite(queued)) return;
     const next = consequenceQueue.shift();
     if (!next && output && consequenceResume) {
       if (speedRevision === consequenceResume.revision) changeSpeed(consequenceResume.speed);
@@ -855,8 +943,16 @@ async function startGame() {
       closeSceneOverlays();
       const presentation = trialStatus ? echoPresentation(next, trialStatus) : null;
       if (!presentation && next.kind === 'planting') camFly.flyTo(gardenView.center, 44);
-      else if (!presentation && next.pkg) focusPackage(next.pkg, next.kind === 'drainage' ? 125 : 165);
-      consequenceCard.show(next, ['risk', 'miss'].includes(next.outcome) ? rescueForTerm(state, next.term) : null, presentation);
+      else if (!presentation && next.pkg && next.term !== 'jingzhe') focusPackage(next.pkg, next.kind === 'drainage' ? 125 : 165);
+      // 同一张卡的第二条回响（先预警、后补救兑现）镜头已在配电点，只需把现场摆成新的结果
+      if (next.term === 'jingzhe' && !demoMode && !isJingzhe && showJingzheSite(next.outcome)) shadowDirty = true;
+      const remedy = ['risk', 'miss'].includes(next.outcome) ? rescueForTerm(state, next.term) : null;
+      consequenceCard.show(next, remedy, presentation);
+      echoCue.hidden = true;
+    } else if (!consequenceQueue.length && !echoTrial && !taskOpen && echoView.outcome() !== undefined) {
+      echoView.hide();   // 正式局：回响看完就收起摆件，那块地之后是校门楼的基坑
+      shadowDirty = true;
+      restoreDistance();
     }
   }
   function queueConsequence(output) {
@@ -872,7 +968,7 @@ async function startGame() {
   }
   const modal = {
     show(event) { (event.kind ? termCard : eventModal).show(event); },
-    hide() { eventModal.hide(); termCard.hide(); consequenceCard.hide(); },
+    hide() { eventModal.hide(); termCard.hide(); consequenceCard.hide(); closeTask(); },
     get visible() { return eventModal.visible || termCard.visible || almanac.visible || consequenceCard.visible || trailCard.visible || consequenceQueue.length > 0; },
   };
   function updateSceneFocus() {
@@ -880,7 +976,7 @@ async function startGame() {
     const active = state.events.active;
     const storm = eventModal.visible && (active === 'E04' || active === 'E17');
     const seenTrail = trailCard.visible || termCard.kind === 'trail';
-    const focus = storm || seenTrail || consequenceCard.visible || consequenceQueue.length > 0
+    const focus = storm || seenTrail || taskOpen || consequenceCard.visible || consequenceQueue.length > 0
       || (trailApproach && !almanac.visible && !eventModal.visible && !termCard.visible);
     gameUi.classList.toggle('scene-focus', !!focus);
   }
@@ -1323,18 +1419,23 @@ async function startGame() {
         ev.location = PACKAGES[scenePkg]?.name || '';
         if (!demoMode) ev.decision = stewardBriefing(state, ev);
         ev.echoGuided = echoTrial && ev.id === ECHO_TRIAL.eventId;
+        // 动手题只让玩家亲手做；无人演示、调试快进仍按选项键作答。
+        ev.taskInteractive = !demoMode;
         if (objectives && Object.hasOwn(SITE_OBJECTIVE_BRIEFS, ev.id)) ev.siteObjective = SITE_OBJECTIVE_BRIEFS[ev.id];
         objectives?.update(true);
         modal.show(ev);
+        if (ev.card?.task && ev.taskInteractive) openTask(ev); else closeTask();
         if (ev.decision) saveNow();
         if (ev.id === 'E01' && state.tutorial.fastStart === true) changeSpeed(0);
         audio.speak(ev.speaker, ev.text, { queue: true, channel: 'event' });
-        if (scenePkg && !ev.echoGuided) focusPackage(scenePkg, ev.id === 'E01' ? 260 : 190);
+        if (scenePkg && !ev.echoGuided && !taskOpen) focusPackage(scenePkg, ev.id === 'E01' ? 260 : 190);
         audio.play('sfx_event.mp3');
       }
     }
 
     updateSceneFocus();
+    // 接线题做完、卡片关掉后收起配电箱；它占的那块地第 40 天起是校门楼的基坑。
+    if (taskOpen && !termCard.visible) closeTask();
 
     // 按速度档推进 stepDay（累加器处理小数天，一帧最多 3 天）
     if (speed > 0 && state.phase === 'play' && !state.events.active && !modal.visible) {
@@ -1361,7 +1462,13 @@ async function startGame() {
           // 预警音是柔和的双音（−17 LUFS），按原音量 0.65 播放会被紧张音乐盖住，改为与其他通知音同档
           else if (output.type === 'accident' || output.type === 'weatherWarn') audio.play('sfx_alarm.mp3', 'sfx', 1);
           if (output.type === 'notice' && output.text) radio.addLine('system', output.text, { typewriter: true });
-          if (output.type === 'payment' && output.amount > 0) toast.show(`进度款到账 ${Math.round(output.amount)} 万`);
+          if (output.type === 'payment' && output.amount > 0) {
+            // 信任低到建设方扣款时明确告诉玩家原因；恢复时也说一声（各只说一次）
+            const held = state.metrics.trust < PROGRESS_WITHHOLD_BELOW;
+            if (held || progressWithheld) radio.addLine(held ? 'zheng' : 'zheng', held ? ACCEPTANCE_TEXT.withheld : ACCEPTANCE_TEXT.withheldOff, { typewriter: true });
+            progressWithheld = held;
+            toast.show(`进度款到账 ${Math.round(output.amount)} 万${held ? '（扣发一半）' : ''}`);
+          }
         }
         tutorialCheck(state);
         if (state.day % 30 === 0) saveNow();
