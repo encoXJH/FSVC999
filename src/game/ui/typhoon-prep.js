@@ -1,0 +1,84 @@
+// src/game/ui/typhoon-prep.js — 台风限时抢险的界面（T24）：倒计时、进度、结果
+// 所有文字用 textContent 写入，来自 data/typhoon-prep-text.js；界面不判定规则，只把结果回调出去。
+import { TYPHOON_PREP_TEXT as T } from '../data/typhoon-prep-text.js';
+import { prepProgress, prepLevel } from '../typhoon-prep.js';
+
+const fill = (template, values) => template.replace(/\{(\w+)\}/g, (_, key) => values[key] ?? '');
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+export function createTyphoonPrepPanel(root, { onFinish } = {}) {
+  const panel = el('div', 'typhoon-prep');
+  panel.id = 'typhoon-prep';
+  panel.hidden = true;
+  const title = el('div', 'typhoon-prep-title', T.title);
+  const time = el('div', 'typhoon-prep-time');
+  const hint = el('div', 'typhoon-prep-hint', T.hint);
+  const kinds = el('div', 'typhoon-prep-kinds');
+  const result = el('div', 'typhoon-prep-result');
+  result.hidden = true;
+  const next = el('button', 'typhoon-prep-next', '继续');
+  next.type = 'button';
+  next.hidden = true;
+  panel.append(title, time, hint, kinds, result, next);
+  root.appendChild(panel);
+
+  let session = null;
+  next.addEventListener('click', () => { const level = prepLevel(session); hide(); onFinish?.(level); });
+
+  function renderKinds() {
+    kinds.replaceChildren();
+    const { perKind } = prepProgress(session);
+    for (const kind of Object.keys(T.kinds)) {
+      const stat = perKind[kind];
+      if (!stat) continue;
+      const row = el('div', `typhoon-prep-kind${stat.done === stat.total ? ' done' : ''}`);
+      row.append(el('span', 'typhoon-prep-kind-name', T.kinds[kind]), el('span', 'typhoon-prep-kind-count', `${stat.done}/${stat.total}`));
+      kinds.appendChild(row);
+    }
+  }
+
+  function hide() {
+    panel.hidden = true;
+    session = null;
+  }
+
+  return {
+    start(newSession, seconds) {
+      session = newSession;
+      panel.hidden = false;
+      result.hidden = true;
+      next.hidden = true;
+      hint.hidden = false;
+      this.tick(seconds);
+      renderKinds();
+    },
+    // 每帧调用：更新倒计时。到点时进入结果态（是否完成由调用方判断，这里只负责显示）
+    tick(secondsLeft) {
+      if (!session || !result.hidden) return;
+      time.textContent = fill(T.timeLeft, { s: Math.max(0, Math.ceil(secondsLeft)) });
+      time.classList.toggle('urgent', secondsLeft <= 10);
+    },
+    handled() { if (session) renderKinds(); },
+    finish() {
+      if (!session) return;
+      const level = prepLevel(session);
+      time.textContent = T.level[level];
+      time.classList.remove('urgent');
+      hint.hidden = true;
+      result.textContent = T.result[level];
+      result.dataset.level = level;
+      result.hidden = false;
+      next.hidden = false;
+      next.focus?.();
+    },
+    get visible() { return !panel.hidden && !!session; },
+    get finished() { return !!session && !result.hidden; },
+    hide,
+  };
+}

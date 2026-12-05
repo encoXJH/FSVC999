@@ -44,6 +44,11 @@ export const CONCRETE_RESERVE_WU = 60;    // 开工时仓库里的应急料
 export const CONCRETE_EMERGENCY_WU = 20;  // 没人下单、库存空了时的紧急采购：量小
 export const CONCRETE_EMERGENCY_COST = 5;  // 紧急采购每批的加急费（万）：不作为的人不会停工，只是多花钱
 export const POUR_RAIN_QUALITY = -10;     // 大雨及以上浇筑主体，当天计入的质量扣分（与冒雨施工同一档）
+// T24 台风限时抢险：预警后限时处理场景里的塔吊、工棚和撤人集合点，完成度换算成原有的三档防台。
+export const TYPHOON_PREP_SECONDS = 60;   // 限时
+export const TYPHOON_PREP_FULL = 0.8;     // 完成度达到此值算"全面防台"
+export const TYPHOON_PREP_PARTIAL = 0.4;  // 达到此值算"只降塔吊"，否则"没防"
+export const TYPHOON_PREP_WEIGHTS = Object.freeze({ crane: 1, camp: 1, muster: 1 });   // 三类目标等权
 
 // §5 政策（详见 policies.js）
 // §6 指标动态

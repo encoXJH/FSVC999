@@ -35,6 +35,11 @@ import { createSiteObjectives } from './ui/site-objectives.js';
 import { SITE_OBJECTIVE_BRIEFS } from './data/site-objectives.js';
 import { createDispatchReminder } from './ui/dispatch-reminder.js';
 import { createDispatchPanel } from './ui/dispatch.js';
+import { createTyphoonPrepView, scanTyphoonTargets } from './typhoon-prep-view.js';
+import { createTyphoonPrepPanel } from './ui/typhoon-prep.js';
+import { startTyphoonPrep, handleTarget, prepLevel } from './typhoon-prep.js';
+import { TYPHOON_PREP_TEXT } from './data/typhoon-prep-text.js';
+import { TYPHOON_PREP_SECONDS } from './data/config.js';
 import { allocate } from './alloc.js';
 import { nextDispatchReminder } from './dispatch-reminders.js';
 import { radio as localRadio } from './ai/radio.js';
@@ -604,6 +609,12 @@ async function startGame() {
     const down = canvasPointerDown;
     canvasPointerDown = null;
     if (down.button !== 0 || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;   // 拖动镜头不算点选
+    // 台风抢险进行中：点塔吊、工棚、集合点
+    if (prepSession && !prepPanel.finished) {
+      const hit = prepView.pick(e.clientX, e.clientY, canvas.getBoundingClientRect(), core.camera);
+      if (hit && handleTarget(prepSession, hit.id)) { prepView.markDone(hit.id); prepPanel.handled(); }
+      return;
+    }
     // 接线题进行中：点三维配电箱上的器材或端子，与点面板按钮等效。
     if (taskOpen) {
       termCard.pickInScene(echoView.pick(e.clientX, e.clientY, canvas.getBoundingClientRect(), core.camera));
@@ -792,6 +803,47 @@ async function startGame() {
     }
     return r;
   }
+  // 台风限时抢险（T24）：E04 / E17 不再弹三选一，玩家在限时内处理场景里的塔吊、工棚和撤人。
+  // 无人演示和调试快进仍按选项键作答。
+  const TYPHOON_EVENTS = Object.freeze({ E04: 'typhoon1', E17: 'typhoon2' });
+  const TYPHOON_PREP_OPTION = Object.freeze({ full: 'A', partial: 'B', none: 'C' });   // 三档对应的原选项键
+  const prepView = createTyphoonPrepView(core.scene);
+  const prepPanel = createTyphoonPrepPanel(gameUi, { onFinish: () => finishTyphoonPrep() });
+  let prepSession = null, prepEndsAt = 0;
+  function startTyphoonPrepFor(eventId) {
+    if (prepSession) return;   // 同一场台风只启动一次
+    const { cranes, camps } = scanTyphoonTargets(core.scene);
+    const targets = prepView.start({ cranes, camps, muster: { x: 0, z: 60 } });
+    prepSession = startTyphoonPrep(targets);
+    prepEndsAt = performance.now() + TYPHOON_PREP_SECONDS * 1000;
+    prepPanel.start(prepSession, TYPHOON_PREP_SECONDS);
+    // 抢险时把会挡住目标的界面收起来：调度面板、调试面板
+    for (const sel of ['#dispatch-panel', '.dispatch-toggle', '#debug-panel']) document.querySelector(sel)?.style.setProperty('display', 'none');
+    radio.addLine('zhou', fill(TYPHOON_PREP_TEXT.alarm, { seconds: TYPHOON_PREP_SECONDS }), { typewriter: true });
+    audio.play('sfx_alarm.mp3', 'sfx', 1);
+    camFly.flyTo(prepView.center(), prepView.radius(), 0.9);
+    changeSpeed(0);
+  }
+  function finishTyphoonPrep() {
+    if (!prepSession) return;
+    const eventId = state.events.active;
+    const session = prepSession;
+    prepSession = null;
+    prepView.hide();
+    prepPanel.hide();   // 两条路径（玩家点"继续"、调试接口）都把面板收起来
+    for (const sel of ['#dispatch-panel', '.dispatch-toggle', '#debug-panel']) document.querySelector(sel)?.style.removeProperty('display');
+    if (!Object.hasOwn(TYPHOON_EVENTS, eventId)) return;
+    // 完成度换算成原来的三档，再按档位对应的原选项键结算：
+    // 费用、旗标、记忆、台词全部沿用原事件，游戏数值不变。
+    const level = prepLevel(session);
+    const result = applyChoice(state, eventId, TYPHOON_PREP_OPTION[level]);
+    if (!result.ok) return;
+    radio.addLine('system', `${TYPHOON_PREP_TEXT.level[level]}：${TYPHOON_PREP_TEXT.result[level]}`);
+    if (result.reply) radio.addLine(result.reply.npc, result.reply.text, { typewriter: true });
+    audio.stopSpeech('event');
+    saveNow();
+  }
+
   // 剧本事件用原弹窗，节气卡和寻迹线索用节气卡；对外仍是一个 modal
   const eventModal = createModal(gameUi, chooseEvent);
   const termCard = createTermCard(gameUi, chooseEvent, {
@@ -1354,6 +1406,13 @@ async function startGame() {
     },
     answerEvent(key, speech = '') {
       if (!state.events.active) return { ok: false };
+      // 台风抢险进行中：直接按"全面防台"收尾
+      if (prepSession && Object.hasOwn(TYPHOON_EVENTS, state.events.active)) {
+        for (const t of prepSession.targets) handleTarget(prepSession, t.id);
+        prepPanel.finish();
+        finishTyphoonPrep();
+        return { ok: true };
+      }
       // 动手题（接线）没有选项键：调试和脚本用正确接法直接提交
       const task = taskFor(getActiveEvent(state)?.card?.term);
       const result = task
@@ -1445,6 +1504,11 @@ async function startGame() {
     if (!echoTrial && endingReady()) { void startEnding(); return; }
     demo?.tick();
     if (consequenceQueue.length && !consequenceCard.visible) showNextConsequence();
+    if (prepSession && !prepPanel.finished) {
+      const left = (prepEndsAt - performance.now()) / 1000;
+      prepPanel.tick(left);
+      if (left <= 0) prepPanel.finish();
+    }
 
     // 先展示待处理事件，再决定是否推进；活跃事件本身比弹窗可见性更权威。
     if (state.events.active && !modal.visible && echoScenePrimed) {
@@ -1458,6 +1522,10 @@ async function startGame() {
         ev.taskInteractive = !demoMode;
         if (objectives && Object.hasOwn(SITE_OBJECTIVE_BRIEFS, ev.id)) ev.siteObjective = SITE_OBJECTIVE_BRIEFS[ev.id];
         objectives?.update(true);
+        // 台风抢险进行中：不重复弹事件，也不被别的弹窗打断
+        if (prepSession) return;
+        const isTyphoon = Object.hasOwn(TYPHOON_EVENTS, ev.id) && !demoMode;
+        if (isTyphoon) { startTyphoonPrepFor(ev.id); return; }
         modal.show(ev);
         if (ev.card?.task && ev.taskInteractive) openTask(ev); else closeTask();
         if (ev.decision) saveNow();

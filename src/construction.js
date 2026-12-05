@@ -2407,6 +2407,7 @@ export function createEarlySiteConstruction(U) {
   const fence = makeFence(U);
   const marks = makeLandmarks(U);
   const camp = makeCamp();
+  camp.g.name = 'worker-camp';   // 游戏层按名字找工棚（台风抢险要点击它）
   root.add(fence.g, marks.g, camp.g);
   const trucks = makeSiteTraffic(root, 5);
   const excavators = [];   // 早期工地没有基坑和挖掘机；保留空数组让调用处一致
@@ -2466,6 +2467,7 @@ export function createConstruction(U) {
       const need = Math.max(b.height + 16, ...foot.filter((f) => distTo(best[0], best[1], f.p) < reach).map((f) => f.top + 7));
       const c = makeCrane(need);
       c.position.set(best[0], 0, best[1]); c.userData.phase = rand() * 6.28; c.userData.b = b; c.userData.i = i;
+      c.name = 'tower-crane';   // 游戏层按名字找塔吊（台风抢险要点击它）
       root.add(c); cranes.push(c);
       return c;
     });
@@ -2509,7 +2511,7 @@ export function createConstruction(U) {
   const fence = makeFence(U); root.add(fence.g);
   const wallFence = makeWallFence(); root.add(wallFence.g);
   const marks = makeLandmarks(U); root.add(marks.g);
-  const camp = makeCamp(); root.add(camp.g);
+  const camp = makeCamp(); camp.g.name = 'worker-camp'; root.add(camp.g);
 
   const trucks = makeSiteTraffic(root);
   // night welding sparks
