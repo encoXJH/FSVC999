@@ -4,6 +4,8 @@ import { TRAIL_CLUES, TRAIL_TEXT } from '../data/trail.js';
 import { TRAIL_SCENE_TEXT as S } from '../data/trail-scene.js';
 import { trailSceneStatus } from '../trail-scene.js';
 import { TERM_EVENTS, termEventId, termSummary } from '../term-cards.js';
+import { taskFor, wiringLabel } from '../term-tasks.js';
+import { TERM_TASK_TEXT as K } from '../data/term-tasks.js';
 import { cardOccurrence, currentTerm } from '../solar-terms.js';
 import { PACKAGES } from '../data/packages.js';
 import { TERM_SITE_ADDITIONS, TERM_CONSEQUENCE_TEXT as C } from '../data/term-consequences.js';
@@ -51,12 +53,15 @@ export function createAlmanac(root, state, { onClose, onTrailLocate, onTrailRela
       return;
     }
     const event = TERM_EVENTS[termEventId(key)];
+    // 动手题回看时显示正确接法，以及玩家当时实际接在了哪里
+    const task = event.card.task ? taskFor(key) : null;
     detail.append(
       el('div', `almanac-verdict ${record.ok ? 'ok' : 'miss'}`, `${term.card.subject} · ${record.ok ? T.ok : T.miss}`),
       el('p', 'almanac-question', term.card.prompt),
-      labelled('almanac-line', T.answerLabel, event.options.find((option) => option.correct).label),
+      labelled('almanac-line', task ? K.answer : T.answerLabel, task ? wiringLabel(task, task.solution) : event.options.find((option) => option.correct).label),
       el('p', 'almanac-explain', term.card.explain),
     );
+    if (task && record.task?.label) detail.appendChild(labelled('almanac-line', K.picked, record.task.label));
     const consequence = record.consequence;
     if (consequence) {
       const text = consequence.outcome === 'ok' ? event.card.consequence?.safe

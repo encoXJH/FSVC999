@@ -29,7 +29,9 @@ export function echoTrialChoice(state) {
   const key = state.events.lastChoices?.[ECHO_TRIAL.eventId];
   const picked = eventById(ECHO_TRIAL.eventId)?.options.find((option) => option.key === key);
   const entry = getConsequence(state, 'jingzhe');
-  return picked && entry ? { label: picked.label, day: entry.answerDay, rescueDay: entry.rescueDay } : null;
+  // 亲手接线时显示玩家实际接法；按选项键作答（无人演示、调试）时仍显示原选项文字。
+  const label = state.termTasks?.jingzhe?.label || picked?.label;
+  return label && entry ? { label, day: entry.answerDay, rescueDay: entry.rescueDay } : null;
 }
 
 export function echoTrialExcerpt(state) {

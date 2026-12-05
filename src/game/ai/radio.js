@@ -11,8 +11,12 @@ import { advisor } from './advisor.js';
 import { applyChoice, getActiveEvent } from '../events.js';
 import { isManagerDecision, managerChoice, managerReceipt } from '../manager-decision.js';
 import { MANAGER_DECISION_TEXT as DECISION } from '../data/manager-decisions.js';
+import { taskFor } from '../term-tasks.js';
+import { TERM_TASK_TEXT } from '../data/term-tasks.js';
 
 const decisionReply = (text = DECISION.clarify) => ({ speaker: 'li', text, actions: [], valid: false, executed: 0 });
+// 动手题不能靠"选 A"或说出选项文字来答，必须到配电箱上亲手接。
+const taskReply = () => ({ speaker: 'li', text: TERM_TASK_TEXT.radio, actions: [], valid: false, executed: 0 });
 
 function confirmManagerChoice(state, clean) {
   const event = getActiveEvent(state);
@@ -32,6 +36,7 @@ export async function radio(state, playerInput) {
   if (!clean) return { speaker: 'li', text: '经理，信号不好，没听清。', actions: [], valid: false, executed: 0 };
 
   if (isManagerDecision(state.events.active)) return confirmManagerChoice(state, clean);
+  if (taskFor(getActiveEvent(state)?.card?.term)) return taskReply();
 
   const result = radioOffline(state, clean);
 

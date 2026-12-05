@@ -1,9 +1,11 @@
-// src/game/ui/term-card.js — 节气卡 / 寻迹线索卡（10-JIEQI §7）
-// 所有文字用 textContent 写入；判定和数值都在规则层，界面只把读数换成选项键。
+// src/game/ui/term-card.js — 节气卡 / 寻迹线索卡（10-JIEQI §7、§4.4）
+// 所有文字用 textContent 写入；判定和数值都在规则层，界面只把读数或接线结果交回去。
 import { TERM_CARD_TEXT as T, WIDGET_READOUTS, SEASON_NAMES } from '../data/solar-terms.js';
+import { TERM_TASK_TEXT as K } from '../data/term-tasks.js';
 import { TRAIL_TEXT } from '../data/trail.js';
 import { ECHO_TEXT } from '../data/echo-trial.js';
 import { NPCS } from '../data/npcs.js';
+import { placeTool, removeLast, wiringComplete } from '../term-tasks.js';
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -14,11 +16,13 @@ function el(tag, className, text) {
 
 const fill = (template, values) => template.replace(/\{(\w+)\}/g, (_, key) => values[key] ?? '');
 
-export function createTermCard(root, onChoice, { onClose } = {}) {
+export function createTermCard(root, onChoice, { onClose, onTask = null, onWiring = null } = {}) {
   let mask = null, kind = null;
+  let wiring = null, pickedTool = null, taskArea = null, submitted = false;
 
   function hide() {
     if (mask) { mask.remove(); mask = null; kind = null; }
+    wiring = null; pickedTool = null; taskArea = null; submitted = false;
   }
 
   function buildSide(event) {
@@ -49,10 +53,15 @@ export function createTermCard(root, onChoice, { onClose } = {}) {
     const result = el('div', `term-result ${quiz.correct ? 'ok' : 'miss'}`);
     result.setAttribute('role', 'status');
     result.appendChild(el('div', 'term-verdict', quiz.verdict));
-    if (picked) result.appendChild(el('div', 'term-picked', picked));
+    if (quiz.task?.label) {
+      const mine = el('div', 'term-picked');
+      mine.append(el('span', 'term-label', K.picked), el('span', '', quiz.task.label));
+      result.appendChild(mine);
+    } else if (picked) result.appendChild(el('div', 'term-picked', picked));
+    if (quiz.task?.summary) result.appendChild(el('div', 'term-task-summary', quiz.task.summary));
     if (quiz.answer) {
       const answer = el('div', 'term-answer');
-      answer.append(el('span', 'term-label', T.answerLabel), el('span', '', quiz.answer));
+      answer.append(el('span', 'term-label', quiz.task ? K.answer : T.answerLabel), el('span', '', quiz.answer));
       result.appendChild(answer);
     }
     if (quiz.explain) result.appendChild(el('div', 'term-explain', quiz.explain));
@@ -65,6 +74,88 @@ export function createTermCard(root, onChoice, { onClose } = {}) {
     next.focus?.();
   }
 
+  // 动手题面板：两列按钮（器材 / 端子），状态文字和通电按钮。
+  // 接线状态由本组件持有；每次变化都通知主循环，让三维配电箱同步画线和高亮。
+  function buildTask(event, card, answerArea, body, guided) {
+    const task = card.task;
+    wiring = {};
+    pickedTool = null;
+    submitted = false;
+    const status = el('div', 'term-task-status');
+    status.setAttribute('role', 'status');
+    const tools = el('div', 'term-task-tools');
+    const terminals = el('div', 'term-task-terminals');
+    const toolButtons = new Map(), terminalButtons = new Map();
+    const label = (list, id) => list.find((item) => item.id === id)?.label || id;
+    const refresh = () => {
+      const left = task.terminals.filter((terminal) => !Object.values(wiring).includes(terminal.id)).length;
+      status.textContent = left ? fill(K.left, { n: left }) : K.ready;
+      for (const tool of task.tools) {
+        const placed = wiring[tool.id];
+        const { button, note } = toolButtons.get(tool.id);
+        button.classList.toggle('placed', !!placed);
+        button.classList.toggle('picked', pickedTool === tool.id);
+        button.setAttribute('aria-pressed', String(pickedTool === tool.id));
+        note.textContent = placed ? `${K.placed} ${label(task.terminals, placed)}` : pickedTool === tool.id ? K.unplaced : tool.note;
+      }
+      for (const terminal of task.terminals) {
+        const holder = Object.keys(wiring).find((toolId) => wiring[toolId] === terminal.id);
+        const { button, note } = terminalButtons.get(terminal.id);
+        button.classList.toggle('filled', !!holder);
+        note.textContent = holder ? label(task.tools, holder) : terminal.note;
+        button.disabled = !pickedTool;
+      }
+      submit.disabled = !wiringComplete(task, wiring);
+      onWiring?.(wiring, pickedTool, false);
+    };
+    const place = (terminalId) => {
+      if (!pickedTool) return;
+      // 一个端子只接一样器材：后接的顶掉先接的，并明确告诉玩家换了什么
+      const holder = Object.keys(wiring).find((toolId) => wiring[toolId] === terminalId);
+      notice.textContent = holder ? fill(K.replaced, { terminal: label(task.terminals, terminalId), from: label(task.tools, holder), to: label(task.tools, pickedTool) }) : '';
+      wiring = placeTool(task, wiring, pickedTool, terminalId);
+      pickedTool = null;
+      refresh();
+    };
+    const notice = el('div', 'term-task-notice');
+    notice.setAttribute('role', 'status');
+    const clearNotice = () => { notice.textContent = ''; };
+    for (const tool of task.tools) {
+      const button = el('button', 'term-task-tool');
+      const note = el('span', '', tool.note);
+      button.append(el('strong', '', tool.label), note);
+      button.addEventListener('click', () => { pickedTool = pickedTool === tool.id ? null : tool.id; clearNotice(); refresh(); });
+      toolButtons.set(tool.id, { button, note });
+      tools.appendChild(button);
+    }
+    for (const terminal of task.terminals) {
+      const button = el('button', 'term-task-terminal');
+      const note = el('span', '', terminal.note);
+      button.append(el('strong', '', terminal.label), note);
+      button.addEventListener('click', () => place(terminal.id));
+      terminalButtons.set(terminal.id, { button, note });
+      terminals.appendChild(button);
+    }
+    const actions = el('div', 'term-task-actions');
+    const undo = el('button', 'term-task-undo', K.undo);
+    undo.addEventListener('click', () => { wiring = removeLast(wiring); pickedTool = null; clearNotice(); refresh(); });
+    const reset = el('button', 'term-task-undo', K.reset);
+    reset.addEventListener('click', () => { wiring = {}; pickedTool = null; clearNotice(); refresh(); });
+    const submit = el('button', 'term-next', K.submit);
+    submit.addEventListener('click', () => {
+      const result = onTask(event.id, { ...wiring });
+      if (!result?.ok) { status.textContent = result?.error || K.incomplete; return; }
+      submitted = true;   // 通电后三维配电箱不再接受点选，画线按判定结果上色
+      onWiring?.({ ...wiring }, null, true, result.quiz?.task);
+      showResult(body, answerArea, result.quiz, '', guided);
+    });
+    actions.append(undo, reset, submit);
+    answerArea.append(el('div', 'term-task-goal', `${event.title} · ${K.badge}`), el('p', 'term-task-brief', task.goal), el('p', 'term-task-hint', K.hint),
+      el('div', 'term-task-label', K.tools), tools, el('div', 'term-task-label', K.terminals), terminals, notice, status, actions);
+    taskArea = { place, pick: (toolId) => { pickedTool = toolId; refresh(); }, current: () => ({ ...wiring }) };
+    refresh();
+  }
+
   function show(event) {
     hide();
     kind = event.kind;
@@ -72,7 +163,10 @@ export function createTermCard(root, onChoice, { onClose } = {}) {
     mask = el('div');
     mask.id = 'term-mask';
     const guided = event.echoGuided === true;
-    const box = el('div', `term-card ${event.kind}${guided ? ' echo-choice' : ''}`);
+    // 动手题：卡片退到一侧，三维配电箱留在画面里可以直接点；无人演示按选项键作答，不走这里。
+    const hasTask = !!card.task && event.taskInteractive !== false;
+    if (hasTask) mask.classList.add('task-open');
+    const box = el('div', `term-card ${event.kind}${guided ? ' echo-choice' : ''}${card.task ? ' has-task' : ''}`);
     box.id = 'term-card';
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-label', event.title || '');
@@ -98,7 +192,9 @@ export function createTermCard(root, onChoice, { onClose } = {}) {
       else { hide(); onClose?.(); }
     };
 
-    if (card.widget) {
+    if (hasTask) {
+      buildTask(event, card, answerArea, body, guided);
+    } else if (card.widget) {
       const widget = card.widget;
       const readout = el('div', 'term-readout');
       const slider = el('input', 'term-slider');
@@ -133,5 +229,14 @@ export function createTermCard(root, onChoice, { onClose } = {}) {
     if (guided || event.kind === 'trail') { box.tabIndex = -1; box.focus?.(); }
   }
 
-  return { show, hide, get kind() { return kind; }, get visible() { return !!mask; } };
+  // 三维配电箱上的点选：主循环把命中的 { kind, id } 交给这里，与点面板按钮等效。
+  function pickInScene(hit) {
+    if (!taskArea || submitted || !hit) return false;
+    if (hit.kind === 'tool') taskArea.pick(hit.id);
+    else if (hit.kind === 'terminal' && pickedTool) taskArea.place(hit.id);
+    else return false;
+    return true;
+  }
+
+  return { show, hide, pickInScene, get kind() { return kind; }, get visible() { return !!mask; }, get taskActive() { return !!taskArea; } };
 }

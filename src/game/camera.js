@@ -7,13 +7,14 @@ const easeIO = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2
 export function createCameraRig(camera, controls) {
   let flying = null;
 
-  function flyTo(center, radius = 200, duration = 1.2) {
+  // from 省略时沿当前方位角退后 radius；给出 from 时直接飞到那个机位（动手题要正对配电箱）。
+  function flyTo(center, radius = 200, duration = 1.2, from = null) {
     const startPos = camera.position.clone();
     const startTgt = controls.target.clone();
     const endTgt = new THREE.Vector3(center.x, center.y, center.z);
     // 相机位置：从目标点向外退 radius，保持当前方位角
     const dir = startPos.clone().sub(startTgt).normalize();
-    const endPos = endTgt.clone().addScaledVector(dir, radius);
+    const endPos = from ? new THREE.Vector3(from.x, from.y, from.z) : endTgt.clone().addScaledVector(dir, radius);
     flying = { startPos, startTgt, endPos, endTgt, t: 0, duration };
     if (controls) controls.enabled = false;
   }

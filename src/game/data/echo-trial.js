@@ -1,14 +1,19 @@
 export const ECHO_CHAPTER = Object.freeze({
   id: 'term-echo', day: 6, name: '惊蛰 · 工地回响',
-  description: '答一道题，跟着小周去雨里的工地，再翻开只记录本次选择的纪念册节选。',
+  description: '在配电箱上亲手接线，跟着小周去雨里的工地，再翻开只记录本次选择的纪念册节选。',
 });
 
 export const ECHO_TRIAL = Object.freeze({ seed: 20230391, rainUntil: 14, endDay: 15, speed: 3, surroundingsDelayMs: 1600, eventId: 'J_jingzhe' });
 export const ECHO_SCENE = Object.freeze({ x: 0, y: 0.18, z: 80, radius: 44, narrowRadius: 47, seconds: 0.95 });
+// 配电点的镜头取景（相对配电点坐标）。宽屏时面板在左、配电箱放右半屏；窄屏时面板在下、配电箱放上半屏。
+export const ECHO_SHOTS = Object.freeze({
+  wide: { frame: [-2.6, 1.5, 0.9], from: [-2.6, 5.7, 12.5], seconds: 0.9 },
+  narrow: { frame: [0, -2.2, 0.9], from: [0, 5.5, 21], seconds: 0.9 },
+});
 
 export const ECHO_TEXT = Object.freeze({
   recommended: '推荐试玩 · 不影响正式存档',
-  preview: '做好雨前准备，再去工地看看你的选择带来了什么。',
+  preview: '在配电箱上亲手接线，再去雨里的工地看看它带来了什么。',
   phases: { choice: '01 / 03 · 雨前决定', site: '02 / 03 · 雨中现场', book: '03 / 03 · 记住结果' },
   briefing: '大雨要来了。你是项目经理，给临时用电定一个方案。',
   choiceSaved: '方案已记下。下雨后，你会在现场看到它带来的结果。',

@@ -56,7 +56,7 @@ npm run balance
 | `?mode=film` | 原 127 秒影片的实时版本 |
 | `?mode=viewer` | 校园查看器 |
 | `?demo=1` | 原无人长演示 |
-| `?chapter=term-echo` | 惊蛰 · 工地回响：答题、回响、纪念册节选，不写正式存档 |
+| `?chapter=term-echo` | 惊蛰 · 工地回响：在配电箱上亲手接线、雨中回响、纪念册节选，不写正式存档 |
 | `?seed=123` | 指定种子 |
 
 调试接口 `window.__game` 可查看 `state`、`audio.getDebug()`，触发事件、控制速度；本轮另有 `replayConsequence(output)` 用于重放已发生的现场镜头，**不重复结算后果**。它仅用于调试，不是玩家功能。

@@ -5,6 +5,7 @@ import { TRAIL_CLUES, TRAIL_RULES, TRAIL_TEXT } from './data/trail.js';
 import { TERM_SCHEDULE, CONTRACT_TERMS, cardOccurrence, currentTerm, nextTerm } from './solar-terms.js';
 import { recordTermAnswer } from './term-consequences.js';
 import { TERM_CONSEQUENCES } from './data/term-consequences.js';
+import { TERM_TASKS } from './data/term-tasks.js';
 
 const KEYS = ['A', 'B', 'C'];
 export const termEventId = (key) => `J_${key}`;
@@ -54,6 +55,7 @@ function buildTermEvent(key) {
   const when = cardOccurrence(key);
   const id = termEventId(key);
   const effectsFor = (correct) => termEffects(card, correct);
+  const task = TERM_TASKS[key] || null;
   return {
     id, title: term.name, kind: 'term', quiet: true, once: true,
     speaker: card.speaker, trigger: { day: when.day }, text: card.prompt, explain: card.explain,
@@ -61,6 +63,9 @@ function buildTermEvent(key) {
       term: key, name: term.name, no: when.no, total: CONTRACT_TERMS, season: term.season,
       hou: term.hou, saying: term.saying, folk: term.folk, subject: card.subject,
       widget: card.widget ? { ...card.widget } : null,
+      // 动手题的卡面只给器材和端子；正确接法与错接现象留在规则层，界面读不到。
+      // 三个选项照旧保留：无人演示、平衡机器人和调试快进按选项键作答，行为与数值都不变。
+      task: task ? { kind: task.kind, goal: task.goal, terminals: task.terminals.map((t) => ({ ...t })), tools: task.tools.map((t) => ({ ...t })) } : null,
       consequence: TERM_CONSEQUENCES[key] || null,
     },
     options: card.widget ? widgetOptions(card.widget, effectsFor) : choiceOptions(id, card.options, effectsFor),

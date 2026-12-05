@@ -26,8 +26,9 @@ import { ECHO_TEXT } from '../src/game/data/echo-trial.js';
 import { createAlmanac } from '../src/game/ui/almanac.js';
 import { createConsequenceCard } from '../src/game/ui/consequence-card.js';
 import { recordTermAnswer } from '../src/game/term-consequences.js';
+import { termSummary } from '../src/game/term-cards.js';
 import { setSteward } from '../src/game/steward.js';
-import { enqueue, getActiveEvent, applyChoice } from '../src/game/events.js';
+import { enqueue, getActiveEvent, applyChoice, applyTask } from '../src/game/events.js';
 
 class FakeEventTarget {
   constructor() { this.listeners = new Map(); }
@@ -435,6 +436,30 @@ test('顶栏不把未完工的整体进度提前显示成 100%', (t) => {
   assert.equal(root.querySelector('.progress').textContent, '总进度 100%');
 });
 
+test('顶栏在验收卡住时说明卡在哪一项、还有几天复核', (t) => {
+  const { root } = installDom(t);
+  const state = createState(1);
+  for (const id of Object.keys(state.packages)) state.packages[id].doneDay = 900;
+  state.day = 910;
+  state.flags.E26_passDay = 930;
+  state.flags.E26_hold = { reasons: ['trust'], since: 900 };
+  const hud = createHud(root, state, () => {});
+  hud.update();
+  assert.equal(root.querySelector('.progress').textContent, '总进度 100% · 验收整改中 · 建设方未签字 · 剩 20 天');
+  state.flags.E26_hold = { reasons: ['quality'], since: 900 };
+  hud.update();
+  assert.equal(root.querySelector('.progress').textContent, '总进度 100% · 验收整改中 · 返工 · 剩 20 天');
+  state.flags.E26_hold = { reasons: ['trust', 'quality'], since: 900 };
+  state.day = 925;
+  hud.update();
+  assert.equal(root.querySelector('.progress').textContent, '总进度 100% · 验收整改中 · 返工且未签字 · 剩 5 天');
+  // 复核通过后回到结算
+  state.flags.E26_passed = true;
+  state.flags.E26_hold = null;
+  hud.update();
+  assert.equal(root.querySelector('.progress').textContent, '总进度 100% · 验收结算中');
+});
+
 test('总音量同步当前朗读，静音和关闭朗读立即取消', (t) => {
   const spoken = [];
   let cancels = 0;
@@ -603,30 +628,146 @@ test('顶栏显示当前节气、序号和距下个节气的天数，托管按�
   assert.equal(almanacOpened, 2);
 });
 
-test('节气卡：选项不带答案，作答后在卡上显示顺时/逆时与讲解，点继续才关闭', (t) => {
+test('选择题：选项不带答案，作答后在卡上显示顺时/逆时与讲解，点继续才关闭', (t) => {
   const { root } = installDom(t);
   const state = createState(1);
-  state.day = 6;
-  enqueue(state, 'J_jingzhe');
+  state.day = 36;
+  enqueue(state, 'J_qingming');
   let closed = 0;
   const card = createTermCard(root, (id, key) => applyChoice(state, id, key), { onClose: () => { closed++; } });
   card.show(getActiveEvent(state));
   assert.equal(card.visible, true);
-  assert.equal(root.querySelector('.term-name').textContent, '惊蛰');
-  assert.equal(root.querySelector('.term-no').textContent, '第 1 / 66 个节气');
-  assert.equal(root.querySelector('.term-subject').textContent, '物理');
+  assert.equal(root.querySelector('.term-name').textContent, '清明');
+  assert.equal(root.querySelector('.term-no').textContent, '第 3 / 66 个节气');
+  assert.equal(root.querySelector('.term-subject').textContent, '地理');
   const options = root.querySelectorAll('.term-option');
   assert.equal(options.length, 3);
-  options.find((button) => button.textContent.includes('漏电保护')).click();
+  options.find((button) => button.textContent.includes('截水沟')).click();
   assert.equal(root.querySelector('.term-verdict').textContent, '顺时');
-  assert.match(root.querySelector('.term-explain').textContent, /接地/);
-  assert.match(root.querySelector('.term-followup').textContent, /防雷接地已交底.*30 天/);
+  assert.match(root.querySelector('.term-explain').textContent, /边坡|排水/);
   assert.equal(root.querySelectorAll('.term-option').length, 0, '作答后不能再选');
   assert.equal(state.terms.correct, 1);
   assert.equal(card.visible, true, '讲解期间仍然暂停');
   root.querySelector('.term-next').click();
   assert.equal(card.visible, false);
   assert.equal(closed, 1);
+});
+
+// 接线：先点器材再点端子；面板把接线交给规则层，接对了才是顺时。
+function wire(root, pairs) {
+  const tools = root.querySelectorAll('.term-task-tool');
+  const terminals = root.querySelectorAll('.term-task-terminal');
+  for (const [tool, terminal] of pairs) {
+    tools.find((button) => button.querySelector('strong').textContent === tool).click();
+    terminals.find((button) => button.querySelector('strong').textContent === terminal).click();
+  }
+}
+const RIGHT_WIRING = [['接地线', '接地极'], ['漏电保护器', '箱体外壳'], ['绝缘垫', '用电设备']];
+
+test('惊蛰动手题：亲手接线后由规则层判定，接对为顺时并显示实际接法与讲解，点继续才关闭', (t) => {
+  const { root } = installDom(t);
+  const state = createState(1);
+  state.day = 6;
+  enqueue(state, 'J_jingzhe');
+  let closed = 0;
+  const seen = [];
+  const card = createTermCard(root, (id, key) => applyChoice(state, id, key), {
+    onClose: () => { closed++; },
+    onTask: (id, wiring) => applyTask(state, id, wiring),
+    onWiring: (wiring, picked, submitted, judged) => seen.push({ wiring, picked, submitted, faults: judged?.faults?.map((f) => f.tool) || null }),
+  });
+  const shown = getActiveEvent(state);
+  card.show(shown);
+  assert.equal(card.visible, true);
+  assert.equal(root.querySelector('.term-name').textContent, '惊蛰');
+  assert.equal(root.querySelector('.term-no').textContent, '第 1 / 66 个节气');
+  assert.equal(root.querySelectorAll('.term-option').length, 0, '动手题不再出选项');
+  assert.equal(root.querySelectorAll('.term-task-tool').length, 3);
+  assert.equal(root.querySelectorAll('.term-task-terminal').length, 3);
+  // 卡面数据里没有答案：没有正确接法，也没有错接现象
+  assert.deepEqual(Object.keys(shown.card.task).sort(), ['goal', 'kind', 'terminals', 'tools']);
+  assert.ok(shown.options.every((option) => !('correct' in option)));
+  // 没接完不能通电
+  const submit = root.querySelector('.term-next');
+  assert.equal(submit.disabled, true);
+  wire(root, RIGHT_WIRING.slice(0, 2));
+  assert.match(root.querySelector('.term-task-status').textContent, /还有 1 个端子空着/);
+  assert.equal(submit.disabled, true);
+  wire(root, RIGHT_WIRING.slice(2));
+  assert.match(root.querySelector('.term-task-status').textContent, /可以通电/);
+  assert.equal(seen.at(-1).submitted, false, '通电前不表态对错');
+  submit.click();
+  assert.equal(root.querySelector('.term-verdict').textContent, '顺时');
+  assert.match(root.querySelector('.term-picked').textContent, /接地线→接地极.*漏电保护器→箱体外壳.*绝缘垫→用电设备/);
+  assert.match(root.querySelector('.term-task-summary').textContent, /三处都接对了/);
+  assert.match(root.querySelector('.term-answer').textContent, /接地线→接地极/);
+  assert.match(root.querySelector('.term-explain').textContent, /接地/);
+  assert.match(root.querySelector('.term-followup').textContent, /防雷接地已交底.*30 天/);
+  assert.equal(root.querySelectorAll('.term-task-tool').length, 0, '通电后不能再改');
+  assert.equal(state.terms.correct, 1);
+  assert.equal(state.termConsequences.jingzhe.correct, true);
+  assert.equal(seen.at(-1).submitted, true);
+  assert.deepEqual(seen.at(-1).faults, []);
+  assert.equal(card.visible, true, '讲解期间仍然暂停');
+  root.querySelector('.term-next').click();
+  assert.equal(card.visible, false);
+  assert.equal(closed, 1);
+});
+
+test('惊蛰动手题：接错位置为逆时并说明看到的现象；没接完时不结算，可以拆掉重接', (t) => {
+  const { root } = installDom(t);
+  const state = createState(1);
+  state.day = 6;
+  enqueue(state, 'J_jingzhe');
+  const seen = [];
+  const card = createTermCard(root, (id, key) => applyChoice(state, id, key), {
+    onTask: (id, wiring) => applyTask(state, id, wiring),
+    onWiring: (wiring, picked, submitted, judged) => seen.push({ wiring, submitted, faults: judged?.faults?.map((f) => f.tool) || null }),
+  });
+  card.show(getActiveEvent(state));
+  // 接地线接在箱体外壳上，漏电保护器接在用电设备上，绝缘垫接在接地极上
+  wire(root, [['接地线', '箱体外壳'], ['漏电保护器', '用电设备'], ['绝缘垫', '接地极']]);
+  root.querySelector('.term-next').click();
+  assert.equal(root.querySelector('.term-verdict').textContent, '逆时');
+  assert.match(root.querySelector('.term-task-summary').textContent, /雷电流顺着箱体走/);
+  assert.match(root.querySelector('.term-task-summary').textContent, /箱体外壳带电时没人管/);
+  assert.equal(state.terms.log.jingzhe.ok, false);
+  assert.equal(state.termConsequences.jingzhe.correct, false);
+  assert.deepEqual(seen.at(-1).faults, ['ground', 'rcd', 'mat']);
+
+  // 另一个局：接了两根就点通电，规则层不结算，事件仍然待答；拆掉最后一根后重接
+  const second = createState(1);
+  second.day = 6;
+  enqueue(second, 'J_jingzhe');
+  const card2 = createTermCard(root, (id, key) => applyChoice(second, id, key), { onTask: (id, wiring) => applyTask(second, id, wiring) });
+  card2.show(getActiveEvent(second));
+  wire(root, RIGHT_WIRING.slice(0, 2));
+  root.querySelector('.term-next').click();
+  assert.match(root.querySelector('.term-task-status').textContent, /还有 1 个端子空着/);
+  assert.equal(second.events.active, 'J_jingzhe');
+  assert.equal(termSummary(second).answered, 0, '没接完时不算作答');
+  root.querySelectorAll('.term-task-undo')[0].click();
+  assert.match(root.querySelector('.term-task-status').textContent, /还有 2 个端子空着/);
+  wire(root, RIGHT_WIRING.slice(1));
+  assert.match(root.querySelector('.term-task-status').textContent, /可以通电/);
+  root.querySelector('.term-next').click();
+  assert.equal(root.querySelector('.term-verdict').textContent, '顺时');
+});
+
+test('惊蛰动手题：三维配电箱上的点选与面板按钮等效', (t) => {
+  const { root } = installDom(t);
+  const state = createState(1);
+  state.day = 6;
+  enqueue(state, 'J_jingzhe');
+  const card = createTermCard(root, (id, key) => applyChoice(state, id, key), { onTask: (id, wiring) => applyTask(state, id, wiring) });
+  assert.equal(card.pickInScene({ kind: 'tool', id: 'ground' }), false, '没有打开的题时不响应');
+  card.show(getActiveEvent(state));
+  assert.equal(card.taskActive, true);
+  assert.equal(card.pickInScene({ kind: 'terminal', id: 'earth' }), false, '手里没拿器材时点端子无效');
+  assert.equal(card.pickInScene({ kind: 'tool', id: 'ground' }), true);
+  assert.equal(card.pickInScene({ kind: 'terminal', id: 'earth' }), true);
+  assert.equal(card.pickInScene(null), false);
+  assert.match(root.querySelector('.term-task-tool').textContent, /已接到 接地极/);
 });
 
 test('滑块题：读数随滑块变化，按读数落入的区间结算', (t) => {
@@ -743,18 +884,21 @@ test('首页推荐卡直接打开惊蛰试玩，不冒用正式开工操作', (t
   assert.deepEqual(picked, ['term-echo']);
 });
 
-test('惊蛰指导版先说明要做的决定，作答后明确前往雨中现场', (t) => {
+test('惊蛰指导版先说明要做的决定，接完线后明确前往雨中现场', (t) => {
   const { document, root } = installDom(t);
   const state = createState(7);
   state.day = 6;
   enqueue(state, 'J_jingzhe');
-  const card = createTermCard(root, (event, key) => applyChoice(state, event, key));
+  const card = createTermCard(root, (event, key) => applyChoice(state, event, key), { onTask: (id, wiring) => applyTask(state, id, wiring) });
   card.show({ ...getActiveEvent(state), echoGuided: true });
   assert.equal(document.activeElement, root.querySelector('.echo-choice'));
   assert.match(root.querySelector('.echo-briefing').textContent, /大雨要来了/);
-  root.querySelector('.term-option').dispatchEvent({ type: 'click' });
+  assert.match(root.querySelector('.term-task-brief').textContent, /雷雨天也能安全送电/);
+  wire(root, RIGHT_WIRING);
+  root.querySelector('.term-next').dispatchEvent({ type: 'click' });
   assert.equal(root.querySelector('.term-next').textContent, ECHO_TEXT.visit);
   assert.equal(root.querySelector('.term-result').querySelector('.term-effect'), null);
+  assert.equal(state.terms.correct, 1);
 });
 
 test('雨中回响对照真实的先前选择，键盘首焦落在可执行的补救上', (t) => {
@@ -823,9 +967,11 @@ test('第一次防台的取舍写在原事件选项内，不改变回调的事�
   assert.match(root.querySelector('.modal-site-brief').textContent, /结果会单独记录/);
   const buttons = root.querySelectorAll('.modal-option');
   assert.equal(buttons.length, 3);
-  assert.match(buttons[1].querySelector('.site-option-detail').textContent, /仍可能有直接损失/);
-  assert.equal(buttons[1].querySelector('.hint'), null);
-  buttons[1].dispatchEvent({ type: 'click' });
+  // 选项顺序由规则层轮换：按界面上的位置找到"只降塔吊"（键 B）
+  const at = buttons.findIndex((button) => button.querySelector('.site-option-detail').textContent.includes('仍可能有直接损失'));
+  assert.ok(at >= 0, '界面上应有"仍可能有直接损失"的选项说明');
+  assert.equal(buttons[at].querySelector('.hint'), null);
+  buttons[at].dispatchEvent({ type: 'click' });
   assert.deepEqual(chosen, [['E04', 'B']]);
 });
 
