@@ -1011,8 +1011,8 @@ async function startGame() {
       || (trailApproach && !almanac.visible && !eventModal.visible && !termCard.visible);
     gameUi.classList.toggle('scene-focus', !!focus);
   }
-  // 托管：新开的正式对局默认交给李工排工，玩家把注意力放在节气卡上
-  if (state.steward === undefined && !debug && !demoMode && !chapterTrial) setSteward(state, true);
+  // 托管：新开的正式对局默认由玩家自己派工（T24 工地调度）；想省事随时在顶栏打开，交给李工
+  if (state.steward === undefined && !debug && !demoMode && !chapterTrial) setSteward(state, false);
   function toggleSteward() {
     const on = setSteward(state, !stewardOn(state));
     radio.addLine('li', on ? STEWARD_TEXT.on : STEWARD_TEXT.off, { typewriter: true });
@@ -1354,8 +1354,12 @@ async function startGame() {
     },
     answerEvent(key, speech = '') {
       if (!state.events.active) return { ok: false };
-      const result = chooseEvent(state.events.active, key, speech);
-      modal.hide();
+      // 动手题（接线）没有选项键：调试和脚本用正确接法直接提交
+      const task = taskFor(getActiveEvent(state)?.card?.term);
+      const result = task
+        ? chooseTask(state.events.active, { ...task.solution })
+        : chooseEvent(state.events.active, key, speech);
+      if (result.ok) modal.hide();
       return result;
     },
     addCash(amount) { state.cash += Number(amount) || 0; },

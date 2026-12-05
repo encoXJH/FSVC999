@@ -24,10 +24,13 @@ for (const [id, event, target] of [['G1', 'E01', 'earth'], ['G4', 'E02', 'struct
   });
 }
 
-test('首次大雨会引导雨天政策，跳过教程时不提示', () => {
+test('首次大雨会引导雨天政策，跳过教程时不提示；没开工时不提示', () => {
   const state = only('G6');
-  assert.equal(tutorialCheck(state), null);
   state.weather.today.type = 'heavy_rain';
+  // 还没开工（完成量为 0）：提醒浇筑没有意义
+  assert.equal(tutorialCheck(state), null);
+  // 已经开工后的第一场雨
+  state.stats.wuDone = 120;
   state.tutorial.enabled = false;
   assert.equal(tutorialCheck(state), null);
   assert.equal(state.tutorialLines, undefined);
