@@ -1,6 +1,7 @@
 // src/game/ui/title.js — 游戏主页与显式的影片入口
 import { ECHO_CHAPTER, ECHO_TEXT } from '../data/echo-trial.js';
-import { FILM_TEXT, START_TEXT } from '../data/text.js';
+import { FILM_TEXT, START_TEXT, JUDGE_ENTRY_TEXT } from '../data/text.js';
+import { JUDGE_CHAPTER } from '../data/judge-chapter.js';
 import { attachTitleFilm } from './title-film.js';
 import { createChapterPicker } from './title-chapters.js';
 const ORIGINAL_FILM = '/assets/game/video/home.mp4';
@@ -64,6 +65,8 @@ export function showTitle({ hasSave = false, shouldConfirmNew = () => hasSave, s
     }
     if (hasSave) addButton('继续', () => finish({ action: 'continue' }), true);
     addButton(START_TEXT.standard, newGame, !hasSave);
+    // 评委章节（T24）：一张独立的入口卡；从第 1 天新开一局，不读存档
+    buttons.appendChild(createJudgeEntry((chapter) => finish({ action: 'chapter', chapter })));
     if (chapters.some((chapter) => chapter.id === ECHO_CHAPTER.id)) {
       const feature = createFeaturedChapter((chapter) => finish({ action: 'chapter', chapter }));
       buttons.appendChild(feature);
@@ -87,6 +90,25 @@ export function showTitle({ hasSave = false, shouldConfirmNew = () => hasSave, s
       resolve(choice);
     }
   });
+}
+
+export function createJudgeEntry(onSelect) {
+  const card = document.createElement('button');
+  card.type = 'button';
+  card.className = 'title-feature judge-entry';
+  card.setAttribute('aria-label', `${JUDGE_ENTRY_TEXT.kicker}：${JUDGE_ENTRY_TEXT.name}`);
+  const field = (className, text) => {
+    const span = document.createElement('span');
+    span.className = className;
+    span.textContent = text;
+    return span;
+  };
+  const arrow = field('title-feature-arrow', '→');
+  arrow.setAttribute('aria-hidden', 'true');
+  card.append(field('title-feature-kicker', JUDGE_ENTRY_TEXT.kicker), field('title-feature-name', JUDGE_ENTRY_TEXT.name),
+    field('title-feature-note', JUDGE_ENTRY_TEXT.note), arrow);
+  card.addEventListener('click', () => onSelect(JUDGE_CHAPTER.id));
+  return card;
 }
 
 export function createFeaturedChapter(onSelect) {

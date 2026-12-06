@@ -48,6 +48,10 @@ import { createInspectionPanel } from './ui/inspection.js';
 import { startInspection, findHazard, inspectionResult } from './inspection.js';
 import { INSPECTION_TEXT } from './data/inspection-text.js';
 import { INSPECTION_SECONDS } from './data/config.js';
+import { JUDGE_CHAPTER } from './data/judge-chapter.js';
+import { judgeScore, chapterFinished, placeOnBoard } from './judge-chapter.js';
+import { createJudgeBar, showJudgeResult } from './ui/judge-chapter.js';
+import { readJudgeBoard, writeJudgeBoard } from './save.js';
 import { TRUSS_FIELD, TRUSS_YARD } from './data/config.js';
 import { TYPHOON_PREP_SECONDS } from './data/config.js';
 import { allocate } from './alloc.js';
@@ -449,6 +453,7 @@ async function startGame() {
   let state = null;
   let resume = false;
   let chapterTrial = false;
+  let judgeChapter = false;   // 评委章节：第 210 天结算评星，不写正式存档
   let echoTrial = false, echoShown = false;
   let saveEnabled = !debug && !demoMode && !q.has('jump');
   saveGuard = () => saveEnabled;
@@ -501,7 +506,13 @@ async function startGame() {
     const continued = choice.action === 'continue' ? readSave() : saved;
     resume = choice.action === 'continue' && continued.ok;
     let chapterState = null;
-    if (choice.action === 'chapter') {
+    if (choice.action === 'chapter' && choice.chapter === JUDGE_CHAPTER.id) {
+      // 评委章节：从第 1 天新开一局，不读存档快照
+      chapterTrial = true;
+      judgeChapter = true;
+      resume = true;
+      saveEnabled = false;
+    } else if (choice.action === 'chapter') {
       if (!DEMO_CHAPTERS.some(({ id }) => id === choice.chapter)) throw new Error(START_TEXT.chapterUnavailable);
       const response = await fetch(`/assets/game/demo-saves/${choice.chapter}.json`);
       if (!response.ok) throw new Error(START_TEXT.chapterUnavailable);
@@ -517,7 +528,7 @@ async function startGame() {
     await launchScene({ earlySite: echoTrial, warmIntro: !resume });
     if (!resume) await playIntro(core);
     document.getElementById('ui').style.display = 'none';
-    state = resume ? (chapterState || continued.state) : createState(seed);
+    state = judgeChapter ? createState(seed) : resume ? (chapterState || continued.state) : createState(seed);
   } else {
     await launchScene();
     document.getElementById('ui').style.display = 'none';
@@ -740,6 +751,7 @@ async function startGame() {
       toast.show(r.ok ? r.summary : r.human);
       if (r.ok) { tutorialCheck(state); saveNow(); }
       dispatchPanel.update(allocate(state));
+      judgeBar?.update();
     },
     onPriority(pkgId, level) {
       const r = execute(state, { op: 'set_priority', pkg: pkgId, level });
@@ -823,6 +835,18 @@ async function startGame() {
     }
     return r;
   }
+  // 动手玩法（台风抢险、网架吊装、巡检）开始时都暂停时间，结束后要恢复成开始前的速度。
+  // 玩家在玩法期间自己调过速度就不覆盖他的选择。
+  let handsOnResume = null;
+  function pauseForHandsOn() {
+    if (!handsOnResume) handsOnResume = { speed, revision: speedRevision + 1 };
+    changeSpeed(0);
+  }
+  function resumeAfterHandsOn() {
+    if (handsOnResume && speedRevision === handsOnResume.revision) changeSpeed(handsOnResume.speed);
+    handsOnResume = null;
+  }
+
   // 台风限时抢险（T24）：E04 / E17 不再弹三选一，玩家在限时内处理场景里的塔吊、工棚和撤人。
   // 无人演示和调试快进仍按选项键作答。
   const TYPHOON_EVENTS = Object.freeze({ E04: 'typhoon1', E17: 'typhoon2' });
@@ -842,10 +866,11 @@ async function startGame() {
     radio.addLine('zhou', fill(TYPHOON_PREP_TEXT.alarm, { seconds: TYPHOON_PREP_SECONDS }), { typewriter: true });
     audio.play('sfx_alarm.mp3', 'sfx', 1);
     camFly.flyTo(prepView.center(), prepView.radius(), 0.9);
-    changeSpeed(0);
+    pauseForHandsOn();
   }
   function finishTyphoonPrep() {
     if (!prepSession) return;
+    resumeAfterHandsOn();
     const eventId = state.events.active;
     const session = prepSession;
     prepSession = null;
@@ -886,10 +911,11 @@ async function startGame() {
     cameraRig.pan?.setKeyboardEnabled(false);   // 方向键归吊钩
     camFly.flyTo(trussView.center, TRUSS_FIELD.z * 2.4, 0.9);
     radio.addLine('li', TRUSS_LIFT_TEXT.brief, { typewriter: true });
-    changeSpeed(0);
+    pauseForHandsOn();
   }
   function finishTrussLift(optionKey) {
     if (!trussSession) return;
+    resumeAfterHandsOn();
     const eventId = state.events.active;
     trussSession = null;
     trussView.hide();
@@ -935,10 +961,11 @@ async function startGame() {
     radio.addLine('zhou', INSPECTION_TEXT.brief, { typewriter: true });
     audio.play('sfx_alarm.mp3', 'sfx', 0.6);
     camFly.flyTo(inspectionView.center(), inspectionView.radius(), 1.0);
-    changeSpeed(0);
+    pauseForHandsOn();
   }
   function finishInspection(optionKey) {
     if (!inspectionSession) return;
+    resumeAfterHandsOn();
     const eventId = state.events.active;
     inspectionSession = null;
     inspectionView.hide();
@@ -952,6 +979,24 @@ async function startGame() {
     audio.stopSpeech('event');
     saveNow();
   }
+
+  // 评委章节（T24）：顶部目标条；第 210 天（或对局失败）结算评星，记入本机排行榜。
+  const judgeBar = judgeChapter ? createJudgeBar(gameUi, state) : null;
+  let judgeShown = false;
+  function finishJudgeChapter() {
+    if (judgeShown) return;
+    judgeShown = true;
+    changeSpeed(0);
+    const score = judgeScore(state);
+    const { board, rank } = placeOnBoard(readJudgeBoard(), { total: score.total, stars: score.stars, day: state.day });
+    writeJudgeBoard(board);
+    judgeBar?.hide();
+    showJudgeResult(gameUi, score, board, rank, {
+      replay: () => { location.href = titleChoiceUrl({ action: 'chapter', chapter: JUDGE_CHAPTER.id }); },
+      home: () => { location.href = location.pathname; },
+    });
+  }
+  if (judgeBar) { judgeBar.show(); judgeBar.update(); }
 
   // 剧本事件用原弹窗，节气卡和寻迹线索用节气卡；对外仍是一个 modal
   const eventModal = createModal(gameUi, chooseEvent);
@@ -1174,6 +1219,7 @@ async function startGame() {
   }
   // 托管：新开的正式对局默认由玩家自己派工（T24 工地调度）；想省事随时在顶栏打开，交给李工
   if (state.steward === undefined && !debug && !demoMode && !chapterTrial) setSteward(state, false);
+  if (judgeChapter) setSteward(state, false);
   function toggleSteward() {
     const on = setSteward(state, !stewardOn(state));
     radio.addLine('li', on ? STEWARD_TEXT.on : STEWARD_TEXT.off, { typewriter: true });
@@ -1518,6 +1564,11 @@ async function startGame() {
       if (!trussSession) return null;
       return { ...trussStatus(trussSession), hook: { ...trussSession.hook }, slot: slotOf(trussSession.placed.length), yard: { x: TRUSS_YARD.x, z: TRUSS_YARD.z } };
     },
+    // 评委章节：读当前得分（调试和自动化测试用）
+    judgeState() {
+      if (!judgeChapter) return null;
+      return { finished: judgeShown, ...judgeScore(state) };
+    },
     // 巡检进行中：读隐患位置（调试和自动化测试用）
     inspectionState() {
       if (!inspectionSession) return null;
@@ -1638,6 +1689,7 @@ async function startGame() {
       });
       return;
     }
+    if (judgeChapter && !judgeShown && chapterFinished(state)) { finishJudgeChapter(); return; }
     if (!echoTrial && endingReady()) { void startEnding(); return; }
     demo?.tick();
     if (consequenceQueue.length && !consequenceCard.visible) showNextConsequence();

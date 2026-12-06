@@ -261,6 +261,13 @@ export const ERROR_TEXT = Object.freeze({
 
 export const VOICE_SETTINGS_TEXT = Object.freeze({ level: '角色语音', enabled: '自动朗读角色回话及事件' });
 
+export const JUDGE_ENTRY_TEXT = Object.freeze({
+  kicker: '评委章节 · 约 8 分钟',
+  name: '开工到正负零',
+  note: '从空地开始带 210 天：亲手派工、备料、防台、巡检。结束时按进度、安全、花费评星，本机记前 5 名。',
+  action: '开始评委章节',
+});
+
 export const CHAPTER_PICKER_TEXT = Object.freeze({
   title: '章节试玩',
   close: '关闭章节试玩',

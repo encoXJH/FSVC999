@@ -5,6 +5,7 @@ import { PACKAGES } from './data/packages.js';
 export const SAVE_KEY = 'campus999.save.v1';
 export const SETTINGS_KEY = 'campus999.settings';
 export const STONES_KEY = 'campus999.stones';
+export const JUDGE_BOARD_KEY = 'campus999.judgeBoard';
 export const SAVE_VERSION = 1;
 export const DEFAULT_SETTINGS = Object.freeze({
   quality: 'mid', master: 1, music: 0.7, sfx: 0.8, voice: 0.8,
@@ -30,6 +31,27 @@ export function readStones(storage = globalThis.localStorage) {
     return Array.isArray(data) ? data.filter((s) => s && typeof s.text === 'string').slice(0, 12) : [];
   } catch {
     return [];
+  }
+}
+
+// 评委章节的本机排行榜（T24）：只记总分、星级和结算日，不记任何个人信息。
+export function readJudgeBoard(storage = globalThis.localStorage) {
+  if (!storage) return [];
+  try {
+    const data = JSON.parse(storage.getItem(JUDGE_BOARD_KEY) || '[]');
+    return Array.isArray(data) ? data.filter((row) => row && Number.isFinite(row.total) && Number.isFinite(row.day)).slice(0, 5) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeJudgeBoard(board, storage = globalThis.localStorage) {
+  if (!storage) return { ok: false, code: 'storage' };
+  try {
+    storage.setItem(JUDGE_BOARD_KEY, JSON.stringify((board || []).slice(0, 5)));
+    return { ok: true };
+  } catch {
+    return { ok: false, code: 'storage' };
   }
 }
 
