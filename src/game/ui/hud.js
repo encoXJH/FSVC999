@@ -113,5 +113,5 @@ export function createHud(root, state, onSpeed, { onSettings, onHome, onAlmanac,
     setText(progressEl, 'progress', `总进度 ${percent}%${completion ? ` · ${completion}` : ''}`);
   }
 
-  return { update, setSpeed };
+  return { update, setSpeed, el };
 }

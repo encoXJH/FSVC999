@@ -217,10 +217,16 @@ class FakeClassList {
   add(...names) { this.node.className = [...new Set([...this.values(), ...names])].join(' '); }
   remove(...names) { this.node.className = this.values().filter((n) => !names.includes(n)).join(' '); }
   contains(name) { return this.values().includes(name); }
+  toggle(name, force) {
+    const on = force === undefined ? !this.contains(name) : !!force;
+    if (on) this.add(name); else this.remove(name);
+    return on;
+  }
 }
 class FakeNode {
   constructor(tagName) {
     this.tagName = tagName.toUpperCase();
+    this.id = '';
     this.children = [];
     this.parentNode = null;
     this.className = '';
@@ -244,6 +250,7 @@ class FakeNode {
   click() { for (const fn of [...(this.listeners.get('click') || [])]) fn({ type: 'click', target: this }); }
   matches(selector) {
     if (selector.startsWith('.')) return this.classList.contains(selector.slice(1));
+    if (selector.startsWith('#')) return this.id === selector.slice(1);
     return this.tagName === selector.toUpperCase();
   }
   querySelectorAll(selector) {
@@ -266,7 +273,7 @@ function installDom(t) {
   return { root, document };
 }
 
-test('调度面板：列出待办，点一条打开指派面板，加减回调出指令', (t) => {
+test('调度面板：待办标牌列出待办，点一条弹出指派小卡，加减回调出指令', (t) => {
   const { root } = installDom(t);
   const s = site(6);
   const a = allocate(s);
@@ -276,22 +283,28 @@ test('调度面板：列出待办，点一条打开指派面板，加减回调�
     onAssign: (command) => assigned.push(command),
   });
   panel.update(a);
+  // 场景里共 8 条待办（6 条缺人、2 条未指派）：标牌只显示最要紧的 5 条，其余提示"还有 N 处"
   const items = root.querySelectorAll('.dispatch-need');
-  assert.ok(items.length >= 1, '有待办条目');
+  assert.equal(items.length, 5, '最多显示 5 条');
+  assert.match(root.querySelector('.dispatch-more').textContent, /还有 3 处/);
   // 第一条是缺人的（排序：缺人 > 缺塔吊 > 未指派）
   assert.equal(items[0].querySelector('.dispatch-need-level').textContent, '缺人');
-  assert.equal(items[0].querySelector('.dispatch-need-fix').textContent, '要从别处调');
-  // 未指派的两条：可派
-  const idleItems = items.filter((item) => item.querySelector('.dispatch-need-level').textContent === '未指派');
-  assert.equal(idleItems.length, 2);
-  assert.equal(idleItems[0].querySelector('.dispatch-need-fix').textContent, '可派');
-  // 点一条：打开指派面板并定位
-  const p02 = items.find((item) => item.dataset.pkg === 'P02');
-  p02.click();
-  assert.deepEqual(located, ['P02']);
+  assert.equal(items[0].title, '要从别处调');
+  // 没点之前指派小卡不出现
+  assert.equal(root.querySelector('#dispatch-panel').hidden, true);
+  // 点了楼（面板的 open）也能弹出小卡
+  panel.open('P02');
+  assert.equal(root.querySelector('#dispatch-panel').hidden, false);
+  panel.close();
+  assert.equal(root.querySelector('#dispatch-panel').hidden, true);
+  // 点标牌：弹出小卡并定位。P02 是"未指派"那类，被截在 5 条之外，所以这里点第一条
+  items[0].click();
+  assert.equal(panel.openPkg, items[0].dataset.pkg);
+  // 再点楼（和游戏里点三维楼栋走同一条路）：切到教学主楼
+  panel.open('P02');
   assert.equal(panel.openPkg, 'P02');
+  assert.equal(root.querySelector('#dispatch-panel').hidden, false);
   assert.equal(root.querySelector('.dispatch-pkg').textContent, '教学主楼');
-  assert.equal(root.querySelector('.dispatch-body').hidden, false);
   // 结构队一行：在干 3（都是自己找活的）、闲置 2、已指派 0。
   // 上限是工作面上限 3：指派的就是这 3 个本身，不需要先把工作面腾出来。
   const rows = root.querySelectorAll('.dispatch-row');
@@ -301,7 +314,7 @@ test('调度面板：列出待办，点一条打开指派面板，加减回调�
   assert.equal(struct.querySelectorAll('.dispatch-step')[1].disabled, false, '加号可用');
   struct.querySelectorAll('.dispatch-step')[1].click();
   assert.deepEqual(assigned, [{ op: 'lock', pkg: 'P02', trade: 'structure', n: 1 }]);
-  // 基础阶段只需要结构队：土方队、装饰队不在这一阶段，面板上不显示
+  // 基础阶段只需要结构队：土方队、装饰队不在这一阶段，小卡上不显示
   assert.equal(rows.length, 2, '结构队一行 + 塔吊一行');
   assert.equal(rows.filter((row) => row.querySelector('.dispatch-label').textContent.startsWith('土方队')).length, 0);
   assert.equal(rows.filter((row) => row.querySelector('.dispatch-label').textContent.startsWith('装饰队')).length, 0);
@@ -311,26 +324,27 @@ test('调度面板：列出待办，点一条打开指派面板，加减回调�
   // 关闭
   root.querySelector('.dispatch-close').click();
   assert.equal(panel.openPkg, null);
-  assert.equal(root.querySelector('.dispatch-body').hidden, true);
+  assert.equal(root.querySelector('#dispatch-panel').hidden, true);
 });
 
-test('调度面板：没有待办时显示空状态', (t) => {
+test('调度面板：没有待办时整列不显示', (t) => {
   const { root } = installDom(t);
   const s = createState(1);
   for (const pkg of Object.values(s.packages)) pkg.doneDay = 1;
   const panel = createDispatchPanel(root, s);
   panel.update(allocate(s));
   assert.equal(root.querySelectorAll('.dispatch-need').length, 0);
-  assert.match(root.querySelector('.dispatch-empty').textContent, /没有要派活/);
+  assert.equal(root.querySelector('#dispatch-todo').hidden, true, '没有待办就不占画面');
+  assert.equal(root.querySelector('#dispatch-panel').hidden, true);
 });
 
-test('调度面板：显示混凝土库存，下单按钮回调；不能下单时禁用', (t) => {
+test('调度面板：混凝土条显示库存、够用几天和下单按钮；不能下单时禁用', (t) => {
   const { root } = installDom(t);
   const s = site(6);
   const ordered = [];
   const panel = createDispatchPanel(root, s, { onOrder: () => ordered.push(1) });
   panel.update(allocate(s));
-  assert.match(root.querySelector('.dispatch-concrete-text').textContent, new RegExp(`混凝土：库存 ${CONCRETE_RESERVE_WU} · 还没开始用`));
+  assert.match(root.querySelector('.dispatch-concrete-text').textContent, new RegExp(`混凝土 库存 ${CONCRETE_RESERVE_WU} · 还没开始用`));
   assert.equal(root.querySelector('.dispatch-order').disabled, false);
   root.querySelector('.dispatch-order').click();
   assert.deepEqual(ordered, [1]);
@@ -346,8 +360,13 @@ test('调度面板：显示混凝土库存，下单按钮回调；不能下单�
   s.concrete.lastUse = 20;
   panel.update(allocate(s));
   assert.match(root.querySelector('.dispatch-concrete-text').textContent, /够用 3 天/);
+  // 只够一天：标为紧张
+  s.concrete.lastUse = 50;
+  panel.update(allocate(s));
+  assert.equal(root.querySelector('#dispatch-concrete').classList.contains('low'), true);
   // 库存用完：显示"已用完"
   s.concrete.stock = 0;
   panel.update(allocate(s));
   assert.match(root.querySelector('.dispatch-concrete-text').textContent, /已用完/);
+  assert.equal(root.querySelector('#dispatch-concrete').classList.contains('out'), true);
 });

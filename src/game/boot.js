@@ -770,6 +770,9 @@ async function startGame() {
     },
   });
 
+  // 混凝土条并入顶栏，不占面板
+  hud.el.appendChild(document.getElementById('dispatch-concrete'));
+
   const compactPanels = addCompactPanelControls(gameUi, hudMain);
   const cueTimers = new WeakMap();
   function highlightTutorial(target) {
@@ -864,7 +867,8 @@ async function startGame() {
     prepEndsAt = performance.now() + TYPHOON_PREP_SECONDS * 1000;
     prepPanel.start(prepSession, TYPHOON_PREP_SECONDS);
     // 抢险时把会挡住目标的界面收起来：调度面板、调试面板
-    for (const sel of ['#dispatch-panel', '.dispatch-toggle', '#debug-panel']) document.querySelector(sel)?.style.setProperty('display', 'none');
+    dispatchPanel.setVisible(false);
+    document.querySelector('#debug-panel')?.style.setProperty('display', 'none');
     radio.addLine('zhou', fill(TYPHOON_PREP_TEXT.alarm, { seconds: TYPHOON_PREP_SECONDS }), { typewriter: true });
     audio.play('sfx_alarm.mp3', 'sfx', 1);
     camFly.flyTo(prepView.center(), prepView.radius(), 0.9);
@@ -878,7 +882,8 @@ async function startGame() {
     prepSession = null;
     prepView.hide();
     prepPanel.hide();   // 两条路径（玩家点"继续"、调试接口）都把面板收起来
-    for (const sel of ['#dispatch-panel', '.dispatch-toggle', '#debug-panel']) document.querySelector(sel)?.style.removeProperty('display');
+    dispatchPanel.setVisible(true);
+    document.querySelector('#debug-panel')?.style.removeProperty('display');
     if (!Object.hasOwn(TYPHOON_EVENTS, eventId)) return;
     // 完成度换算成原来的三档，再按档位对应的原选项键结算：
     // 费用、旗标、记忆、台词全部沿用原事件，游戏数值不变。
@@ -909,7 +914,8 @@ async function startGame() {
     const original = core.scene.getObjectByName('gym-truss');
     if (original) original.visible = false;
     trussPanel.start(trussSession);
-    for (const sel of ['#dispatch-panel', '.dispatch-toggle', '#debug-panel']) document.querySelector(sel)?.style.setProperty('display', 'none');
+    dispatchPanel.setVisible(false);
+    document.querySelector('#debug-panel')?.style.setProperty('display', 'none');
     cameraRig.pan?.setKeyboardEnabled(false);   // 方向键归吊钩
     camFly.flyTo(trussView.center, TRUSS_FIELD.z * 2.4, 0.9);
     radio.addLine('li', TRUSS_LIFT_TEXT.brief, { typewriter: true });
@@ -925,7 +931,8 @@ async function startGame() {
     const original = core.scene.getObjectByName('gym-truss');
     if (original) original.visible = true;
     cameraRig.pan?.setKeyboardEnabled(true);
-    for (const sel of ['#dispatch-panel', '.dispatch-toggle', '#debug-panel']) document.querySelector(sel)?.style.removeProperty('display');
+    dispatchPanel.setVisible(true);
+    document.querySelector('#debug-panel')?.style.removeProperty('display');
     if (eventId !== 'E18' || !optionKey) return;
     // 调试接口可能已经结算过（事件不再是 E18）：不重复结算
     const result = applyChoice(state, 'E18', optionKey);
@@ -959,7 +966,8 @@ async function startGame() {
     inspectionSession = startInspection(targets);
     inspectionEndsAt = performance.now() + INSPECTION_SECONDS * 1000;
     inspectionPanel.start(inspectionSession, INSPECTION_SECONDS);
-    for (const sel of ['#dispatch-panel', '.dispatch-toggle', '#debug-panel']) document.querySelector(sel)?.style.setProperty('display', 'none');
+    dispatchPanel.setVisible(false);
+    document.querySelector('#debug-panel')?.style.setProperty('display', 'none');
     radio.addLine('zhou', INSPECTION_TEXT.brief, { typewriter: true });
     audio.play('sfx_alarm.mp3', 'sfx', 0.6);
     camFly.flyTo(inspectionView.center(), inspectionView.radius(), 1.0);
@@ -972,7 +980,8 @@ async function startGame() {
     inspectionSession = null;
     inspectionView.hide();
     inspectionPanel.hide();
-    for (const sel of ['#dispatch-panel', '.dispatch-toggle', '#debug-panel']) document.querySelector(sel)?.style.removeProperty('display');
+    dispatchPanel.setVisible(true);
+    document.querySelector('#debug-panel')?.style.removeProperty('display');
     if (eventId !== 'E15' || !optionKey) return;
     const result = applyChoice(state, 'E15', optionKey);
     if (!result.ok) return;
@@ -1342,10 +1351,8 @@ async function startGame() {
     if (!debug && !demoMode && speed > 0 && shouldPause) {
       guidancePause = { key: trade, day: state.day };
       changeSpeed(0);
-      toast.show(SITE_GUIDANCE.pause);
-      radio.addLine('system', SITE_GUIDANCE[trade].text, { typewriter: true });
-      const pkgId = relatedPackage({ op: 'hire', trade });
-      if (pkgId) focusPackage(pkgId, 210);
+      // 引导条本身已经写明要做什么：不再叠一条 toast、一条楼栋提示（同一时间只让一条提示占用画面上方）
+      radio.addLine('system', `${SITE_GUIDANCE.pause}${SITE_GUIDANCE[trade].text}`, { typewriter: true });
     }
   }
 
@@ -1356,8 +1363,6 @@ async function startGame() {
     if (!result.ok) { toast.show(result.human); return; }
     toast.show(result.summary);
     radio.addLine('system', SITE_GUIDANCE.arrive, { typewriter: true });
-    const pkgId = relatedPackage({ op: 'hire', trade });
-    if (pkgId) focusPackage(pkgId, 180);
     guidanceSnooze = { key: '', until: 0 };
     changeSpeed(lastNonZeroSpeed || 1);
     updateSiteGuidance();
