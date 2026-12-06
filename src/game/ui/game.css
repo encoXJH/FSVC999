@@ -1319,3 +1319,14 @@
 .judge-replay, .judge-home { flex: 1; padding: 10px 14px; border: 1px solid var(--gold); background: var(--gold); color: #19120a; font: 700 14px var(--serif); cursor: pointer; }
 .judge-home { background: none; color: var(--gold); }
 .judge-replay:focus-visible, .judge-home:focus-visible { outline: 2px solid var(--gold-dim); outline-offset: 2px; }
+
+/* 本局延时片（T24）：底部标题、当前天、进度条和事件标记 */
+.timelapse { position: fixed; left: 50%; bottom: 8vh; transform: translateX(-50%); width: min(680px, calc(100vw - 40px)); padding: 14px 18px 12px; background: rgba(8, 12, 18, .88); border: 1px solid var(--gold-dim); font: 13px/1.6 var(--serif); color: var(--text); z-index: 40; }
+.timelapse-title { color: var(--gold); font-size: 16px; letter-spacing: .12em; }
+.timelapse-day { font: 700 24px/1.3 var(--mono); margin: 2px 0 8px; }
+.timelapse-track { position: relative; height: 6px; background: rgba(243, 200, 115, .16); margin-bottom: 10px; }
+.timelapse-track i { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--gold); }
+.timelapse-mark { position: absolute; top: -4px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; border: 2px solid var(--gold-dim); background: rgba(8, 12, 18, .9); }
+.timelapse-mark.on { background: var(--gold); border-color: var(--gold); }
+.timelapse-skip { position: absolute; top: 12px; right: 14px; padding: 4px 12px; border: 1px solid var(--border); background: none; color: var(--text-dim); font: 12px var(--serif); cursor: pointer; }
+.timelapse-skip:hover, .timelapse-skip:focus-visible { border-color: var(--gold); color: var(--text); outline: none; }

@@ -75,6 +75,11 @@ export const INSPECTION_HAZARDS = 6;        // 隐患数量
 export const INSPECTION_FULL = 5;           // 找到 5 处及以上：全部整改（原选项 A）
 export const INSPECTION_PARTIAL = 2;        // 找到 2–4 处：先改最要紧的（原选项 B）；更少：过了这阵子再说（原选项 C）
 export const INSPECTION_RESULT = Object.freeze({ full: 'A', partial: 'B', none: 'C' });
+// T24 本局延时片：每 3 天记一帧各楼的进度，竣工后按记录回放 30 秒。
+// 规则在 src/game/timelapse.js（纯函数，不读时钟）；记录存在 state.timelapse 里，存档能带走。
+export const TIMELAPSE_EVERY = 3;           // 每隔几天记一帧
+export const TIMELAPSE_SECONDS = 30;        // 回放最长秒数
+export const TIMELAPSE_MARKS = Object.freeze(['typhoon', 'topping', 'semester', 'done']);   // 回放时显示的事件标记
 
 // §5 政策（详见 policies.js）
 // §6 指标动态

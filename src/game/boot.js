@@ -51,6 +51,8 @@ import { INSPECTION_SECONDS } from './data/config.js';
 import { JUDGE_CHAPTER } from './data/judge-chapter.js';
 import { judgeScore, chapterFinished, placeOnBoard } from './judge-chapter.js';
 import { createJudgeBar, showJudgeResult } from './ui/judge-chapter.js';
+import { recordFrame, recordMark, timelapseDuration, frameAt } from './timelapse.js';
+import { TIMELAPSE_TEXT } from './data/timelapse-text.js';
 import { readJudgeBoard, writeJudgeBoard } from './save.js';
 import { TRUSS_FIELD, TRUSS_YARD } from './data/config.js';
 import { TYPHOON_PREP_SECONDS } from './data/config.js';
@@ -1516,6 +1518,8 @@ async function startGame() {
     modal.hide();
     gameUi.style.display = 'none';
     document.getElementById('ui').style.display = 'none';
+    // 本局延时片：把这一局每 3 天记下的进度按顺序回放一遍（可跳过）
+    if (!failed && timelapseDuration(state) > 0) await playTimelapse();
     const quick = !failed && await playCompletion(core, state, debug ? 6 : 1, !demoMode) === 'quick';
     if (!failed) {
       try { content.comparison = captureCampusComparison(core, state); } catch { content.comparison = null; }
@@ -1544,6 +1548,88 @@ async function startGame() {
     saveEnabled = false;
   }
 
+  // 播放本局延时片：隐藏界面，按记录回放各楼进度和场地日，镜头缓慢环绕。
+  // 结束后把画面恢复成竣工当天的样子，再交给原来的竣工演出。
+  let timelapseAbort = null;
+  function playTimelapse() {
+    return new Promise((resolve) => {
+      const duration = timelapseDuration(state);
+      const bar = document.createElement('div');
+      bar.id = 'timelapse';
+      bar.className = 'timelapse';
+      const title = document.createElement('div');
+      title.className = 'timelapse-title';
+      title.textContent = TIMELAPSE_TEXT.title;
+      const day = document.createElement('div');
+      day.className = 'timelapse-day';
+      const track = document.createElement('div');
+      track.className = 'timelapse-track';
+      const fill = document.createElement('i');
+      track.appendChild(fill);
+      const marks = (state.timelapse.marks || []).map((m) => {
+        const dot = document.createElement('span');
+        dot.className = 'timelapse-mark';
+        dot.style.left = `${Math.min(100, (m.day / state.day) * 100)}%`;
+        dot.title = TIMELAPSE_TEXT.markLabel.replace('{name}', TIMELAPSE_TEXT.marks[m.kind] || m.kind).replace('{day}', m.day);
+        track.appendChild(dot);
+        return { ...m, dot };
+      });
+      const skip = document.createElement('button');
+      skip.className = 'timelapse-skip';
+      skip.type = 'button';
+      skip.textContent = TIMELAPSE_TEXT.skip;
+      bar.append(title, day, track, skip);
+      document.body.appendChild(bar);
+
+      const cam = core.camera;
+      const startPos = cam.position.clone();
+      const startTgt = cameraRig.controls.target.clone();
+      // 镜头拉到能看全整个校园的位置（以校园中心为轴），而不是沿用结算前的近景
+      const orbitTarget = new THREE.Vector3(0, 20, 40);
+      const radius = 760;
+      const height = 420;
+      const startAngle = Math.atan2(startPos.x - orbitTarget.x, startPos.z - orbitTarget.z);
+      const began = performance.now();
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        if (timelapseAbort === finish) timelapseAbort = null;
+        bar.remove();
+        for (const b of BUILDINGS) vis.set(b.id, b.sched.fa1 + 20);
+        shadowDirty = true;
+        cam.position.copy(startPos);
+        cameraRig.controls.target.copy(startTgt);
+        cameraRig.controls.update();
+        resolve();
+      };
+      timelapseAbort = finish;
+      skip.addEventListener('click', finish);
+      const tick = () => {
+        if (done) return;
+        const t = (performance.now() - began) / 1000;
+        const frame = frameAt(state, t);
+        if (!frame || t >= duration) { finish(); return; }
+        for (const id of Object.keys(frame.vdays)) vis.set(id, frame.vdays[id]);
+        // 回放时镜头绕场地缓慢转半圈
+        const angle = startAngle + (t / duration) * Math.PI * 0.5;
+        cam.position.set(orbitTarget.x + Math.sin(angle) * radius, height, orbitTarget.z + Math.cos(angle) * radius);
+        cameraRig.controls.target.copy(orbitTarget);
+        cameraRig.controls.update();
+        day.textContent = TIMELAPSE_TEXT.subtitle.replace('{day}', Math.round(frame.day));
+        fill.style.width = `${Math.min(100, (t / duration) * 100)}%`;
+        for (const m of marks) m.dot.classList.toggle('on', m.day <= frame.day);
+        core.updateScene((b) => vis.get(b.id), performance.now() / 1000, { night: 0, siteDay: frame.siteDay });
+        // 渲染环境自己构造：帧循环里的 envRender 是局部变量，这里取不到
+        const env = { ...envFromState(state, performance.now() / 1000), t: performance.now() / 1000, siteDay: frame.siteDay };
+        env._derived = core.applyEnvironment(env);
+        core.renderFrame(env, { usePostProcessing: true, updateShadow: true, draw: true, bar: 0, pano: 0, endDim: 0 });
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+  }
+
   // 调试接口
   window.__game = {
     state,
@@ -1564,6 +1650,11 @@ async function startGame() {
       if (!trussSession) return null;
       return { ...trussStatus(trussSession), hook: { ...trussSession.hook }, slot: slotOf(trussSession.placed.length), yard: { x: TRUSS_YARD.x, z: TRUSS_YARD.z } };
     },
+    // 本局延时片：读记录和时长（调试和自动化测试用）；播放中可跳过
+    timelapseState() {
+      return { frames: state.timelapse?.frames?.length || 0, marks: state.timelapse?.marks || [], duration: timelapseDuration(state), playing: !!timelapseAbort };
+    },
+    skipTimelapse() { if (timelapseAbort) timelapseAbort(); },
     // 评委章节：读当前得分（调试和自动化测试用）
     judgeState() {
       if (!judgeChapter) return null;
@@ -1773,7 +1864,10 @@ async function startGame() {
               focusPackage(output.pkg, 190);
               toast.show(`${PACKAGES[output.pkg].name}完工`);
             }
-          } else if (output.type === 'milestone') audio.play('sfx_milestone.mp3');
+          } else if (output.type === 'milestone') {
+            audio.play('sfx_milestone.mp3');
+            if (output.id === 'M4') recordMark(state, 'done');
+          } else if (output.type === 'typhoon') recordMark(state, 'typhoon');
           // 预警音是柔和的双音（−17 LUFS），按原音量 0.65 播放会被紧张音乐盖住，改为与其他通知音同档
           else if (output.type === 'accident' || output.type === 'weatherWarn') audio.play('sfx_alarm.mp3', 'sfx', 1);
           if (output.type === 'notice' && output.text) radio.addLine('system', output.text, { typewriter: true });
@@ -1801,6 +1895,20 @@ async function startGame() {
         acc -= 1;
         steps++;
       }
+    }
+
+    // 本局延时片（T24）：每 3 天记一帧各楼的进度；里程碑、台风、竣工记事件标记。
+    // 记录用每栋楼的目标虚拟日（不是平滑中的值），这样回放不依赖当时帧率。
+    if (!echoTrial && !judgeChapter && state.phase === 'play') {
+      const vdays = {};
+      for (const b of renderBuildings) {
+        const pkg = bidToPkg.get(b.id);
+        vdays[b.id] = pkg ? targetVday(b, state.packages[pkg], PACKAGES[pkg]) : (state.packages.P01?.doneDay ? 666 : b.sched.ex0 - 1);
+      }
+      state._siteDay = siteDay(state);
+      recordFrame(state, vdays);
+      if (state.milestones.M2?.done) recordMark(state, 'topping');
+      if (state.milestones.M3?.done) recordMark(state, 'semester');
     }
 
     if (!echoTrial && endingReady()) {
