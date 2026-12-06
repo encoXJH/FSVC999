@@ -281,6 +281,19 @@ function activate(state, eventId, context = {}) {
     return false;
   }
 
+  // 随机小事（T24）：带 auto 的事件不弹窗，李工按稳妥办法处理并在对讲里说一声。
+  // 效果、费用、记忆都照常结算，只是不打断玩家。答案写在数据里（data/events.js 的 auto 字段）。
+  if (event.auto && !events.autoDisabled) {
+    const option = options.find((item) => item.key === event.auto) || options[0];
+    applyEffects(state, option.effects || [], option.effects || []);
+    events.lastChoices[eventId] = option.key;
+    state.flags[`${eventId}_choice`] = option.key;
+    if (text) recordReply(state, { npc: event.speaker || 'li', text });
+    recordReply(state, option.reply);
+    clearActive(state);
+    return false;
+  }
+
   events.active = eventId;
   events.activeText = text;
   events.activeSpeaker = event.speaker;

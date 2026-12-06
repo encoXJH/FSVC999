@@ -186,7 +186,9 @@ test('台风只在登陆日结算，全面防台无损失', () => {
   const fullCash = full.cash;
   const outputs = stepDay(full);
   assert.equal(full.stats.typhoonDamage, 0);
-  assert.equal(full.cash, fullCash - 7.5);
+  // 台风本身不扣钱（只剩当天 7.5 的管理费）；如果当天抽中了随机小事，它的费用照常结算
+  const autoSpent = Object.keys(full.events.fired).filter((id) => id.startsWith('R')).length ? full.spent.event : 0;
+  assert.equal(full.cash, fullCash - 7.5 - autoSpent);
   assert.ok(outputs.some((o) => o.type === 'typhoon' && o.loss === 0));
   assert.equal(full.facts.length, 1);
   assert.ok(!stepDay(full).some((o) => o.type === 'typhoon'));

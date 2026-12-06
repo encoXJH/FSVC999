@@ -46,7 +46,10 @@ export function judgeScore(state) {
     cost: { value: profit, score: band(profit, C.cost.good, C.cost.fair) },   // 利润率越高越好
   };
   const mean = (parts.work.score + parts.safety.score + parts.cost.score) / 3;
-  const stars = Math.max(1, Math.min(C.stars, Math.round(mean)));
+  let stars = Math.max(1, Math.min(C.stars, Math.round(mean)));
+  // 进度拖底：工地没干出活（进度不到 2 分线）时，安全和账本再好也只算 1 星。
+  // 否则几乎没施工的玩法靠"没出事、没花钱"就能拿 2 星。
+  if (parts.work.score < 2) stars = 1;
   // 总分 0–1000，连续：每项在"3 星线 × 1.3"处拿满分，给排行榜留出区分度（星级只有 1–3，太粗）
   const HEADROOM = 1.3;
   const reach = (value, good) => Math.max(0, Math.min(1, value / (good * HEADROOM)));

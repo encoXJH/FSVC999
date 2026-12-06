@@ -34,7 +34,7 @@ test('评星：三项各 1–3 分，平均后四舍五入；总分连续', () =
   // 新局：基础没开工（1 分）、安全 70（2 分）、预付款让利润率为正（3 分）
   const fresh = judgeScore(s);
   assert.deepEqual([fresh.parts.work.score, fresh.parts.safety.score, fresh.parts.cost.score], [1, 2, 3]);
-  assert.equal(fresh.stars, 2, '平均 2 分');
+  assert.equal(fresh.stars, 1, '平均 2 分，但进度 1 分封顶 1 星');
   // 基础全部做完：进度 3 分
   const all = createState(1);
   const finishFD = (state) => {
@@ -55,6 +55,22 @@ test('评星：三项各 1–3 分，平均后四舍五入；总分连续', () =
   // 平均 2.33 四舍五入到 2 星，2.67 到 3 星
   assert.equal(Math.round((3 + 3 + 1) / 3), 2);
   assert.equal(Math.round((3 + 3 + 2) / 3), 3);
+});
+
+test('进度拖底：进度不到 2 分线时，安全和账本再好也只算 1 星', () => {
+  const s = createState(1);
+  s.metrics.safety = 95; s.received = 40000;   // 安全、账本都满分
+  const idle = judgeScore(s);
+  assert.deepEqual([idle.parts.work.score, idle.parts.safety.score, idle.parts.cost.score], [1, 3, 3]);
+  assert.equal(idle.stars, 1, '没干出活：1 星');
+  // 进度到 2 分线（基础总工作量 830 的 22% = 183）：把教学主楼的基础做完（190）就够，不再封顶
+  s.packages.P02.phaseIdx = 2; s.packages.P02.prog = 0;
+  const busy = judgeScore(s);
+  assert.equal(busy.parts.work.score, 2);
+  assert.equal(busy.stars, 3, '三项 2/3/3 平均 2.67 → 3 星');
+  // 只做了一点（10 个工作量）：仍然封顶
+  s.packages.P02.phaseIdx = 1; s.packages.P02.prog = 10;
+  assert.equal(judgeScore(s).stars, 1);
 });
 
 test('评语：每项按得分档给一句话', () => {
