@@ -490,6 +490,22 @@ export function applyTask(state, eventId, wiring) {
   return { ...result, quiz: { ...result.quiz, answer: wiringLabel(task, task.solution), task: { ...judged, label: record.label } } };
 }
 
+// 动手玩法的结果换算成原事件的选项键结算。选项可能带锁定条件（如 E18 的 C 要求老陈好感 ≥ 20），
+// 被锁时不能直接放弃：事件没结算就会在下一帧重新开始玩法，玩家永远出不去。
+// 只在"选项存在但被锁"时改用没被锁的选项；事件不存在、选项不存在、事件不是当前待答的那个，都不结算。
+export function settleHandsOn(state, eventId, preferred) {
+  const events = ensureEventState(state);
+  const event = definitionFor(state, eventId);
+  if (!event || events.active !== eventId) return null;
+  const keys = (events.activeOptions || event.options || []).map((option) => option.key);
+  if (!keys.includes(preferred)) return null;   // 换算出的键不属于这个事件：不能替玩家做决定
+  for (const key of [preferred, ...keys]) {
+    const result = applyChoice(state, eventId, key);
+    if (result.ok) return { key, result };
+  }
+  return null;
+}
+
 // 事故触发事件（E14 重伤、E14M 重大、R_COLLAPSE 坍塌）
 export function fireAccidentEvent(state, level, pkgId = null) {
   const events = ensureEventState(state);

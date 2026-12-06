@@ -59,7 +59,7 @@ import { TYPHOON_PREP_SECONDS } from './data/config.js';
 import { allocate } from './alloc.js';
 import { nextDispatchReminder } from './dispatch-reminders.js';
 import { radio as localRadio } from './ai/radio.js';
-import { getActiveEvent, applyChoice, applyTask, check as checkEvents, eventById, enqueue } from './events.js';
+import { getActiveEvent, applyChoice, applyTask, check as checkEvents, eventById, enqueue, settleHandsOn } from './events.js';
 import { showTitle } from './ui/title.js';
 import { playIntro } from './intro.js';
 import { configureTutorial, tutorialCheck } from './tutorial.js';
@@ -204,10 +204,15 @@ function getStandaloneSettings() {
   standaloneSettings = createSettings(settings, {
     onChange(current) {
       saveSettings(current);
+      // 画质档位：分辨率、泛光、阴影贴图尺寸三样一起改（和游戏内的 setQuality 一致）
       const ratio = current.quality === 'low' ? 0.75 : 1;
       core.renderer.setPixelRatio(ratio);
       core.composer.setPixelRatio(ratio);
       core.bloom.enabled = current.quality !== 'low';
+      const size = { high: 4096, mid: 2048, low: 1024 }[current.quality] || 2048;
+      core.sun.shadow.mapSize.set(size, size);
+      if (core.sun.shadow.map) { core.sun.shadow.map.dispose(); core.sun.shadow.map = null; }
+      core.renderer.shadowMap.needsUpdate = true;
     },
     onClear: clearSave,
   });
@@ -440,6 +445,20 @@ function addCompactPanelControls(gameUi, hudMain) {
 }
 
 // 标题选择后才启动 WebGL；预热只做当前入口用得到的场景。
+// 镜头飞行与工地即时反馈用的聚焦光圈；光圈只表达指挥目标，不改变施工数值。
+// 单独抽出来是因为它要在加载阶段创建，好让它的着色器也一起预热（否则第一次点楼时会编译一次）。
+function createFocusMarker() {
+  const focusMarker = new THREE.Group();
+  focusMarker.name = 'command-focus-marker';
+  const markerMat = new THREE.MeshBasicMaterial({ color: 0xf3c873, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthTest: false });
+  const markerRing = new THREE.Mesh(new THREE.RingGeometry(8, 10, 48), markerMat);
+  markerRing.rotation.x = -Math.PI / 2; markerRing.renderOrder = 20; focusMarker.add(markerRing);
+  const markerBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 32, 8), markerMat);
+  markerBeam.position.y = 16; markerBeam.renderOrder = 20; focusMarker.add(markerBeam);
+  focusMarker.visible = false; core.scene.add(focusMarker);
+  return { focusMarker, markerRing, markerMat };
+}
+
 async function prepareGameScene({ earlySite, warmIntro, applyQuality }) {
   await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
   await loadRendering();
@@ -447,18 +466,20 @@ async function prepareGameScene({ earlySite, warmIntro, applyQuality }) {
   await core.init({ earlySite });
   if (!earlySite) await core.initSurroundings();
   core.resize(); // 加载资源期间可能已经有过一次窗口缩放。
-  // 先在加载页预热倒带会经过的施工阶段，避免播放中首次编译造成数秒停顿。
+  const marker = createFocusMarker();
+  // 在加载页把施工各阶段的着色器预热掉，避免游玩中首次出现某种机械或景观时卡一下。
+  // 短章只覆盖场平，没有楼和塔吊，预热没有意义。
+  if (!earlySite) await core.warmConstructionShaders({ before: 92, after: 98, label: '预热施工画面…', extra: [marker.focusMarker] });
+  // 开场倒带会经过早期施工阶段：再按影片的镜头画两帧，倒带途中就不会首次编译。
   if (warmIntro) {
-    document.getElementById('loadText').textContent = '预热施工画面…';
-    document.getElementById('loadBar').style.width = '94%';
-    for (const t of [15, 40]) {
-      window.renderAt(t, true, true, true, true);
-      await core.renderer.compileAsync(core.scene, core.camera, core.scene);
-    }
+    document.getElementById('loadText').textContent = '预热开场画面…';
+    document.getElementById('loadBar').style.width = '99%';
+    for (const t of [15, 40]) window.renderAt(t, true, true, true, true);
     window.renderAt(0, true, true, false, false);
   }
   core.renderer.shadowMap.autoUpdate = false;
   finishLoading();
+  return marker;
 }
 
 async function startGame() {
@@ -472,9 +493,10 @@ async function startGame() {
   let tutorialAllowed = !debug && !demoMode;
   const settings = loadSettings();
   let scenePrepared = false, appliedQuality;
+  let marker = null;   // 加载阶段创建的聚焦光圈，游戏主流程复用它
   async function launchScene({ earlySite = false, warmIntro = false } = {}) {
     startGameLoading();
-    await prepareGameScene({ earlySite, warmIntro, applyQuality: () => setQuality(settings.quality) });
+    marker = await prepareGameScene({ earlySite, warmIntro, applyQuality: () => setQuality(settings.quality) });
     scenePrepared = true;
     if (settings.quality !== appliedQuality) setQuality(settings.quality);
   }
@@ -577,15 +599,9 @@ async function startGame() {
   });
 
   // 镜头飞行与工地即时反馈；光圈只表达指挥目标，不改变施工数值。
+  // 光圈在加载阶段就建好了（见 createFocusMarker），这里直接复用。
   const camFly = createCameraRig(core.camera, cameraRig.controls || cameraRig);
-  const focusMarker = new THREE.Group();
-  focusMarker.name = 'command-focus-marker';
-  const markerMat = new THREE.MeshBasicMaterial({ color: 0xf3c873, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthTest: false });
-  const markerRing = new THREE.Mesh(new THREE.RingGeometry(8, 10, 48), markerMat);
-  markerRing.rotation.x = -Math.PI / 2; markerRing.renderOrder = 20; focusMarker.add(markerRing);
-  const markerBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 32, 8), markerMat);
-  markerBeam.position.y = 16; markerBeam.renderOrder = 20; focusMarker.add(markerBeam);
-  focusMarker.visible = false; core.scene.add(focusMarker);
+  const { focusMarker, markerRing, markerMat } = marker;
   let markerStart = 0, markerScale = 1;
   const commandBadge = document.createElement('div');
   commandBadge.id = 'command-badge';
@@ -718,7 +734,7 @@ async function startGame() {
   let trailApproach = false;
   let homeVisible = false;
   let homeCamera = null;
-  const hud = createHud(gameUi, state, (s) => { commandResumeAt = 0; changeSpeed(s); }, {
+  const hud = createHud(gameUi, state, (s) => { commandResumeAt = 0; changeSpeed(s, true); }, {
     onSettings: settingsPanel.open,
     onHome() {
       void openGameHome();
@@ -727,12 +743,18 @@ async function startGame() {
     onSteward() { toggleSteward(); },
   });
   hud.setSpeed(speed);
-  function changeSpeed(value) {
+  // manual 为 true 表示玩家自己选了速度（顶栏按钮、键盘、调试接口）；
+  // 对讲发送、招人引导、动手玩法这些自动暂停不算，否则玩法结束后不会恢复速度。
+  function changeSpeed(value, manual = false) {
     speedRevision++;
+    if (manual) manualSpeedRevision++;
     speed = value;
     if (value > 0) { lastNonZeroSpeed = value; clearRadioHint(); trailApproach = false; }
     hud.setSpeed(value);
   }
+  let manualSpeedRevision = 0;
+  // 动手玩法进行中：玩家的速度快捷键不生效（玩法结束后要恢复开始前的速度）
+  const handsOnActive = () => !!(prepSession || trussSession || inspectionSession);
 
   const packagesPanel = createPackagesPanel(hudMain, state, (pkgId) => {
     focusPackage(pkgId);
@@ -777,6 +799,12 @@ async function startGame() {
     uiState.current = next;
     for (const name of uiStateNames) gameUi.classList.toggle(name, flags[name]);
   }
+  // 状态类必须跟着界面刷新一起同步：只在玩家点"指派"时同步的话，
+  // 打开节气册、弹出事件卡、展开侧栏都不会加上对应的类，各提示会叠在一起。
+  function syncUiStateNow() {
+    uiState.current = '';
+    syncUiState();
+  }
 
   // 工地调度（T24）：待办列表 + 点楼指派。指派走 commands.execute，和对讲里的指令同一套规则。
   const dispatchPanel = createDispatchPanel(hudMain, state, {
@@ -787,7 +815,7 @@ async function startGame() {
       if (r.ok) { tutorialCheck(state); saveNow(); }
       dispatchPanel.update(allocate(state));
       judgeBar?.update();
-      syncUiState();
+      syncUiStateNow();
     },
     onPriority(pkgId, level) {
       const r = execute(state, { op: 'set_priority', pkg: pkgId, level });
@@ -875,14 +903,16 @@ async function startGame() {
     return r;
   }
   // 动手玩法（台风抢险、网架吊装、巡检）开始时都暂停时间，结束后要恢复成开始前的速度。
-  // 玩家在玩法期间自己调过速度就不覆盖他的选择。
+  // 玩家在玩法期间自己调过速度就不覆盖他的选择（玩法期间快捷键已停用，所以只可能是玩法前后的操作）。
   let handsOnResume = null;
   function pauseForHandsOn() {
-    if (!handsOnResume) handsOnResume = { speed, revision: speedRevision + 1 };
+    // 已有恢复记录说明上一个玩法还没收尾：不覆盖它，但仍要把时间停住。
+    // 不能用 handsOnActive() 判断：调用它的 start*For 已经把自己的会话变量设好了。
+    if (!handsOnResume) handsOnResume = { speed, revision: manualSpeedRevision };
     changeSpeed(0);
   }
   function resumeAfterHandsOn() {
-    if (handsOnResume && speedRevision === handsOnResume.revision) changeSpeed(handsOnResume.speed);
+    if (handsOnResume && manualSpeedRevision === handsOnResume.revision) changeSpeed(handsOnResume.speed);
     handsOnResume = null;
   }
 
@@ -896,7 +926,9 @@ async function startGame() {
   function startTyphoonPrepFor(eventId) {
     if (prepSession) return;   // 同一场台风只启动一次
     const { cranes, camps } = scanTyphoonTargets(core.scene);
-    const targets = prepView.start({ cranes, camps, muster: { x: 0, z: 60 } });
+    // 撤人集合点放在校门内、喷泉和校石之间的空地上（z=210）：原来在 (0,60)，那里是教学楼，
+    // 第二次台风时教学楼已经建成，集合点被埋在楼里看不到。
+    const targets = prepView.start({ cranes, camps, muster: { x: 0, z: 210 } });
     prepSession = startTyphoonPrep(targets);
     prepEndsAt = performance.now() + TYPHOON_PREP_SECONDS * 1000;
     prepPanel.start(prepSession, TYPHOON_PREP_SECONDS);
@@ -922,10 +954,10 @@ async function startGame() {
     // 完成度换算成原来的三档，再按档位对应的原选项键结算：
     // 费用、旗标、记忆、台词全部沿用原事件，游戏数值不变。
     const level = prepLevel(session);
-    const result = applyChoice(state, eventId, TYPHOON_PREP_OPTION[level]);
-    if (!result.ok) return;
+    const settled = settleHandsOn(state, eventId, TYPHOON_PREP_OPTION[level]);
+    if (!settled) return;
     radio.addLine('system', `${TYPHOON_PREP_TEXT.level[level]}：${TYPHOON_PREP_TEXT.result[level]}`);
-    if (result.reply) radio.addLine(result.reply.npc, result.reply.text, { typewriter: true });
+    if (settled.result.reply) radio.addLine(settled.result.reply.npc, settled.result.reply.text, { typewriter: true });
     audio.stopSpeech('event');
     saveNow();
   }
@@ -967,18 +999,22 @@ async function startGame() {
     cameraRig.pan?.setKeyboardEnabled(true);
     dispatchPanel.setVisible(true);
     document.querySelector('#debug-panel')?.style.removeProperty('display');
-    if (eventId !== 'E18' || !optionKey) return;
     // 调试接口可能已经结算过（事件不再是 E18）：不重复结算
-    const result = applyChoice(state, 'E18', optionKey);
-    if (!result.ok) return;
-    radio.addLine('system', TRUSS_LIFT_TEXT.result[optionKey]);
-    if (result.reply) radio.addLine(result.reply.npc, result.reply.text, { typewriter: true });
+    if (eventId !== 'E18' || !optionKey) return;
+    const settled = settleHandsOn(state, 'E18', optionKey);
+    if (!settled) return;
+    radio.addLine('system', TRUSS_LIFT_TEXT.result[settled.key]);
+    if (settled.result.reply) radio.addLine(settled.result.reply.npc, settled.result.reply.text, { typewriter: true });
     audio.stopSpeech('event');
     saveNow();
   }
   window.addEventListener('keydown', (e) => {
     const key = TRUSS_KEYMAP[e.code];
     if (!key || !trussSession || trussPanel.finished) return;
+    // 焦点在输入框里（对讲、设置）时不抢按键；打开了设置或事件卡时也不动吊钩。
+    // 不用 modal.visible：它把节气册、回响队列也算进去，吊装进行中事件本身是激活的，会把吊钩键全拦掉。
+    if (e.target.closest?.('input,textarea,select,[contenteditable="true"]')) return;
+    if (settingsPanel.visible || eventModal.visible || termCard.visible || almanac.visible) return;
     trussKeys[key] = true;
     e.preventDefault();
   });
@@ -1017,10 +1053,10 @@ async function startGame() {
     dispatchPanel.setVisible(true);
     document.querySelector('#debug-panel')?.style.removeProperty('display');
     if (eventId !== 'E15' || !optionKey) return;
-    const result = applyChoice(state, 'E15', optionKey);
-    if (!result.ok) return;
-    radio.addLine('system', INSPECTION_TEXT.result[optionKey]);
-    if (result.reply) radio.addLine(result.reply.npc, result.reply.text, { typewriter: true });
+    const settled = settleHandsOn(state, 'E15', optionKey);
+    if (!settled) return;
+    radio.addLine('system', INSPECTION_TEXT.result[settled.key]);
+    if (settled.result.reply) radio.addLine(settled.result.reply.npc, settled.result.reply.text, { typewriter: true });
     audio.stopSpeech('event');
     saveNow();
   }
@@ -1218,7 +1254,7 @@ async function startGame() {
     if (isJingzhe && !stageEchoSite(queued)) return;
     const next = consequenceQueue.shift();
     if (!next && output && consequenceResume) {
-      if (speedRevision === consequenceResume.revision) changeSpeed(consequenceResume.speed);
+      if (manualSpeedRevision === consequenceResume.revision) changeSpeed(consequenceResume.speed);
       consequenceResume = null;
     }
     if (next) {
@@ -1244,7 +1280,7 @@ async function startGame() {
     }
     consequenceQueue.push({ ...output, pkgName: PACKAGES[output.pkg]?.name || '' });
     if (!consequenceResume) {
-      consequenceResume = { speed, revision: speedRevision + 1 };
+      consequenceResume = { speed, revision: manualSpeedRevision };
       changeSpeed(0);
     }
   }
@@ -1436,14 +1472,27 @@ async function startGame() {
     focusMarker.visible = false;
     audio.setScene('title');
 
-    const choice = await showTitle({
-      hasSave: !chapterTrial || readSave().ok,
-      shouldConfirmNew: () => readSave().ok,
-      stones: readStones(),
-      chapters: DEMO_CHAPTERS,
-      onSettings: settingsPanel.open,
-      onFilmChange: audio.setFilmActive,
-    });
+    let choice;
+    try {
+      choice = await showTitle({
+        hasSave: !chapterTrial || readSave().ok,
+        shouldConfirmNew: () => readSave().ok,
+        stones: readStones(),
+        chapters: DEMO_CHAPTERS,
+        onSettings: settingsPanel.open,
+        onFilmChange: audio.setFilmActive,
+      });
+    } catch (error) {
+      // 标题层出错时不能把游戏留在"界面隐藏、时间暂停"的状态：恢复原状，让玩家能继续。
+      showGameError(error);
+      core.camera.position.copy(homeCamera.position);
+      cameraRig.controls.target.copy(homeCamera.target);
+      cameraRig.controls.update();
+      cameraRig.controls.enabled = true;
+      gameUi.style.display = '';
+      homeVisible = false;
+      return;
+    }
     if (chapterTrial || choice.action !== 'continue') {
       location.href = titleChoiceUrl(choice);
       return;
@@ -1474,10 +1523,11 @@ async function startGame() {
       gameUi.classList.toggle('collapsed');
       compactPanels.selectPanel('');
     } else {
-      if (e.code === 'Space') { e.preventDefault(); commandResumeAt = 0; changeSpeed(speed === 0 ? lastNonZeroSpeed : 0); }
+      if (handsOnActive()) return;   // 动手玩法期间速度快捷键不生效，结束后恢复原速度
+      if (e.code === 'Space') { e.preventDefault(); commandResumeAt = 0; changeSpeed(speed === 0 ? lastNonZeroSpeed : 0, true); }
       else if (e.key.toLowerCase() === 'p') roster.toggle();
       else if (e.key.toLowerCase() === 'j') almanac.toggle();
-      else if (['1', '2', '3'].includes(e.key)) { commandResumeAt = 0; changeSpeed(Number(e.key)); }
+      else if (['1', '2', '3'].includes(e.key)) { commandResumeAt = 0; changeSpeed(Number(e.key), true); }
     }
   });
 
@@ -1644,9 +1694,13 @@ async function startGame() {
       };
       timelapseAbort = finish;
       skip.addEventListener('click', finish);
+      // 阴影是静态缓存：每帧重算要把整个校园画进 4096² 的阴影贴图，30 秒的回放里这是最重的一段。
+      // 楼是逐层长高的，阴影隔一小会儿重算一次看不出来；和主循环一样按间隔重算。
+      let lastTimelapseShadow = -Infinity;
       const tick = () => {
         if (done) return;
-        const t = (performance.now() - began) / 1000;
+        const now = performance.now();
+        const t = (now - began) / 1000;
         const frame = frameAt(state, t);
         if (!frame || t >= duration) { finish(); return; }
         for (const id of Object.keys(frame.vdays)) vis.set(id, frame.vdays[id]);
@@ -1658,11 +1712,13 @@ async function startGame() {
         day.textContent = TIMELAPSE_TEXT.subtitle.replace('{day}', Math.round(frame.day));
         fill.style.width = `${Math.min(100, (t / duration) * 100)}%`;
         for (const m of marks) m.dot.classList.toggle('on', m.day <= frame.day);
-        core.updateScene((b) => vis.get(b.id), performance.now() / 1000, { night: 0, siteDay: frame.siteDay });
+        core.updateScene((b) => vis.get(b.id), now / 1000, { night: 0, siteDay: frame.siteDay });
         // 渲染环境自己构造：帧循环里的 envRender 是局部变量，这里取不到
-        const env = { ...envFromState(state, performance.now() / 1000), t: performance.now() / 1000, siteDay: frame.siteDay };
+        const env = { ...envFromState(state, now / 1000), t: now / 1000, siteDay: frame.siteDay };
         env._derived = core.applyEnvironment(env);
-        core.renderFrame(env, { usePostProcessing: true, updateShadow: true, draw: true, bar: 0, pano: 0, endDim: 0 });
+        const updateShadow = now - lastTimelapseShadow > SHADOW_MIN_INTERVAL;
+        if (updateShadow) lastTimelapseShadow = now;
+        core.renderFrame(env, { usePostProcessing: true, updateShadow, draw: true, bar: 0, pano: 0, endDim: 0 });
         requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
@@ -1795,6 +1851,9 @@ async function startGame() {
   let lastCompletionFocus = -Infinity;
   let lastShadowSiteDay = null, lastShadowNight = null;
   let shadowDirty = true;
+  // 阴影是静态缓存：重算一次要把整个校园画进 4096² 的阴影贴图。
+  // 施工推进时它几乎一直在"脏"，所以靠这个最小间隔限频（原来 166 毫秒，4 倍速下每秒重画 4 次以上）。
+  const SHADOW_MIN_INTERVAL = 250;
   const shakeBase = new THREE.Vector3();
   // 天气画面参数插值（1.5 秒过渡）
   let envCur = { cloud: 0.3, rain: 0, wet: 0, fog: 0.0006 };
@@ -1823,13 +1882,17 @@ async function startGame() {
     if (!echoTrial && endingReady()) { void startEnding(); return; }
     demo?.tick();
     if (consequenceQueue.length && !consequenceCard.visible) showNextConsequence();
+    // 限时玩法按"实际在玩的帧时间"计时（和吊装一样用 dt），不用墙上时钟：
+    // 切到别的标签页再回来时，墙上时钟已经走完，玩法会直接判负。
     if (prepSession && !prepPanel.finished) {
-      const left = (prepEndsAt - performance.now()) / 1000;
+      prepEndsAt -= dt * 1000;
+      const left = prepEndsAt / 1000;
       prepPanel.tick(left);
       if (left <= 0) prepPanel.finish();
     }
     if (inspectionSession && !inspectionPanel.finished) {
-      const left = (inspectionEndsAt - performance.now()) / 1000;
+      inspectionEndsAt -= dt * 1000;
+      const left = inspectionEndsAt / 1000;
       inspectionPanel.tick(left);
       if (left <= 0) inspectionPanel.finish();
     }
@@ -2001,7 +2064,7 @@ async function startGame() {
     const derived = core.applyEnvironment(envRender);
     envRender._derived = derived;
     if (lastShadowSiteDay === null || Math.abs(sd - lastShadowSiteDay) > 0.15 || Math.abs(derived.night - lastShadowNight) > 0.02) shadowDirty = true;
-    if (shadowDirty && now - lastShadowUpdate > 166) {
+    if (shadowDirty && now - lastShadowUpdate > SHADOW_MIN_INTERVAL) {
       core.renderer.shadowMap.needsUpdate = true;
       lastShadowUpdate = now;
       lastShadowSiteDay = sd;
@@ -2025,13 +2088,17 @@ async function startGame() {
       trailView?.update(trailSceneStatus(state));
       gardenView.update(getConsequence(state, 'guyu'), state.day);
       hud.update();
-      packagesPanel.update();
-      dispatchPanel.update(allocate(state));
+      // 分配器每次刷新只算一次：工程包面板（塔吊警告）和调度面板共用同一份结果
+      const assignments = allocate(state);
+      packagesPanel.update(assignments);
+      dispatchPanel.update(assignments);
       metricsPanel.update();
       updateSiteGuidance();
       updateDispatchReminder();
       objectives?.update(modal.visible || !!state.events.active || settingsPanel.visible);
-      debugPanel?.update(fps);
+      syncUiState();
+      judgeBar?.update();
+      debugPanel?.update(fps, assignments);
       if (roster.visible) roster.update();
       while (!modal.visible && state.tutorialLines?.length) {
         const g = state.tutorialLines.shift();

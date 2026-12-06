@@ -39,15 +39,17 @@ export const EVENTS = Object.freeze({
   },
   E03: {
     id: 'E03', title: '古井', speaker: 'huang', art: 'old_well', once: true,
+    // 兜底触发时挂到别的正在开挖的包上（04-STORY E03：正文里的"C 形宿舍"换成对应的 {pkg}）。
+    // 正文和效果都跟着实际挂的包走：否则玩家读到 C 形宿舍的故事，延迟却加在另一栋楼上。
     trigger: { cond: 'pkg.P07.EX>=0.4', dayMin: 60, fallback: 'anyPkg.EX>=0.4' },
-    text: '挖掘机停了。C 形宿舍基坑的西北角，挖出一圈青石井栏，井里还有水。黄师傅蹲在坑边看了很久："这口井，我小时候跟外婆来打过水。"郑处长在电话里说："你们看着办，别耽误工期。"',
+    text: '挖掘机停了。{pkg}基坑的西北角，挖出一圈青石井栏，井里还有水。黄师傅蹲在坑边看了很久："这口井，我小时候跟外婆来打过水。"郑处长在电话里说："你们看着办，别耽误工期。"',
     variants: [{ if: 'aff.huang<=-30', text: '黄师傅没再说话，转身走了。', modifyA: { cash: -200 } }],
     options: [
       { key: 'A', label: '原址保护，改成景观井', hint: '资金↓↓ 工期↓↓ 人心↑↑', tag: 'moral',
-        effects: ['cash -150', 'delay P07 20', 'trust +4', 'aff.huang +20', 'flag well=protected', 'mem huang "你把外婆的井留在了原地" w5', 'fact "第{day}天，基坑里挖出一口古井，它被留在了原地" w4'],
+        effects: ['cash -150', 'delay {pkg} 20', 'trust +4', 'aff.huang +20', 'flag well=protected', 'mem huang "你把外婆的井留在了原地" w5', 'fact "第{day}天，基坑里挖出一口古井，它被留在了原地" w4'],
         reply: { npc: 'huang', text: '……后生，谢谢你。井栏我亲手来护。' } },
       { key: 'B', label: '编号迁移，挪到水系边上', hint: '资金↓ 工期↓', tag: 'safe',
-        effects: ['cash -80', 'delay P07 8', 'aff.huang +8', 'flag well=moved', 'mem huang "井栏被一块块编了号，挪到了河边" w3'],
+        effects: ['cash -80', 'delay {pkg} 8', 'aff.huang +8', 'flag well=moved', 'mem huang "井栏被一块块编了号，挪到了河边" w3'],
         reply: { npc: 'huang', text: '挪就挪吧。挪到有水的地方，它不孤单。' } },
       { key: 'C', label: '回填，继续施工', hint: '工期不变 人心↓↓', tag: 'fast',
         effects: ['aff.huang -25', 'morale -3', 'flag well=buried', 'mem huang "那口井被填了" w5'],

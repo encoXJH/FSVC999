@@ -16,7 +16,7 @@ export function digest(state) {
   // 第一行：日期天气
   const date = dateOf(state.day);
   const w = state.weather.today;
-  const forecast = state.weather.forecast.map((f) => f.type).join(',');
+  const forecast = (state.weather.forecast || []).map((f) => f.type).join(',');
   lines.push(`【第${state.day}/999天 ${date} ${w.type}${w.temp}℃｜预报:${forecast}】`);
 
   // 第二行：资金、指标、总进度

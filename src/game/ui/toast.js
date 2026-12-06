@@ -9,12 +9,20 @@ export function createToast(root) {
     el.className = 'toast';
     el.textContent = text;
     container.appendChild(el);
-    setTimeout(() => {
-      el.style.transition = 'opacity 0.5s';
-      el.style.opacity = '0';
-      setTimeout(() => el.remove(), 500);
-    }, duration);
-    while (container.children.length > 5) container.firstChild.remove();
+    // 记下定时器：提示条被后来的挤掉时一并取消，避免对已脱离页面的节点空转。
+    const timers = [
+      setTimeout(() => {
+        el.style.transition = 'opacity 0.5s';
+        el.style.opacity = '0';
+        timers.push(setTimeout(() => el.remove(), 500));
+      }, duration),
+    ];
+    while (container.children.length > 5) {
+      const old = container.firstChild;
+      for (const timer of old.__toastTimers || []) clearTimeout(timer);
+      old.remove();
+    }
+    el.__toastTimers = timers;
   }
 
   return { show };

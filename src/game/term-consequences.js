@@ -225,6 +225,8 @@ export function termConsequenceTick(state, _rng, assignments) {
   for (const [term, entry] of Object.entries(ensure(state))) {
     if (entry.outcome) continue;
     const def = DEFS[term];
+    // 存档里出现不认识的节气键时跳过：这里抛错会顺着 stepDay 冒到帧循环，把整局冻住。
+    if (!def) continue;
     if (state.day > entry.until) {
       entry.status = 'expired';
       entry.outcome = 'missed';

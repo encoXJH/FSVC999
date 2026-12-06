@@ -28,7 +28,9 @@ export function showCredits(text, { duration = 90000 } = {}) {
     hint.addEventListener('pointerdown', pointerDown);
     document.addEventListener('pointerup', pointerUp);
     document.addEventListener('pointercancel', pointerUp);
+    let finishTimer = 0;
     function cleanup() {
+      clearTimeout(finishTimer);
       document.removeEventListener('keydown', keyDown);
       document.removeEventListener('keyup', keyUp);
       document.removeEventListener('pointerup', pointerUp);
@@ -47,7 +49,7 @@ export function showCredits(text, { duration = 90000 } = {}) {
       if (position < -track.offsetHeight - 60) {
         done = true;
         overlay.classList.add('credits-finished');
-        setTimeout(() => {
+        finishTimer = setTimeout(() => {
           cleanup();
           resolve();
         }, 3000);

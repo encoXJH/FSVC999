@@ -104,11 +104,16 @@ function updateWatch(state) {
   for (const [id, p] of Object.entries(state.packages)) c.pkgPhase[id] = p.phaseIdx;
 }
 
-function findPkgName(state, cond) {
+// 闲话里的 {pkg}：必须是"刚刚完成这件事的那个包"，不能是任何一个进度前进的包。
+// 例如 P02 刚进外装、P06 刚出正负零时，说"出正负零"要提 P06，不是排在前面的 P02。
+const PHASE_OF_COND = { fd_done: 'FD', st_done: 'ST' };
+export function findPkgName(state, cond) {
+  const phase = PHASE_OF_COND[cond];
   const entry = Object.entries(state.packages).find(([id, p]) => {
     if (cond === 'pkg_done') return p.doneDay === state.day;
     const prev = state.npcChatter.pkgPhase[id] ?? 0;
-    return p.phaseIdx > prev;
+    if (!phase) return p.phaseIdx > prev;
+    return PACKAGES[id].phases[prev] === phase && p.phaseIdx > prev;
   });
   return entry ? PACKAGES[entry[0]].name : null;
 }

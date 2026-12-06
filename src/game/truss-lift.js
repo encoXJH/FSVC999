@@ -20,6 +20,7 @@ export function startTrussLift(wind = 0.5) {
     carrying: -1,         // 吊着第几段（-1 表示空钩）
     placed: [],           // 已放稳的落点序号
     bumps: 0,             // 碰撞次数
+    touching: -1,         // 正在碰着第几段（-1 表示没碰）；同一次接触只记一次
     elapsed: 0,
     wind: Math.max(0, Math.min(1, wind)),
     phase: 'pickup',      // pickup（空钩去料场）→ place（送到空落点）→ done
@@ -64,13 +65,20 @@ export function stepTrussLift(session, keys, dt) {
       events.picked = true;
     }
   } else if (session.phase === 'place') {
-    // 碰撞：吊着构件、吊得低、离已装好的段太近
+    // 碰撞：吊着构件、吊得低、离已装好的段太近。
+    // 推开 0.6 米小于判定距离 1.5 米，同一次接触会连判好几步；每次碰到记 1 次，
+    // 之后同一段要等吊钩离开判定范围再回来才算下一次碰撞（否则"碰一下"会被记成多次）。
     const hit = session.placed.find((i) => Math.abs(h.z - slotOf(i).z) < TRUSS_BUMP && Math.abs(h.x) < 8);
     if (hit !== undefined && h.y < TRUSS_CLEAR_HEIGHT) {
-      session.bumps++;
-      events.bumped = true;
+      if (session.touching !== hit) {
+        session.bumps++;
+        events.bumped = true;
+        session.touching = hit;
+      }
       h.vz = -h.vz * 0.4;
-      h.z += Math.sign(h.z - slotOf(hit).z || 1) * 0.6;   // 推开一点，避免同一步连续判碰
+      h.z += Math.sign(h.z - slotOf(hit).z || 1) * 0.6;
+    } else {
+      session.touching = -1;
     }
     // 放到最近的那个空落点：停稳且降下来
     const target = slotOf(session.placed.length);
@@ -78,6 +86,7 @@ export function stepTrussLift(session, keys, dt) {
       session.placed.push(session.placed.length);
       session.carrying = -1;
       session.phase = 'pickup';
+      session.touching = -1;   // 放稳后清零：下一次吊着构件再碰到同一段要重新记一次
       events.placed = true;
       if (session.placed.length >= TRUSS_SEGMENTS) finish(session, events);
     }

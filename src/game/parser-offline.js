@@ -13,6 +13,7 @@ function normalize(text) {
     /放一放/g, /缓一缓/g, /等一等/g, /看一看/g, /试一试/g, /想一想/g,
     /一周/g, /一天/g, /一个月/g, /一年/g, /一小时/g, /一分钟/g,
     /第一个/g, /第二个/g, /第三个/g,
+    /快一点/g, /慢一点/g,   // 不保护的话会变成"快1点"，速度指令就认不出来了
   ];
   const placeholders = [];
   for (const p of protectedPatterns) {
@@ -141,15 +142,39 @@ function matchPlace(text, event) {
   return null;
 }
 
+// 按数字选：输入里的数字落在某个选项的数值范围内（或等于某个选项里的数）就选它。
+// 滑块题的选项带 range（闭区间），选择题只有文字里的数。
+function pickByNumber(text, options) {
+  const numbers = [...text.matchAll(/\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
+  if (!numbers.length) return null;
+  for (const n of numbers) {
+    const ranged = options.find((opt) => Array.isArray(opt.range) && n >= opt.range[0] && n <= opt.range[1]);
+    if (ranged) return ranged.key;
+  }
+  for (const n of numbers) {
+    const exact = options.find((opt) => !Array.isArray(opt.range) && (opt.label.match(/\d+(?:\.\d+)?/g) || []).some((v) => Number(v) === n));
+    if (exact) return exact.key;
+  }
+  return null;
+}
+
 function matchEventOption(text, event) {
   if (!event || !event.options) return null;
   const place = matchPlace(text, event);
   if (place) return place;
-  // 关键词匹配：句子包含选项 label 的关键词
+  // 完整选项文字：玩家照着按钮上的字说，必须选中那个按钮
+  const whole = event.options.find((opt) => text.includes(opt.label));
+  if (whole) return whole.key;
+  // 数字：数值选项（"2400 千克""约 40°""6–8 台"）共享单位词，按关键词匹配会选到排在前面的那个
+  const number = pickByNumber(text, event.options);
+  if (number) return number;
+  // 关键词匹配：句子包含选项 label 的关键词。
+  // 只用"能区分选项"的词：三个选项都有的词（单位、开头几个字）不能用来选。
+  const keywordsOf = (opt) => opt.label.split(/[：:，、\s]+/).filter((w) => w.length >= 1);
   for (const opt of event.options) {
-    const keywords = opt.label.split(/[：:，、\s]+/).filter((w) => w.length >= 1);
-    for (const kw of keywords) {
-      if (text.includes(kw)) return opt.key;
+    for (const kw of keywordsOf(opt)) {
+      const shared = event.options.filter((other) => keywordsOf(other).includes(kw)).length;
+      if (shared === 1 && text.includes(kw)) return opt.key;
     }
   }
   // 共同词匹配：句子和选项 label 有共同的词（长度 >= 2）
@@ -243,7 +268,8 @@ export function parseOffline(text, state) {
     for (const [word, policy] of Object.entries(POLICY_WORDS)) {
       if (s.includes(word)) {
         if (hasNegation(s)) {
-          const defaults = { shift: 'normal', safety: 'standard', quality: 'pass', rain: 'stop', meals: 'normal', wages: 'ontime' };
+          // 否定时落到"关掉这项"的值。工资例外：默认就是按月足额，"别发工资"的意思是暂缓发放。
+          const defaults = { shift: 'normal', safety: 'standard', quality: 'pass', rain: 'stop', meals: 'normal', wages: 'delay' };
           actions.push({ op: 'set_policy', key: policy.key, value: defaults[policy.key] });
         } else {
           actions.push({ op: 'set_policy', key: policy.key, value: policy.value });
@@ -299,8 +325,9 @@ export function parseOffline(text, state) {
       }
     }
 
-    // 5. 优先级（先处理多包情况，按别名在句子中出现的顺序）
-    if (s.includes('都') && (s.includes('优先') || s.includes('先做') || s.includes('抢'))) {
+    // 5. 优先级（先处理多包情况，按别名在句子中出现的顺序）。
+    // "教学楼和图书馆优先"没有"都"字，但明显说了两个包；只认"都"的话第二个包会被丢掉。
+    if ((s.includes('都') || s.includes('和')) && (s.includes('优先') || s.includes('先做') || s.includes('抢'))) {
       const foundPkgs = [];
       const positions = [];
       for (const [pkgId, aliases] of Object.entries(PKG_ALIASES)) {
@@ -337,10 +364,16 @@ export function parseOffline(text, state) {
       }
     }
 
-    // 6. 锁定："专门盯""只做"
-    if ((s.includes('专门盯') || s.includes('只做')) && pkg && trade) {
+    // 6. 锁定："专门盯""只做"。塔吊不是工种，走下面的 6b。
+    if ((s.includes('专门盯') || s.includes('只做')) && pkg && trade && trade !== 'crane') {
       const n = findNum(s);
       if (n !== 'all') { actions.push({ op: 'lock', pkg, trade, n }); continue; }
+    }
+    // 6b. 塔吊指派：塔吊不是工种，队伍锁定那条规则会把它解析成不存在的 crane 工种。
+    // "塔吊专门盯教学楼""两台塔吊给教学楼""教学楼配两台塔吊"都走 assign_crane。
+    if (trade === 'crane' && pkg && (s.includes('专门盯') || s.includes('只做') || s.includes('给') || s.includes('派') || s.includes('配') || s.includes('盯'))) {
+      const n = findNum(s);
+      if (n !== 'all') { actions.push({ op: 'assign_crane', pkg, n }); continue; }
     }
 
     // 7. 镜头
@@ -351,10 +384,11 @@ export function parseOffline(text, state) {
     }
     if (s.includes('回到全景')) { actions.push({ op: 'camera', target: 'overview' }); continue; }
 
-    // 8. 速度
-    if (s === '暂停' || s.includes('暂停')) { actions.push({ op: 'speed', value: 0 }); continue; }
+    // 8. 速度。"暂停"后面还跟着别的词（"暂停加班""暂停浇筑"）时不是暂停时间，交给前面的规则处理。
+    if (s === '暂停' || (s.includes('暂停') && !findTrade(s) && !Object.keys(POLICY_WORDS).some((w) => s.includes(w)) && !CONCRETE_PATTERN.test(s))) { actions.push({ op: 'speed', value: 0 }); continue; }
     if (s.includes('继续')) { actions.push({ op: 'speed', value: 1 }); continue; }
-    if (s.includes('快一点')) { actions.push({ op: 'speed', value: 2 }); continue; }
+    if (s.includes('快一点') || s.includes('加快') || s.includes('加速') || s.includes('快点')) { actions.push({ op: 'speed', value: 2 }); continue; }
+    if (s.includes('慢一点') || s.includes('放慢') || s.includes('慢点')) { actions.push({ op: 'speed', value: 1 }); continue; }
     const speedMatch = s.match(/([123])倍速/);
     if (speedMatch) { actions.push({ op: 'speed', value: Number(speedMatch[1]) }); continue; }
 

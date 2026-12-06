@@ -2,7 +2,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { EVENTS } from '../src/game/data/events.js';
-import { check, applyChoice, getActiveEvent, enqueue, enqueueCustom, fireAccidentEvent } from '../src/game/events.js';
+import { check, applyChoice, getActiveEvent, enqueue, enqueueCustom, fireAccidentEvent, settleHandsOn } from '../src/game/events.js';
 import { createState } from '../src/game/state.js';
 import { PACKAGES } from '../src/game/data/packages.js';
 import { radio } from '../src/game/ai/radio.js';
@@ -63,6 +63,34 @@ describe('events', () => {
     assert.ok(r.ok);
     assert.equal(s.npcs.chen.aff, before + 30);
     assert.equal(s.flags.chen_leave, 'granted5');
+  });
+
+  it('动手玩法结算：挣到的选项被锁时改用没被锁的选项，事件不会悬着', () => {
+    // 网架吊装"有磕碰"换算成 E18 的 C；C 要求老陈好感 ≥ 20。
+    // 老陈好感不够时 C 被锁：若直接放弃，事件没结算，下一帧玩法会重新开始，玩家永远出不去。
+    const locked = createState(1, '测试');
+    locked.day = 464;
+    locked.events.active = 'E18';
+    locked.npcs.chen.aff = 10;
+    const settled = settleHandsOn(locked, 'E18', 'C');
+    assert.ok(settled, '应能结算');
+    assert.equal(settled.key, 'A', 'C 被锁，按 A → B → C 找第一个没被锁的');
+    assert.equal(locked.events.active, null, '事件已结算');
+    assert.equal(locked.flags.E18_done, true);
+    assert.equal(locked.events.lastChoices.E18, 'A');
+
+    const open = createState(1, '测试');
+    open.day = 464;
+    open.events.active = 'E18';
+    open.npcs.chen.aff = 30;
+    assert.equal(settleHandsOn(open, 'E18', 'C').key, 'C', '没被锁就用挣到的键');
+
+    const unknown = createState(1, '测试');
+    unknown.day = 464;
+    unknown.events.active = 'E18';
+    unknown.npcs.chen.aff = 10;
+    assert.equal(settleHandsOn(unknown, 'E18', 'Z'), null, '选项不存在时不结算');
+    assert.equal(unknown.events.active, 'E18', '事件保持待答');
   });
 
   it('对讲的 answer_event 会结算事件并返回角色回话', async () => {

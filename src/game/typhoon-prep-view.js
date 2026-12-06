@@ -55,6 +55,11 @@ export function createTyphoonPrepView(scene) {
   let targets = [];
 
   function clear() {
+    // 每次开始都新建点击盒和高亮框；只从组里摘掉不释放的话，显存里的几何体和材质会越积越多。
+    for (const child of [...group.children]) {
+      child.geometry?.dispose();
+      child.material?.dispose();
+    }
     group.clear();
     targets = [];
   }

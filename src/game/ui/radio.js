@@ -1,5 +1,12 @@
 // src/game/ui/radio.js — 底栏：对讲记录 + 输入框
-const NPC_NAMES = { li: '李工', chen: '老陈', fang: '阿芳', huang: '黄师傅', zhou: '小周', zheng: '郑处长', qian: '钱老板', player: '经理', system: '通知' };
+import { NPCS, SIDE_NPCS } from '../data/npcs.js';
+
+// 说话人的称呼从人物数据取：配角（钱老板、刘大海、小陆、小雨）只在事件回话里出现，
+// 写死名单会漏掉他们，对讲里就显示成原始编号。
+const NPC_NAMES = {
+  ...Object.fromEntries([...Object.values(NPCS), ...Object.values(SIDE_NPCS)].map((npc) => [npc.id, npc.call])),
+  player: '经理', system: '通知',
+};
 
 export function createRadio(root, state, onSend, onAvatar, audio = null) {
   const el = document.createElement('div');
@@ -60,8 +67,10 @@ export function createRadio(root, state, onSend, onAvatar, audio = null) {
       const timer = setInterval(() => {
         contentEl.textContent = text.slice(0, ++i);
         audio?.play('sfx_type.mp3', 'sfx', isNotice ? 0.12 : 0.25);
-        if (i >= text.length) clearInterval(timer);
+        if (i >= text.length) { clearInterval(timer); line.__typeTimer = 0; }
       }, 30);
+      // 这一行被"最多保留 50 条"挤掉时，定时器要一并停掉：否则它会对着已脱离页面的节点继续打字并出声。
+      line.__typeTimer = timer;
     } else {
       const contentEl = document.createElement('span');
       contentEl.textContent = text;
@@ -81,7 +90,11 @@ export function createRadio(root, state, onSend, onAvatar, audio = null) {
     audio?.speak(speaker, text, { queue: true });
     logEl.scrollTop = logEl.scrollHeight;
     // 最多保留 50 条
-    while (logEl.children.length > 50) logEl.firstChild.remove();
+    while (logEl.children.length > 50) {
+      const old = logEl.firstChild;
+      if (old.__typeTimer) clearInterval(old.__typeTimer);
+      old.remove();
+    }
   }
 
   // 设置忙碌状态（对讲中……）

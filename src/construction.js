@@ -1514,6 +1514,9 @@ function buildPart(b, p, U, root) {
   // architectural relief for the castle complex: belt course, cornice, projecting pilasters, parapet merlons
   if (['castle', 'gate', 'atrium'].includes(b.style)) {
     const dm = clipMat({ color: 0xe9d5ab, roughness: 0.85 }, u.faClip);
+    // 实例网格单独用一份同参数的材质：同一份材质既给实例网格又给普通网格用时，
+    // three.js 每次在两者之间切换都要重算一遍着色器参数（实测每帧 160 多次，占主线程约两成）。
+    const dmInst = clipMat({ color: 0xe9d5ab, roughness: 0.85 }, u.faClip);
     const pinkM = clipMat({ color: 0xa98a80, roughness: 0.8 }, u.faClip);
     if (b.style !== 'gate') {
       const belt = new THREE.Mesh(new THREE.BoxGeometry(p.w + 0.9, 0.7, p.d + 0.9), dm); belt.position.y = b.gf - 0.1; belt.castShadow = true; grp.add(belt);
@@ -1530,7 +1533,7 @@ function buildPart(b, p, U, root) {
       pil.push([x, -p.d / 2 - 0.2, 0]);
     }
     for (let z = -p.d / 2; z <= p.d / 2 + 0.01; z += bay) pil.push([p.w / 2 + 0.2, z, Math.PI / 2], [-p.w / 2 - 0.2, z, Math.PI / 2]);
-    const pim = new THREE.InstancedMesh(pg, dm, pil.length);
+    const pim = new THREE.InstancedMesh(pg, dmInst, pil.length);
     const q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1);
     pil.forEach(([x, z, r], i) => pim.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r), one)));
     pim.castShadow = true; grp.add(pim);
@@ -1700,7 +1703,9 @@ function buildPart(b, p, U, root) {
   // parapet / crenellations（行政楼、宿舍入口厅自带女儿墙）
   if (!['ship', 'stand', 'gym'].includes(b.style) && !['admin', 'dorm_link', 'podium', 'podium_s'].includes(b.id)) {
     const cr = new THREE.Group(); cr.position.y = H; grp.add(cr);
-    const pm = clipMat({ color: (b.style === 'dormC' || (b.link && b.glass)) ? 0x4a5052 : 0xe6d3ad, roughness: 0.9 }, u.roofClip);
+    const pmColor = (b.style === 'dormC' || (b.link && b.glass)) ? 0x4a5052 : 0xe6d3ad;
+    const pm = clipMat({ color: pmColor, roughness: 0.9 }, u.roofClip);
+    const pmInst = clipMat({ color: pmColor, roughness: 0.9 }, u.roofClip);   // 实例网格专用，理由同 dmInst
     const ph = b.crenel ? 1.2 : 1.1;
     const band = new THREE.Mesh(new THREE.BoxGeometry(p.w + 0.6, ph, p.d + 0.6), pm);
     band.position.y = ph / 2;
@@ -1722,7 +1727,7 @@ function buildPart(b, p, U, root) {
       const per = [];
       for (let x = -p.w / 2 + 1; x <= p.w / 2 - 1; x += 2.4) per.push([x, -p.d / 2, 0], [x, p.d / 2, 0]);
       for (let z = -p.d / 2 + 1; z <= p.d / 2 - 1; z += 2.4) per.push([-p.w / 2, z, 1], [p.w / 2, z, 1]);
-      const im = new THREE.InstancedMesh(mg, pm, per.length);
+      const im = new THREE.InstancedMesh(mg, pmInst, per.length);
       const q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1);
       per.forEach(([x, z, r], i) => im.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(x, ph + 0.6, z), q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r * Math.PI / 2), one)));
       im.castShadow = true; cr.add(im);
@@ -1733,7 +1738,7 @@ function buildPart(b, p, U, root) {
       const nx = Math.max(2, Math.round(p.w / 2.6)), nz = Math.max(2, Math.round(p.d / 2.6));
       for (let i = 0; i <= nx; i++) { const x = -p.w / 2 + (i / nx) * p.w; per.push([x, -p.d / 2], [x, p.d / 2]); }
       for (let i = 1; i < nz; i++) { const z = -p.d / 2 + (i / nz) * p.d; per.push([-p.w / 2, z], [p.w / 2, z]); }
-      const im = new THREE.InstancedMesh(mg, pm, per.length);
+      const im = new THREE.InstancedMesh(mg, pmInst, per.length);
       per.forEach(([x, z], i) => im.setMatrixAt(i, new THREE.Matrix4().makeTranslation(x, ph + 0.8, z)));
       im.castShadow = true; cr.add(im);
       // small roof turret with a copper dome and a gilded finial
@@ -1868,13 +1873,17 @@ function buildPart(b, p, U, root) {
 
 // 把 subtree 下不会移动的节点标成静态（matrixAutoUpdate = false），整棵静态子树一起标。
 // exclude 里的节点及其子树保持自动更新：它们每帧会被 update() 改位置、旋转或缩放。
+// subtree 自己也标成静态：它每帧都重算本地矩阵的话，three.js 会把整棵子树的世界矩阵强制重算一遍。
 function markStatic(subtree, exclude = new Set()) {
   const visit = (node) => {
     if (exclude.has(node)) return;
+    // 必须先把当前位置、旋转、缩放算进本地矩阵：关掉自动更新后，three.js 不会再算，
+    // 节点会带着单位矩阵被画到父节点的原点。
+    node.updateMatrix();
     node.matrixAutoUpdate = false;
     for (const child of node.children) visit(child);
   };
-  for (const child of subtree.children) visit(child);
+  visit(subtree);
 }
 
 // box geometry with UVs scaled so one texture repeat == one bay x one floor (skeleton/net)
@@ -2208,7 +2217,9 @@ function makeLandmarks(U) {
         gl_FragColor = vec4(mix(vec3(0.85,0.93,1.0), vec3(1.0,0.86,0.6), uNight) , vA * (0.25 - d) * 1.6); }`,
   });
   const spray = new THREE.Points(sprayGeo, sprayMat); spray.frustumCulled = false; fo.add(spray);
-  const foLight = new THREE.PointLight(0xffd59a, 0, 40, 1.5); foLight.position.y = 2; fo.add(foLight);
+  // 灯挂在常驻的地标组 g 上，不跟着喷泉组显隐：场景里灯光数量一变，three.js 会把所有受光材质重新编译一遍，
+  // 实测场地日 585→595（喷泉出现）单帧卡 3 秒。灯只调亮度，位置按喷泉的世界坐标给。
+  const foLight = new THREE.PointLight(0xffd59a, 0, 40, 1.5); foLight.position.set(fo.position.x, 2, fo.position.z); g.add(foLight);
 
   // school gate at the south end of the boulevard
   const gt = new THREE.Group(); gt.position.set(ux(SITE.schoolGate.x), 0, uz(SITE.schoolGate.y)); g.add(gt);
@@ -2332,8 +2343,9 @@ function makeLandmarks(U) {
       shrub.position.set(sx * 6.1, 0.79, dz); shrub.scale.set(1, 1.2, 1); shrub.castShadow = true; st.add(shrub);
     }
   }
+  // 同喷泉灯：常驻场景，只调亮度（见 foLight 处的说明）
   const stoneLight = new THREE.PointLight(0xffd2a0, 0, 22, 2);
-  stoneLight.position.set(0, 1.4, 2.2); st.add(stoneLight);
+  stoneLight.position.set(st.position.x, 1.4, st.position.z + 2.2); g.add(stoneLight);
 
   // small football pitch and two basketball courts in front of the south dorm
   const sports = new THREE.Group(); g.add(sports);
@@ -2706,14 +2718,13 @@ export function createConstruction(U) {
     sparks.material.opacity = night;
   }
   // 性能：场景根下这几组建好后不再移动（每帧只改可见性），标成静态；
-  // 卡车、吊钩、被吊构件、屋顶、履带吊的吊臂每帧会动，保持自动更新。
+  // 卡车、吊钩、被吊构件、屋顶、履带吊（整机位置和吊臂角度都在变）保持自动更新。
   markStatic(fence.g);
   markStatic(wallFence.g);
   markStatic(marks.g);
   markStatic(camp.g);
   markStatic(trussG);
   markStatic(lights);
-  markStatic(crawler, new Set([boomP]));
   root.updateMatrixWorld(true);
 
   return { root, update, pitCount: pitList.length, get lodChanged() { return lodChanged; } };

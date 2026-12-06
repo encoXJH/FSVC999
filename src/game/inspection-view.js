@@ -35,6 +35,13 @@ export function createInspectionView(scene) {
   let targets = [];
 
   function clear() {
+    // 每次开始都新建隐患标记；只从组里摘掉不释放的话，显存里的几何体和材质会越积越多。
+    // 立柱和旗子共用一份材质，释放一次即可（重复释放无害，但没必要）。
+    const done = new Set();
+    for (const child of [...root.children]) {
+      child.geometry?.dispose();
+      if (child.material && !done.has(child.material)) { done.add(child.material); child.material.dispose(); }
+    }
     root.clear();
     targets = [];
   }

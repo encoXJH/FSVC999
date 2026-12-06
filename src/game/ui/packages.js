@@ -45,7 +45,8 @@ export function createPackagesPanel(root, state, onSelect, onPriority) {
     el.textContent = text;
   }
 
-  function update() {
+  // assignments 是分配器的结果（每包实际分到的塔吊数）；不传就不显示塔吊警告。
+  function update(assignments) {
     for (const [id, def] of Object.entries(PACKAGES)) {
       const pkg = state.packages[id];
       const item = items.get(id);
@@ -57,14 +58,16 @@ export function createPackagesPanel(root, state, onSelect, onPriority) {
 
       setText(item.name, id + 'n', `${id} ${def.name}`);
       setText(item.phase, id + 'p', pkg.doneDay ? '完工' : `${phaseName} ${phasePct}%`);
-      item.bar.style.width = pct + '%';
+      if (item.lastPct !== pct) { item.lastPct = pct; item.bar.style.width = pct + '%'; }
       setText(item.priority, id + 'pr', PRIORITY_NAMES[pkg.priority]);
-      item.root.className = `pkg-item ${pkg.priority}`;
+      const cls = `pkg-item ${pkg.priority}`;
+      if (item.lastCls !== cls) { item.lastCls = cls; item.root.className = cls; }
 
-      // 塔吊不够的包亮红灯
-      const needCrane = PHASES[phase]?.crane && def.craneNeed > 0;
-      const craneShort = needCrane && (pkg._craneGot || 0) < def.craneNeed;
-      item.craneWarn.style.display = craneShort ? 'inline' : 'none';
+      // 塔吊不够的包亮红灯：看分配器实际分到几台，不是看一个不存在的字段
+      const needCrane = !!PHASES[phase]?.crane && def.craneNeed > 0 && !pkg.doneDay;
+      const got = assignments?.[id]?.cranes || 0;
+      const craneShort = !!assignments && needCrane && got < def.craneNeed;
+      if (item.lastShort !== craneShort) { item.lastShort = craneShort; item.craneWarn.style.display = craneShort ? 'inline' : 'none'; }
     }
   }
 

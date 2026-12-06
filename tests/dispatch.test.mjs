@@ -327,6 +327,33 @@ test('调度面板：待办标牌列出待办，点一条弹出指派小卡，�
   assert.equal(root.querySelector('#dispatch-panel').hidden, true);
 });
 
+test('调度面板：施工推进时指派小卡和待办标牌不重建，按钮还是同一个节点', (t) => {
+  const { root } = installDom(t);
+  const s = site(6);
+  const assigned = [];
+  const panel = createDispatchPanel(root, s, { onAssign: (command) => assigned.push(command) });
+  panel.update(allocate(s));
+  panel.open('P02');
+  const structRow = () => root.querySelectorAll('.dispatch-row').find((row) => row.querySelector('.dispatch-label').textContent.startsWith('结构队'));
+  const plusBefore = structRow().querySelectorAll('.dispatch-step')[1];
+  const needBefore = root.querySelectorAll('.dispatch-need')[0];
+
+  // 施工在推进：进度变了、闲置数变了。浏览器只在按下和松开落在同一个元素上时才触发点击，
+  // 元素被换掉的话这次点击就丢了，所以刷新前后必须是同一个节点。
+  s.packages.P02.prog += 3.7;
+  s.crews.structure.n = 5;
+  panel.update(allocate(s));
+
+  assert.equal(structRow().querySelectorAll('.dispatch-step')[1], plusBefore, '加号还是同一个节点');
+  assert.equal(root.querySelectorAll('.dispatch-need')[0], needBefore, '待办标牌还是同一个节点');
+  // 文字照常更新
+  assert.match(structRow().querySelector('.dispatch-label').textContent, /闲置 1/);
+  assert.match(root.querySelector('.dispatch-phase').textContent, /基础/);
+  // 节点没换，绑定的点击仍然有效，并且读的是当前值
+  plusBefore.click();
+  assert.deepEqual(assigned, [{ op: 'lock', pkg: 'P02', trade: 'structure', n: 1 }]);
+});
+
 test('调度面板：没有待办时整列不显示', (t) => {
   const { root } = installDom(t);
   const s = createState(1);

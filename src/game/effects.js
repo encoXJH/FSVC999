@@ -258,7 +258,9 @@ export function applyEffect(state, effect) {
       state.policies[effect.key] = effect.value;
       if (effect.days) {
         if (!state.policyRestore) state.policyRestore = [];
-        state.policyRestore.push({ key: effect.key, value: oldValue, at: state.day + effect.days });
+        // setTo：这次限时政策设成的值。到期时只有玩家没再动过它才恢复成原值，
+        // 否则会把玩家之后的手动选择覆盖掉（例如事件安排加班 30 天，第 10 天玩家改成夜班）。
+        state.policyRestore.push({ key: effect.key, value: oldValue, setTo: effect.value, at: state.day + effect.days });
       }
       break;
     }

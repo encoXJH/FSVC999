@@ -34,8 +34,10 @@ function gatherMods(state) {
   if (state.policyRestore?.length) {
     const pending = [];
     for (const restore of state.policyRestore) {
-      if (restore.at <= state.day) state.policies[restore.key] = restore.value;
-      else pending.push(restore);
+      // 到期才处理；玩家在限期里手动改过这项政策就不恢复（见 effects.js 的 setTo）。
+      // 旧存档没有 setTo，按原行为无条件恢复。
+      if (restore.at > state.day) { pending.push(restore); continue; }
+      if (restore.setTo === undefined || state.policies[restore.key] === restore.setTo) state.policies[restore.key] = restore.value;
     }
     state.policyRestore = pending;
   }

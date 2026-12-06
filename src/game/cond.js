@@ -44,8 +44,9 @@ function resolveValue(state, path, derived = {}) {
   // 字符串字面量
   if (/^'.*'$/.test(path) || /^".*"$/.test(path)) return path.slice(1, -1);
   if (Object.hasOwn(derived, path)) return derived[path];
-  // Q = 展示质量
+  // Q = 展示质量；trust = 建设方信任（E10 的调差选项按它分支）
   if (path === 'Q') return state.metrics.quality;
+  if (path === 'trust') return state.metrics.trust;
   if (path === 'aff.li' || path === 'aff.chen' || path === 'aff.fang' || path === 'aff.huang' || path === 'aff.zhou' || path === 'aff.zheng') {
     return state.npcs[path.slice(4)]?.aff;
   }

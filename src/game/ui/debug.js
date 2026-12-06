@@ -42,11 +42,11 @@ export function createDebugPanel(root, state, api) {
   function toggle(show = el.style.display === 'none') {
     el.style.display = show ? '' : 'none';
   }
-  function update(fps) {
+  // assignments 由调用方传入（界面刷新时已经算过一次），这里不再重复计算
+  function update(fps, assignments = allocate(state)) {
     if (el.style.display === 'none') return;
     fpsEl.textContent = `${fps.toFixed(1)} FPS`;
     summaryEl.textContent = `种子 ${state.seed}｜第 ${state.day} 天｜张力 ${(state.director?.T || 0).toFixed(1)}`;
-    const assignments = allocate(state);
     for (const [id, def] of Object.entries(PACKAGES)) {
       const pkg = state.packages[id];
       const phase = pkg.doneDay ? '完工' : def.phases[pkg.phaseIdx];

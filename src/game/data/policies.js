@@ -56,7 +56,7 @@ export const POLICIES = Object.freeze({
 export const EMERGENCY = Object.freeze({
   typhoon_prep: { key: 'typhoon_prep', name: '防台', cost: 120, desc: '塔吊降臂、加固临建、停工 2 天', zhouAff: 5 },
   heat_break:   { key: 'heat_break',   name: '防暑', cost: 30,  days: 30, desc: '避开午间、送凉茶', heatCoeff: 0.95, morale: 3 },
-  pump:         { key: 'pump',         name: '基坑抽排', cost: 80, desc: '本次暴雨不再触发塌方判定' },
+  pump:         { key: 'pump',         name: '基坑抽排', cost: 80, desc: '30 天内暴雨不再触发塌方判定' },
   dehumid:      { key: 'dehumid',      name: '回南天除湿', cost: 50, desc: 'FA 不扣质量，但 FA 效率 ×0.7' },
   winter_cure:  { key: 'winter_cure',  name: '寒潮保温养护', cost: 40, desc: 'ST 不扣质量' },
 });

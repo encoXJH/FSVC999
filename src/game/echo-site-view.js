@@ -95,6 +95,11 @@ export function createEchoSiteView(scene, task = TERM_TASKS.jingzhe) {
   const ndc = new THREE.Vector2();
 
   function drawWires(wiring, faults) {
+    // 每接一根线、每拆一根线都会重画：先释放上一批的几何体和材质，否则显存里会越积越多。
+    for (const wire of [...wires.children]) {
+      wire.geometry?.dispose();
+      wire.material?.dispose();
+    }
     wires.clear();
     for (const [toolId, terminalId] of Object.entries(wiring)) {
       const from = anchors.get(`tool:${toolId}`), to = anchors.get(`terminal:${terminalId}`);
