@@ -28,6 +28,7 @@ export function createJudgeBar(root, state) {
   root.appendChild(bar);
 
   return {
+    el: bar,
     show() { bar.hidden = false; },
     hide() { bar.hidden = true; },
     update() {
