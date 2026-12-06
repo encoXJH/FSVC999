@@ -1246,3 +1246,23 @@
 .typhoon-prep-result[data-level="partial"] { border-left-color: #f0a868; }
 .typhoon-prep-next { display: block; width: 100%; margin-top: 10px; padding: 9px 14px; border: 1px solid var(--gold); background: var(--gold); color: #19120a; font: 700 14px var(--serif); cursor: pointer; }
 .typhoon-prep-next[hidden] { display: none; }
+
+/* 网架吊装（T24）：左上角说明 + 倒计时 + 进度 */
+#truss-lift {
+  position: absolute; top: 64px; left: 250px; width: min(420px, calc(100vw - 280px)); padding: 12px 16px;
+  pointer-events: auto; background: rgba(8, 12, 18, .92); border: 1px solid var(--gold); box-shadow: 0 12px 40px rgba(0, 0, 0, .5);
+  font: 13px/1.6 var(--serif); z-index: 14;
+}
+#truss-lift[hidden] { display: none; }
+.truss-lift-title { color: var(--gold); font-size: 16px; letter-spacing: .12em; }
+.truss-lift-brief { font-size: 12px; color: var(--text-dim); margin: 4px 0; }
+.truss-lift-keys { font: 12px var(--mono); color: var(--gold-dim); }
+.truss-lift-time { font: 700 28px/1.2 var(--mono); color: var(--text); margin: 6px 0 2px; }
+.truss-lift-time.urgent { color: #ef9185; }
+.truss-lift-stats { font-size: 13px; }
+.truss-lift-phase { font-size: 12px; color: var(--gold); min-height: 1.6em; }
+.truss-lift-result { margin-top: 8px; padding: 8px 10px; border-left: 3px solid var(--gold); background: rgba(243, 200, 115, .07); }
+.truss-lift-result[data-key="B"] { border-left-color: #ef9185; }
+.truss-lift-result[data-key="C"] { border-left-color: #f0a868; }
+.truss-lift-next { display: block; width: 100%; margin-top: 10px; padding: 9px 14px; border: 1px solid var(--gold); background: var(--gold); color: #19120a; font: 700 14px var(--serif); cursor: pointer; }
+.truss-lift-next[hidden] { display: none; }

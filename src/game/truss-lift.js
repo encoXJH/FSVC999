@@ -1,0 +1,114 @@
+// src/game/truss-lift.js — 网架吊装的规则层（T24）
+// 纯函数：不碰 DOM、Three.js、时钟或随机数。界面每帧把按键状态和经过的秒数传进来，这里推进吊钩、
+// 判定落位和碰撞，最后把结果换算成原来 E18 的三个选项键，结算完全沿用原事件。
+//
+// 平面坐标：x 向右、z 向前（都是米），吊钩在屋顶上方移动；y 是吊钩高度（升/降）。
+// 6 段网架的落点从远到近排成一行。空钩回到料场、降下来就吊起下一段；吊着送到某个空着的落点、
+// 速度够慢且降下来就算放稳。吊着构件经过已装好的段时，升到 TRUSS_CLEAR_HEIGHT 以上就不会碰。
+import {
+  TRUSS_SEGMENTS, TRUSS_TIME_LIMIT, TRUSS_FIELD, TRUSS_YARD, TRUSS_SLOT_Z0, TRUSS_SLOT_GAP, TRUSS_START_HEIGHT,
+  TRUSS_WIND, TRUSS_SWAY, TRUSS_SPEED, TRUSS_LIFT_SPEED, TRUSS_MAX_HEIGHT, TRUSS_CLEAR_HEIGHT,
+  TRUSS_SNAP, TRUSS_SLOW, TRUSS_BUMP, TRUSS_RESULT,
+} from './data/config.js';
+
+export const slotOf = (index) => ({ x: 0, z: TRUSS_SLOT_Z0 + TRUSS_SLOT_GAP * index });
+
+// 开始一次吊装。wind 是风力（0–1），由调用方按当天天气给出，这里不读随机数。
+export function startTrussLift(wind = 0.5) {
+  return {
+    hook: { x: TRUSS_YARD.x, z: TRUSS_YARD.z, y: TRUSS_START_HEIGHT, vx: 0, vz: 0, vy: 0 },
+    carrying: -1,         // 吊着第几段（-1 表示空钩）
+    placed: [],           // 已放稳的落点序号
+    bumps: 0,             // 碰撞次数
+    elapsed: 0,
+    wind: Math.max(0, Math.min(1, wind)),
+    phase: 'pickup',      // pickup（空钩去料场）→ place（送到空落点）→ done
+    result: null,
+  };
+}
+
+const axis = (keys, positive, negative) => (keys?.[positive] ? 1 : 0) - (keys?.[negative] ? 1 : 0);
+
+// 推进一步。keys 是按键状态 { left, right, up, down, lift, lower }，dt 是经过的秒数（调用方限制在 0.1 以内）。
+// 返回这一步发生的事：{ picked, placed, bumped, finished }。
+export function stepTrussLift(session, keys, dt) {
+  const events = { picked: false, placed: false, bumped: false, finished: false };
+  if (session.phase === 'done' || !(dt > 0)) return events;
+  session.elapsed += dt;
+  const h = session.hook;
+
+  // 加速度 = (目标速度 − 当前速度) × 阻尼：稳态速度正好是设定速度，松手后按指数衰减，
+  // 滑行距离 = 速度 / 阻尼（约 3 米），所以要提前松手才能停稳。
+  const ax = (axis(keys, 'right', 'left') * TRUSS_SPEED - h.vx) * TRUSS_SWAY;
+  const az = (axis(keys, 'down', 'up') * TRUSS_SPEED - h.vz) * TRUSS_SWAY;
+  // 风：按固定周期左右推（不用随机数，同一局可复现）
+  const gust = Math.sin(session.elapsed * 1.3) * TRUSS_WIND * session.wind;
+  h.vx += (ax + gust) * dt;
+  h.vz += az * dt;
+  h.x += h.vx * dt;
+  h.z += h.vz * dt;
+  h.vy = axis(keys, 'lift', 'lower') * TRUSS_LIFT_SPEED;
+  h.y = Math.max(0, Math.min(TRUSS_MAX_HEIGHT, h.y + h.vy * dt));
+  // 场地边界：撞墙反弹
+  if (Math.abs(h.x) > TRUSS_FIELD.x) { h.x = Math.sign(h.x) * TRUSS_FIELD.x; h.vx = -h.vx * 0.3; }
+  if (Math.abs(h.z) > TRUSS_FIELD.z) { h.z = Math.sign(h.z) * TRUSS_FIELD.z; h.vz = -h.vz * 0.3; }
+
+  const speed = Math.hypot(h.vx, h.vz);
+  const settled = speed < TRUSS_SLOW && h.y < 0.5;
+
+  if (session.phase === 'pickup') {
+    // 空钩回到料场并降下来：吊起下一段
+    if (settled && Math.hypot(h.x - TRUSS_YARD.x, h.z - TRUSS_YARD.z) < TRUSS_SNAP) {
+      session.carrying = session.placed.length;
+      session.phase = 'place';
+      events.picked = true;
+    }
+  } else if (session.phase === 'place') {
+    // 碰撞：吊着构件、吊得低、离已装好的段太近
+    const hit = session.placed.find((i) => Math.abs(h.z - slotOf(i).z) < TRUSS_BUMP && Math.abs(h.x) < 8);
+    if (hit !== undefined && h.y < TRUSS_CLEAR_HEIGHT) {
+      session.bumps++;
+      events.bumped = true;
+      h.vz = -h.vz * 0.4;
+      h.z += Math.sign(h.z - slotOf(hit).z || 1) * 0.6;   // 推开一点，避免同一步连续判碰
+    }
+    // 放到最近的那个空落点：停稳且降下来
+    const target = slotOf(session.placed.length);
+    if (settled && Math.hypot(h.x - target.x, h.z - target.z) < TRUSS_SNAP) {
+      session.placed.push(session.placed.length);
+      session.carrying = -1;
+      session.phase = 'pickup';
+      events.placed = true;
+      if (session.placed.length >= TRUSS_SEGMENTS) finish(session, events);
+    }
+  }
+
+  if (session.phase !== 'done' && session.elapsed >= TRUSS_TIME_LIMIT) finish(session, events);
+  return events;
+}
+
+function finish(session, events) {
+  session.phase = 'done';
+  session.result = trussResult(session);
+  events.finished = true;
+}
+
+// 结果换算成原来 E18 的选项键：
+//   全部放稳且没有碰撞 → 整体提升（A）；全部放稳但有碰撞 → 分块吊装（C）；没放满 → 高空散装（B）
+export function trussResult(session) {
+  if (session.placed.length < TRUSS_SEGMENTS) return TRUSS_RESULT.incomplete;
+  return session.bumps > 0 ? TRUSS_RESULT.bumped : TRUSS_RESULT.clean;
+}
+
+// 给界面看的进度。
+export function trussStatus(session) {
+  return {
+    placed: session.placed.length,
+    total: TRUSS_SEGMENTS,
+    bumps: session.bumps,
+    left: Math.max(0, TRUSS_TIME_LIMIT - session.elapsed),
+    phase: session.phase,
+    carrying: session.carrying,
+    result: session.result,
+  };
+}

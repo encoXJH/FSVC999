@@ -49,6 +49,25 @@ export const TYPHOON_PREP_SECONDS = 60;   // 限时
 export const TYPHOON_PREP_FULL = 0.8;     // 完成度达到此值算"全面防台"
 export const TYPHOON_PREP_PARTIAL = 0.4;  // 达到此值算"只降塔吊"，否则"没防"
 export const TYPHOON_PREP_WEIGHTS = Object.freeze({ crane: 1, camp: 1, muster: 1 });   // 三类目标等权
+// T24 网架吊装：亲手开吊车把 6 段网架吊到位。规则在 src/game/truss-lift.js（纯函数，不读时钟）。
+export const TRUSS_SEGMENTS = 6;          // 要吊的段数
+export const TRUSS_TIME_LIMIT = 120;      // 限时（秒）
+export const TRUSS_FIELD = Object.freeze({ x: 28, z: 26 });   // 场地半宽、半深（米）
+export const TRUSS_YARD = Object.freeze({ x: 0, z: 10 });     // 料场：空钩到这里降下才能吊起
+export const TRUSS_SLOT_Z0 = -12;         // 第一个落点（最远）的 z
+export const TRUSS_SLOT_GAP = 3;          // 相邻落点的间距
+export const TRUSS_START_HEIGHT = 4;      // 开局吊钩高度：悬在料场上方，要先降下来
+export const TRUSS_WIND = 1.6;            // 风摆加速度（米/秒²）
+export const TRUSS_SWAY = 2.3;            // 吊钩阻尼：越大停得越快。全速松手约滑行 3 米
+export const TRUSS_SPEED = 7;             // 吊钩移动速度（米/秒）
+export const TRUSS_LIFT_SPEED = 3.5;      // 升降速度（米/秒）
+export const TRUSS_MAX_HEIGHT = 10;       // 吊钩最高能升到几米
+export const TRUSS_CLEAR_HEIGHT = 3;      // 吊着构件升到这个高度以上，经过已装好的段不会碰
+export const TRUSS_SNAP = 1.5;            // 落位容差（米）
+export const TRUSS_SLOW = 1.2;            // 放稳要求的速度上限（米/秒）
+export const TRUSS_BUMP = 1.5;            // 离已装好的段这么近（米）且吊得低，就算碰撞
+// 结果换算：全部放稳且没有碰撞 → 整体提升（原选项 A）；有碰撞但放满 → 分块吊装（原选项 C）；否则高空散装（原选项 B）
+export const TRUSS_RESULT = Object.freeze({ clean: 'A', bumped: 'C', incomplete: 'B' });
 
 // §5 政策（详见 policies.js）
 // §6 指标动态

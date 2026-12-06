@@ -51,6 +51,8 @@ export function createPanControls(camera, controls) {
   const displacement = new Vector3();
   const listeners = [];
   const buttons = [...document.querySelectorAll('#dpad button[data-dir]')];
+  // 键盘接管开关：动手玩法（网架吊装）期间方向键归玩法所有，相机不跟着平移。
+  let keyboardEnabled = true;
 
   const on = (target, type, handler, options) => {
     target.addEventListener(type, handler, options);
@@ -69,7 +71,7 @@ export function createPanControls(camera, controls) {
 
   // 输入框保留原生方向键行为，其余区域由相机接管。
   on(window, 'keydown', (event) => {
-    if (isFormInput(event.target)) return;
+    if (isFormInput(event.target) || !keyboardEnabled) return;
     const direction = KEY_TO_DIRECTION[event.code];
     if (!direction) return;
     event.preventDefault();
@@ -132,7 +134,12 @@ export function createPanControls(camera, controls) {
     for (const [target, type, handler, options] of listeners) target.removeEventListener(type, handler, options);
   }
 
-  return { active, update, clear, dispose };
+  return {
+    active, update, clear, dispose,
+    // 关闭时把已按下的方向清掉，避免松开按键后相机继续滑
+    setKeyboardEnabled(enabled) { keyboardEnabled = !!enabled; if (!enabled) clear(); },
+    get keyboardEnabled() { return keyboardEnabled; },
+  };
 }
 
 export function setupControls(camera, dom) {

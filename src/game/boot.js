@@ -39,6 +39,11 @@ import { createTyphoonPrepView, scanTyphoonTargets } from './typhoon-prep-view.j
 import { createTyphoonPrepPanel } from './ui/typhoon-prep.js';
 import { startTyphoonPrep, handleTarget, prepLevel } from './typhoon-prep.js';
 import { TYPHOON_PREP_TEXT } from './data/typhoon-prep-text.js';
+import { createTrussLiftView } from './truss-lift-view.js';
+import { createTrussLiftPanel } from './ui/truss-lift.js';
+import { startTrussLift, stepTrussLift, trussStatus, slotOf } from './truss-lift.js';
+import { TRUSS_LIFT_TEXT } from './data/truss-lift-text.js';
+import { TRUSS_FIELD, TRUSS_YARD } from './data/config.js';
 import { TYPHOON_PREP_SECONDS } from './data/config.js';
 import { allocate } from './alloc.js';
 import { nextDispatchReminder } from './dispatch-reminders.js';
@@ -844,6 +849,61 @@ async function startGame() {
     saveNow();
   }
 
+  // 网架吊装（T24）：E18 不再弹三选一，玩家亲手开吊车把 6 段网架吊到位。
+  // 结果换算成原来的选项键结算，费用、记忆、台词沿用原事件。无人演示和调试快进仍按选项键作答。
+  const trussView = createTrussLiftView(core.scene, { x: 351, z: -133 });
+  const trussPanel = createTrussLiftPanel(gameUi, { onFinish: (key) => finishTrussLift(key) });
+  let trussSession = null;
+  const trussKeys = { left: false, right: false, up: false, down: false, lift: false, lower: false };
+  const TRUSS_KEYMAP = Object.freeze({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', KeyQ: 'lift', KeyE: 'lower' });
+  function startTrussLiftFor() {
+    if (trussSession) return;
+    // 风力取当天天气：晴天 0.2，阴天 0.4，雨天 0.8
+    const windByWeather = { sunny: 0.2, cloudy: 0.3, overcast: 0.4, fog: 0.3, light_rain: 0.7, heavy_rain: 0.9, storm: 1, typhoon: 1, heat: 0.2, cold: 0.5, humid: 0.3 };
+    trussSession = startTrussLift(windByWeather[state.weather.today.type] ?? 0.4);
+    trussView.show();
+    trussView.sync(trussSession);
+    // 场景里原有的 12 段网架占着屋顶：亲手吊装时先藏起来，结束后恢复
+    const original = core.scene.getObjectByName('gym-truss');
+    if (original) original.visible = false;
+    trussPanel.start(trussSession);
+    for (const sel of ['#dispatch-panel', '.dispatch-toggle', '#debug-panel']) document.querySelector(sel)?.style.setProperty('display', 'none');
+    cameraRig.pan?.setKeyboardEnabled(false);   // 方向键归吊钩
+    camFly.flyTo(trussView.center, TRUSS_FIELD.z * 2.4, 0.9);
+    radio.addLine('li', TRUSS_LIFT_TEXT.brief, { typewriter: true });
+    changeSpeed(0);
+  }
+  function finishTrussLift(optionKey) {
+    if (!trussSession) return;
+    const eventId = state.events.active;
+    trussSession = null;
+    trussView.hide();
+    trussPanel.hide();
+    const original = core.scene.getObjectByName('gym-truss');
+    if (original) original.visible = true;
+    cameraRig.pan?.setKeyboardEnabled(true);
+    for (const sel of ['#dispatch-panel', '.dispatch-toggle', '#debug-panel']) document.querySelector(sel)?.style.removeProperty('display');
+    if (eventId !== 'E18' || !optionKey) return;
+    // 调试接口可能已经结算过（事件不再是 E18）：不重复结算
+    const result = applyChoice(state, 'E18', optionKey);
+    if (!result.ok) return;
+    radio.addLine('system', TRUSS_LIFT_TEXT.result[optionKey]);
+    if (result.reply) radio.addLine(result.reply.npc, result.reply.text, { typewriter: true });
+    audio.stopSpeech('event');
+    saveNow();
+  }
+  window.addEventListener('keydown', (e) => {
+    const key = TRUSS_KEYMAP[e.code];
+    if (!key || !trussSession || trussPanel.finished) return;
+    trussKeys[key] = true;
+    e.preventDefault();
+  });
+  window.addEventListener('keyup', (e) => {
+    const key = TRUSS_KEYMAP[e.code];
+    if (key) trussKeys[key] = false;
+  });
+  window.addEventListener('blur', () => { for (const key of Object.keys(trussKeys)) trussKeys[key] = false; });
+
   // 剧本事件用原弹窗，节气卡和寻迹线索用节气卡；对外仍是一个 modal
   const eventModal = createModal(gameUi, chooseEvent);
   const termCard = createTermCard(gameUi, chooseEvent, {
@@ -1404,8 +1464,24 @@ async function startGame() {
       enqueue(state, id);
       return true;
     },
+    // 网架吊装进行中：读吊钩位置和落点（调试和自动化测试用）
+    trussState() {
+      if (!trussSession) return null;
+      return { ...trussStatus(trussSession), hook: { ...trussSession.hook }, slot: slotOf(trussSession.placed.length), yard: { x: TRUSS_YARD.x, z: TRUSS_YARD.z } };
+    },
     answerEvent(key, speech = '') {
       if (!state.events.active) return { ok: false };
+      // 网架吊装进行中：直接按整体提升收尾（先结算事件，再让面板显示结果）
+      if (trussSession && state.events.active === 'E18') {
+        trussSession.result = 'A';
+        trussSession.phase = 'done';
+        trussSession.placed = [0, 1, 2, 3, 4, 5];
+        trussView.sync(trussSession);
+        const result = applyChoice(state, 'E18', 'A');
+        trussPanel.finish();
+        if (result.ok && result.reply) radio.addLine(result.reply.npc, result.reply.text, { typewriter: true });
+        return { ok: result.ok };
+      }
       // 台风抢险进行中：直接按"全面防台"收尾
       if (prepSession && Object.hasOwn(TYPHOON_EVENTS, state.events.active)) {
         for (const t of prepSession.targets) handleTarget(prepSession, t.id);
@@ -1509,6 +1585,13 @@ async function startGame() {
       prepPanel.tick(left);
       if (left <= 0) prepPanel.finish();
     }
+    if (trussSession && !trussPanel.finished) {
+      const events = stepTrussLift(trussSession, trussKeys, Math.min(dt, 0.1));
+      trussView.sync(trussSession);
+      trussPanel.update();
+      if (events.bumped) audio.play('sfx_alarm.mp3', 'sfx', 0.6);
+      if (events.finished) trussPanel.finish();
+    }
 
     // 先展示待处理事件，再决定是否推进；活跃事件本身比弹窗可见性更权威。
     if (state.events.active && !modal.visible && echoScenePrimed) {
@@ -1522,17 +1605,25 @@ async function startGame() {
         ev.taskInteractive = !demoMode;
         if (objectives && Object.hasOwn(SITE_OBJECTIVE_BRIEFS, ev.id)) ev.siteObjective = SITE_OBJECTIVE_BRIEFS[ev.id];
         objectives?.update(true);
-        // 台风抢险进行中：不重复弹事件，也不被别的弹窗打断
-        if (prepSession) return;
+        // 台风抢险或网架吊装进行中：整段事件展示跳过（不弹事件、不重复启动、不抢镜头），
+        // 但不能让帧循环 return —— 否则画面停在旧的一帧，场景里新加的吊装平台看不见。
         const isTyphoon = Object.hasOwn(TYPHOON_EVENTS, ev.id) && !demoMode;
-        if (isTyphoon) { startTyphoonPrepFor(ev.id); return; }
-        modal.show(ev);
-        if (ev.card?.task && ev.taskInteractive) openTask(ev); else closeTask();
-        if (ev.decision) saveNow();
-        if (ev.id === 'E01' && state.tutorial.fastStart === true) changeSpeed(0);
-        audio.speak(ev.speaker, ev.text, { queue: true, channel: 'event' });
-        if (scenePkg && !ev.echoGuided && !taskOpen) focusPackage(scenePkg, ev.id === 'E01' ? 260 : 190);
-        audio.play('sfx_event.mp3');
+        const isTruss = ev.id === 'E18' && !demoMode;
+        if (prepSession || trussSession) {
+          // 动手玩法进行中：什么都不做
+        } else if (isTyphoon || isTruss) {
+          if (isTyphoon) startTyphoonPrepFor(ev.id); else startTrussLiftFor();
+          audio.speak(ev.speaker, ev.text, { queue: true, channel: 'event' });
+          audio.play('sfx_event.mp3');
+        } else {
+          modal.show(ev);
+          if (ev.card?.task && ev.taskInteractive) openTask(ev); else closeTask();
+          if (ev.decision) saveNow();
+          if (ev.id === 'E01' && state.tutorial.fastStart === true) changeSpeed(0);
+          audio.speak(ev.speaker, ev.text, { queue: true, channel: 'event' });
+          if (scenePkg && !ev.echoGuided && !taskOpen) focusPackage(scenePkg, ev.id === 'E01' ? 260 : 190);
+          audio.play('sfx_event.mp3');
+        }
       }
     }
 

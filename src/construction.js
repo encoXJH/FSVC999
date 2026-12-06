@@ -2476,7 +2476,8 @@ export function createConstruction(U) {
   // gym steel truss + crawler crane
   const gym = BUILDINGS.find((b) => b.id === 'gym');
   const gp = gym.parts[0];
-  const trussG = new THREE.Group(); trussG.position.set(gp.cx, gym.height, gp.cz); root.add(trussG);
+  const trussG = new THREE.Group(); trussG.position.set(gp.cx, gym.height, gp.cz); trussG.name = 'gym-truss';   // 游戏层按名字找原网架（亲手吊装时先藏起来）
+  root.add(trussG);
   const latMat = S.mast.clone(); latMat.map = S.mast.map.clone(); latMat.map.repeat.set(gp.w / 2.5, 1); latMat.map.needsUpdate = true; latMat.color.set(0xd8dde2);
   const NS = 12, trussSecs = [];
   for (let i = 0; i < NS; i++) {
