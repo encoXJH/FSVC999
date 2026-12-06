@@ -1857,7 +1857,24 @@ function buildPart(b, p, U, root) {
   const mound = new THREE.Mesh(moundGeometry(), S.mound); mound.position.set(pw / 2 + 9, 0, 0); mound.castShadow = true; mound.receiveShadow = true; grp.add(mound);
   const exc = makeExcavator(); grp.add(exc);
 
+  // 性能：每帧 update() 只改下面这几个节点的变换（位置、旋转、缩放），其余子节点建好就不再动
+  // （外壳、门窗、装饰靠裁剪 uniform 变化）。关掉它们的自动矩阵更新，省下每帧重算几千个矩阵。
+  // 关掉后父节点（grp）变化时子节点的世界矩阵仍会跟着更新，画面不变。
+  const moving = new Set([pit, found, rebar, mound, exc, skBox, net, ...slabs]);
+  markStatic(grp, moving);
+
   return { grp, skBox, slabs, net, pit, pitWalls, found, rebar, pitDepth, mound, exc, pw, pd, part: p };
+}
+
+// 把 subtree 下不会移动的节点标成静态（matrixAutoUpdate = false），整棵静态子树一起标。
+// exclude 里的节点及其子树保持自动更新：它们每帧会被 update() 改位置、旋转或缩放。
+function markStatic(subtree, exclude = new Set()) {
+  const visit = (node) => {
+    if (exclude.has(node)) return;
+    node.matrixAutoUpdate = false;
+    for (const child of node.children) visit(child);
+  };
+  for (const child of subtree.children) visit(child);
 }
 
 // box geometry with UVs scaled so one texture repeat == one bay x one floor (skeleton/net)
@@ -2423,6 +2440,10 @@ export function createEarlySiteConstruction(U) {
     updateExcavators(excavators, env.camera);
     updateSiteTraffic(trucks, siteDay, t, env.night);
   }
+  markStatic(fence.g);
+  markStatic(marks.g);
+  markStatic(camp.g);
+  root.updateMatrixWorld(true);
   return { root, update, pitCount: 0, lodChanged: false };
 }
 
@@ -2684,6 +2705,17 @@ export function createConstruction(U) {
     sp.needsUpdate = true;
     sparks.material.opacity = night;
   }
+  // 性能：场景根下这几组建好后不再移动（每帧只改可见性），标成静态；
+  // 卡车、吊钩、被吊构件、屋顶、履带吊的吊臂每帧会动，保持自动更新。
+  markStatic(fence.g);
+  markStatic(wallFence.g);
+  markStatic(marks.g);
+  markStatic(camp.g);
+  markStatic(trussG);
+  markStatic(lights);
+  markStatic(crawler, new Set([boomP]));
+  root.updateMatrixWorld(true);
+
   return { root, update, pitCount: pitList.length, get lodChanged() { return lodChanged; } };
 }
 
