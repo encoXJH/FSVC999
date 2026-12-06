@@ -43,6 +43,11 @@ import { createTrussLiftView } from './truss-lift-view.js';
 import { createTrussLiftPanel } from './ui/truss-lift.js';
 import { startTrussLift, stepTrussLift, trussStatus, slotOf } from './truss-lift.js';
 import { TRUSS_LIFT_TEXT } from './data/truss-lift-text.js';
+import { createInspectionView } from './inspection-view.js';
+import { createInspectionPanel } from './ui/inspection.js';
+import { startInspection, findHazard, inspectionResult } from './inspection.js';
+import { INSPECTION_TEXT } from './data/inspection-text.js';
+import { INSPECTION_SECONDS } from './data/config.js';
 import { TRUSS_FIELD, TRUSS_YARD } from './data/config.js';
 import { TYPHOON_PREP_SECONDS } from './data/config.js';
 import { allocate } from './alloc.js';
@@ -535,7 +540,7 @@ async function startGame() {
   tooltip.style.cssText = 'position:fixed;pointer-events:none;background:rgba(8,12,18,.85);color:#f3c873;padding:6px 12px;border-radius:4px;font:14px/1.5 "Noto Serif SC",serif;display:none;z-index:12';
   document.body.appendChild(tooltip);
   const picker = createPicker(core.camera, pickBoxes, (hit) => {
-    if (!hit || taskOpen) { tooltip.style.display = 'none'; return; }
+    if (!hit || taskOpen || prepSession || inspectionSession) { tooltip.style.display = 'none'; return; }
     const pkg = hit.pkg ? state.packages[hit.pkg] : null;
     const def = hit.pkg ? PACKAGES[hit.pkg] : null;
     const phase = pkg && def ? def.phases[pkg.phaseIdx] : null;
@@ -614,6 +619,16 @@ async function startGame() {
     const down = canvasPointerDown;
     canvasPointerDown = null;
     if (down.button !== 0 || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;   // 拖动镜头不算点选
+    // 巡检进行中：点隐患
+    if (inspectionSession && !inspectionPanel.finished) {
+      const hit = inspectionView.pick(e.clientX, e.clientY, canvas.getBoundingClientRect(), core.camera);
+      if (hit && findHazard(inspectionSession, hit.id)) {
+        inspectionView.markFound(hit.id);
+        inspectionPanel.found(hit.kind);
+        audio.play('sfx_type.mp3', 'sfx', 1);
+      }
+      return;
+    }
     // 台风抢险进行中：点塔吊、工棚、集合点
     if (prepSession && !prepPanel.finished) {
       const hit = prepView.pick(e.clientX, e.clientY, canvas.getBoundingClientRect(), core.camera);
@@ -903,6 +918,40 @@ async function startGame() {
     if (key) trussKeys[key] = false;
   });
   window.addEventListener('blur', () => { for (const key of Object.keys(trussKeys)) trussKeys[key] = false; });
+
+  // 巡检找茬（T24）：E15 不再弹三选一，玩家在 90 秒内找出工地上的 6 处隐患。
+  // 找到几处换算成原 E15 的选项键结算，安全值、费用、记忆都沿用原事件。无人演示和调试快进仍按选项键作答。
+  const inspectionView = createInspectionView(core.scene);
+  const inspectionPanel = createInspectionPanel(gameUi, { onFinish: (key) => finishInspection(key) });
+  let inspectionSession = null, inspectionEndsAt = 0;
+  function startInspectionFor() {
+    if (inspectionSession) return;
+    const { camps } = scanTyphoonTargets(core.scene);
+    const targets = inspectionView.start(siteDay(state), camps);
+    inspectionSession = startInspection(targets);
+    inspectionEndsAt = performance.now() + INSPECTION_SECONDS * 1000;
+    inspectionPanel.start(inspectionSession, INSPECTION_SECONDS);
+    for (const sel of ['#dispatch-panel', '.dispatch-toggle', '#debug-panel']) document.querySelector(sel)?.style.setProperty('display', 'none');
+    radio.addLine('zhou', INSPECTION_TEXT.brief, { typewriter: true });
+    audio.play('sfx_alarm.mp3', 'sfx', 0.6);
+    camFly.flyTo(inspectionView.center(), inspectionView.radius(), 1.0);
+    changeSpeed(0);
+  }
+  function finishInspection(optionKey) {
+    if (!inspectionSession) return;
+    const eventId = state.events.active;
+    inspectionSession = null;
+    inspectionView.hide();
+    inspectionPanel.hide();
+    for (const sel of ['#dispatch-panel', '.dispatch-toggle', '#debug-panel']) document.querySelector(sel)?.style.removeProperty('display');
+    if (eventId !== 'E15' || !optionKey) return;
+    const result = applyChoice(state, 'E15', optionKey);
+    if (!result.ok) return;
+    radio.addLine('system', INSPECTION_TEXT.result[optionKey]);
+    if (result.reply) radio.addLine(result.reply.npc, result.reply.text, { typewriter: true });
+    audio.stopSpeech('event');
+    saveNow();
+  }
 
   // 剧本事件用原弹窗，节气卡和寻迹线索用节气卡；对外仍是一个 modal
   const eventModal = createModal(gameUi, chooseEvent);
@@ -1469,8 +1518,20 @@ async function startGame() {
       if (!trussSession) return null;
       return { ...trussStatus(trussSession), hook: { ...trussSession.hook }, slot: slotOf(trussSession.placed.length), yard: { x: TRUSS_YARD.x, z: TRUSS_YARD.z } };
     },
+    // 巡检进行中：读隐患位置（调试和自动化测试用）
+    inspectionState() {
+      if (!inspectionSession) return null;
+      return { found: inspectionSession.found.length, total: inspectionSession.targets.length, result: inspectionResult(inspectionSession) };
+    },
     answerEvent(key, speech = '') {
       if (!state.events.active) return { ok: false };
+      // 巡检进行中：按"全部找到"收尾
+      if (inspectionSession && state.events.active === 'E15') {
+        for (const t of inspectionSession.targets) findHazard(inspectionSession, t.id);
+        inspectionPanel.finish();
+        finishInspection(inspectionResult(inspectionSession));
+        return { ok: true };
+      }
       // 网架吊装进行中：直接按整体提升收尾（先结算事件，再让面板显示结果）
       if (trussSession && state.events.active === 'E18') {
         trussSession.result = 'A';
@@ -1585,6 +1646,11 @@ async function startGame() {
       prepPanel.tick(left);
       if (left <= 0) prepPanel.finish();
     }
+    if (inspectionSession && !inspectionPanel.finished) {
+      const left = (inspectionEndsAt - performance.now()) / 1000;
+      inspectionPanel.tick(left);
+      if (left <= 0) inspectionPanel.finish();
+    }
     if (trussSession && !trussPanel.finished) {
       const events = stepTrussLift(trussSession, trussKeys, Math.min(dt, 0.1));
       trussView.sync(trussSession);
@@ -1609,10 +1675,13 @@ async function startGame() {
         // 但不能让帧循环 return —— 否则画面停在旧的一帧，场景里新加的吊装平台看不见。
         const isTyphoon = Object.hasOwn(TYPHOON_EVENTS, ev.id) && !demoMode;
         const isTruss = ev.id === 'E18' && !demoMode;
-        if (prepSession || trussSession) {
+        const isInspection = ev.id === 'E15' && !demoMode;
+        if (prepSession || trussSession || inspectionSession) {
           // 动手玩法进行中：什么都不做
-        } else if (isTyphoon || isTruss) {
-          if (isTyphoon) startTyphoonPrepFor(ev.id); else startTrussLiftFor();
+        } else if (isTyphoon || isTruss || isInspection) {
+          if (isTyphoon) startTyphoonPrepFor(ev.id);
+          else if (isTruss) startTrussLiftFor();
+          else startInspectionFor();
           audio.speak(ev.speaker, ev.text, { queue: true, channel: 'event' });
           audio.play('sfx_event.mp3');
         } else {

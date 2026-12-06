@@ -1266,3 +1266,22 @@
 .truss-lift-result[data-key="C"] { border-left-color: #f0a868; }
 .truss-lift-next { display: block; width: 100%; margin-top: 10px; padding: 9px 14px; border: 1px solid var(--gold); background: var(--gold); color: #19120a; font: 700 14px var(--serif); cursor: pointer; }
 .truss-lift-next[hidden] { display: none; }
+
+/* 巡检找茬（T24）：左上角说明 + 倒计时 + 进度 */
+#inspection {
+  position: absolute; top: 64px; left: 250px; width: min(420px, calc(100vw - 280px)); padding: 12px 16px;
+  pointer-events: auto; background: rgba(8, 12, 18, .92); border: 1px solid var(--gold); box-shadow: 0 12px 40px rgba(0, 0, 0, .5);
+  font: 13px/1.6 var(--serif); z-index: 14;
+}
+#inspection[hidden] { display: none; }
+.inspection-title { color: var(--gold); font-size: 16px; letter-spacing: .12em; }
+.inspection-brief { font-size: 12px; color: var(--text-dim); margin: 4px 0; }
+.inspection-keys { font: 12px var(--mono); color: var(--gold-dim); }
+.inspection-time { font: 700 28px/1.2 var(--mono); color: var(--text); margin: 6px 0 2px; }
+.inspection-time.urgent { color: #ef9185; }
+.inspection-stats { font-size: 13px; min-height: 1.6em; }
+.inspection-result { margin-top: 8px; padding: 8px 10px; border-left: 3px solid var(--gold); background: rgba(243, 200, 115, .07); }
+.inspection-result[data-key="C"] { border-left-color: #ef9185; }
+.inspection-result[data-key="B"] { border-left-color: #f0a868; }
+.inspection-next { display: block; width: 100%; margin-top: 10px; padding: 9px 14px; border: 1px solid var(--gold); background: var(--gold); color: #19120a; font: 700 14px var(--serif); cursor: pointer; }
+.inspection-next[hidden] { display: none; }
