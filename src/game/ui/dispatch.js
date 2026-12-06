@@ -51,7 +51,8 @@ export function createDispatchPanel(root, state, { onLocate, onAssign, onOrder, 
   let openPkg = null;
   let lastKey = '';
   let latest = null;
-  let open = true;
+  // 窄屏（手机、平板竖屏）默认收起：面板会挡住大半个画面；点"调度"按钮或点楼再打开
+  let open = typeof window !== 'undefined' ? window.innerWidth >= 1100 : true;
   const refresh = () => render(latest);
   function setOpen(next) {
     open = next;
@@ -60,6 +61,7 @@ export function createDispatchPanel(root, state, { onLocate, onAssign, onOrder, 
     lastKey = '';
     refresh();
   }
+  setOpen(open);
 
   function stepper(label, value, max, onChange) {
     const row = el('div', 'dispatch-row');

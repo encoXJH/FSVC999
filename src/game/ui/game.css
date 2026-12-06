@@ -1214,7 +1214,12 @@
 .dispatch-step:hover:not(:disabled), .dispatch-step:focus-visible { border-color: var(--gold); outline: none; }
 .dispatch-step:disabled { opacity: .35; cursor: default; }
 .dispatch-value { min-width: 22px; text-align: center; font: 14px var(--mono); color: var(--gold); }
-@media (max-width: 700px) { #dispatch-panel { left: 12px; right: 12px; width: auto; max-height: 46vh; bottom: auto; } }
+@media (max-width: 1100px) {
+  #dispatch-panel { top: 64px; bottom: auto; max-height: 52vh; }
+  .dispatch-toggle { top: 64px; }
+}
+@media (max-width: 700px) { #dispatch-panel { left: 12px; right: 12px; width: auto; max-height: 46vh; } }
+
 /* 混凝土（T24）：库存条 + 下单按钮 */
 .dispatch-concrete { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
 .dispatch-concrete-text { flex: 1; min-width: 0; font-size: 12px; color: var(--text-dim); }
@@ -1330,3 +1335,21 @@
 .timelapse-mark.on { background: var(--gold); border-color: var(--gold); }
 .timelapse-skip { position: absolute; top: 12px; right: 14px; padding: 4px 12px; border: 1px solid var(--border); background: none; color: var(--text-dim); font: 12px var(--serif); cursor: pointer; }
 .timelapse-skip:hover, .timelapse-skip:focus-visible { border-color: var(--gold); color: var(--text); outline: none; }
+
+/* 窄屏布局修正（放在文件末尾，覆盖前面的基础规则）：
+   评委章节的目标条和"调度"按钮、调度面板在窄屏上会叠在一起。
+   目标条放到顶栏下面一行（顶栏在窄屏上会换行，约 93 高），调度按钮和面板再往下让。 */
+@media (max-width: 1100px) {
+  #judge-bar { top: 104px; width: min(560px, calc(100vw - 24px)); }
+  .dispatch-toggle { top: 212px; }
+  #dispatch-panel { top: 212px; max-height: calc(100vh - 360px); }
+}
+/* 工程包或现场调度浮层展开时，评委章节的目标条让位（浮层从 top 41 铺到底，会盖住目标条） */
+@media (max-width: 900px) {
+  #hud-main[data-panel="packages"] ~ #judge-bar, #hud-main[data-panel="metrics"] ~ #judge-bar { visibility: hidden; }
+}
+@media (max-width: 700px) {
+  #judge-bar { top: 104px; width: calc(100vw - 24px); box-sizing: border-box; }
+  .dispatch-toggle { top: 212px; }
+  #dispatch-panel { top: 212px; left: 12px; right: 12px; width: auto; max-height: calc(100vh - 360px); }
+}
