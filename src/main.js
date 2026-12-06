@@ -97,6 +97,90 @@ async function compileRest() {
   }
 }
 
+// 预热施工阶段会用到的着色器：把场景推进到几个有代表性的时刻，各渲染一帧再恢复原状。
+// 为什么不用 compileAsync：它按"画到屏幕"的目标编译（sRGB 输出 + 色调映射），
+// 游戏实际画到后期合成器的离屏目标（线性、无色调映射），是另一套着色器变体，预热出来的程序一个都用不上。
+// 为什么必须提前：塔吊、挖掘机、后期景观、雨线、夜间灯光这些材质第一次出现时 three.js 才编译，
+// 实测第 658 天一次编译 6 个程序卡了 400 毫秒；放到加载阶段就没有游玩中的停顿。
+// 每一帧都要连阴影一起重算：阴影那一遍用的是另一套深度着色器，只画主画面的话它没被预热，
+// 游戏里阴影定期重算时遇到新出现的物体仍要现编译。
+// 预热期间把相机抬到能俯瞰全校的位置并关掉视锥裁剪：否则视野外的物体被裁掉，材质根本没被编译
+// （实测默认机位下 85 个楼栋部件里只有 18 个在视锥内，第 658 天的福船材质就是这样漏掉的）。
+// 画布有 preserveDrawingBuffer，预热帧会被下一帧覆盖，不会显示出来；进度条在两帧之间照常刷新。
+// dayOf(b) 给出每栋楼各自的虚拟日：同一时刻各楼处在不同阶段，所以要让每栋楼都走完自己的各个阶段。
+const WARM_STAGES = [
+  { label: '场平与临建', siteDay: 20, dayOf: () => 30, night: 0, rain: 0 },                                              // 围挡、临建、卡车
+  { label: '基坑与基础', siteDay: 120, dayOf: (b) => b.sched.ex0 + 2, night: 0, rain: 0 },                                // 基坑、挖掘机、基础板
+  { label: '主体与塔吊', siteDay: 260, dayOf: (b) => (b.sched.st0 + b.sched.st1) / 2, night: 0, rain: 0 },               // 塔吊、脚手架安全网、现浇框架
+  { label: '外墙与屋面', siteDay: 400, dayOf: (b) => (b.sched.fa0 + b.sched.fa1) / 2, night: 0, rain: 0 },               // 立面、屋面、网架
+  { label: '网架吊装', siteDay: 440, dayOf: (b) => (b.truss ? (b.truss.d0 + b.truss.d1) / 2 : b.sched.st1), night: 0, rain: 0 },   // 履带吊、被吊构件
+  { label: '建成', siteDay: 666, dayOf: () => 666, night: 0, rain: 0 },                                                   // 永久围墙、屋顶旗、绿篱、喷泉、校石
+  { label: '雨夜', siteDay: 666, dayOf: () => 666, night: 1, rain: 0.8 },                                                // 雨线、夜间灯光、发光材质
+];
+// 等所有已生成的着色器程序编译完成。显卡不支持查询编译状态时最多等一小段时间就继续。
+async function waitProgramsReady(timeoutMs = 8000) {
+  const t0 = performance.now();
+  while (performance.now() - t0 < timeoutMs) {
+    const pending = renderer.info.programs.filter((p) => p.isReady && !p.isReady());
+    if (!pending.length) return pending.length;
+    await new Promise((resolve) => setTimeout(resolve, 16));
+  }
+  return renderer.info.programs.filter((p) => p.isReady && !p.isReady()).length;
+}
+
+async function warmConstructionShaders({ before = 0, after = 0, label = '预热施工画面…', extra = [] } = {}) {
+  if (!constr) return 0;
+  const savedDay = U.day.value, savedTime = U.time.value, savedNight = U.night.value, savedRain = U.rain.value, savedCloud = U.cloud.value, savedWet = U.wet.value;
+  const rainVisible = rain.visible;
+  const savedCam = camera.position.clone(), savedQuat = camera.quaternion.clone(), savedFov = camera.fov;
+  // 俯瞰全校：视野外的物体也要编译
+  camera.position.set(0, 1900, 30); camera.lookAt(0, 0, 10); camera.updateMatrixWorld();
+  const culled = [];
+  constr.root.traverse((o) => { if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; } });
+  // 游戏层额外加进场景的标记（聚焦光圈、动手玩法的道具等）只在预热期间临时显示一下
+  const hidden = extra.filter((o) => !o.visible);
+  for (const o of hidden) o.visible = true;
+  // 预热期间不读着色器日志：读了就会阻塞等显卡编译完，预热本身就卡住。
+  // 让显卡在后台编译，最后再统一等它们就绪（见下面的 waitPrograms）。
+  const prevCheck = renderer.debug.checkShaderErrors;
+  renderer.debug.checkShaderErrors = false;
+  const span = after - before;
+  let compiled = 0;
+  for (let i = 0; i < WARM_STAGES.length; i++) {
+    const s = WARM_STAGES[i];
+    await step(before + Math.round(((i + 1) / WARM_STAGES.length) * span), label);
+    const env = { day: s.siteDay, tod: s.night ? 21 : 10, cloud: s.rain ? 0.9 : 0.3, rain: s.rain, wet: s.rain ? 0.6 : 0, fog: 0.0006, t: 1, siteDay: s.siteDay };
+    env._derived = applyEnvironment(env);
+    constr.update(s.dayOf, 1, { night: s.night, siteDay: s.siteDay, camera });
+    rain.material.uniforms.uCam.value.copy(camera.position);
+    rain.visible = env._derived.rainK > 0.01;
+    const before2 = renderer.info.programs.length;
+    renderFrame(env, { usePostProcessing: true, updateShadow: true, draw: true, bar: 0, pano: 0, fade: 1, endDim: 0 });
+    // 游戏里楼是分批开工的（例如第 87 天 17 栋、第 134 天 6 栋），每批带进画面的"材质 + 阴影"组合不同，
+    // 只按各阶段的施工日渲染会漏掉中间的组合，玩家推进到那批楼时仍要现场编译着色器（每次约 0.4 秒）。
+    // 所以前两个阶段再把场景里所有网格强制显示渲染一次，把之后会出现的组合都提前编译。
+    // 只在前两个阶段做：实测新程序几乎都在这两个阶段编完（34 个里 29 个），后面阶段再渲染一遍补不到几个，却要多等好几秒。
+    if (i < 2) {
+      const hiddenNow = [];
+      constr.root.traverse((o) => { if ((o.isMesh || o.isPoints || o.isLine) && !o.visible) { hiddenNow.push(o); o.visible = true; } });
+      renderFrame(env, { usePostProcessing: true, updateShadow: true, draw: true, bar: 0, pano: 0, fade: 1, endDim: 0 });
+      for (const o of hiddenNow) o.visible = false;
+    }
+    compiled += renderer.info.programs.length - before2;
+  }
+  renderer.debug.checkShaderErrors = prevCheck;
+  // 预热期间显卡在后台编译，这里统一等它们全部就绪，不让等待落到玩家的第一帧上
+  await waitProgramsReady();
+  for (const o of culled) o.frustumCulled = true;
+  for (const o of hidden) o.visible = false;
+  // 恢复加载前的相机和环境参数；场景本身由调用方随后用真实状态更新一次
+  camera.position.copy(savedCam); camera.quaternion.copy(savedQuat); camera.fov = savedFov; camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+  U.day.value = savedDay; U.time.value = savedTime; U.night.value = savedNight; U.rain.value = savedRain; U.cloud.value = savedCloud; U.wet.value = savedWet;
+  rain.visible = rainVisible;
+  renderer.shadowMap.needsUpdate = true;   // 预热帧的阴影是按建成态算的，交给游戏循环按真实状态重算一次
+  return compiled;
+}
+
 // 第一帧出来之后再补周边：先在后台把新物件的着色器编译好，再挂进场景，避免画面卡住
 async function initSurroundings({ reportProgress = true, optional = false } = {}) {
   try {
@@ -427,7 +511,7 @@ const core = {
   renderer, scene, camera, composer, U, sun, hemi, siteLights, gradePass, bloom,
   get constr() { return constr; }, get trees() { return trees; }, get rain() { return rain; },
   renderAt, setupControls, init, initSurroundings, resize,
-  applyEnvironment, updateScene, renderFrame,
+  applyEnvironment, updateScene, renderFrame, warmConstructionShaders,
   setTrees: (t) => { trees = t; },
   ready: () => ready, viewerReady: () => viewerReady,
 };
