@@ -414,16 +414,26 @@ function addCompactPanelControls(gameUi, hudMain) {
     button.setAttribute('aria-controls', target);
     button.setAttribute('aria-expanded', 'false');
     button.addEventListener('click', () => {
-      const next = hudMain.dataset.panel === key && !gameUi.classList.contains('collapsed') ? '' : key;
+      // 两个侧栏各有一个开关：宽屏上可以同时展开（看工程包的同时调队伍）；
+      // 窄屏上两个浮层会挤满屏幕，仍然一次只开一个。
+      const open = hudMain.dataset[key] === 'open';
+      const narrow = window.innerWidth <= 900;
       gameUi.classList.remove('collapsed');
-      selectPanel(next);
+      for (const other of Object.keys({ packages: 1, metrics: 1 })) {
+        const want = other === key ? !open : (narrow ? false : undefined);
+        if (want !== undefined) hudMain.dataset[other] = want ? 'open' : '';
+      }
+      sync();
     });
     toolbar.appendChild(button);
     return [key, button];
   });
+  function sync() {
+    for (const [key, button] of buttons) button.setAttribute('aria-expanded', String(hudMain.dataset[key] === 'open'));
+  }
   function selectPanel(next) {
-    hudMain.dataset.panel = next;
-    for (const [key, button] of buttons) button.setAttribute('aria-expanded', String(key === next));
+    for (const key of Object.keys({ packages: 1, metrics: 1 })) hudMain.dataset[key] = key === next ? 'open' : '';
+    sync();
   }
   hudMain.prepend(toolbar);
   return { selectPanel, metricsButton: buttons.find(([key]) => key === 'metrics')[1] };

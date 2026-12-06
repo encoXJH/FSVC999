@@ -1,4 +1,4 @@
-// src/game/ui/typhoon-prep.js — 台风限时抢险的界面（T24）：倒计时、进度、结果
+// src/game/ui/typhoon-prep.js — 台风限时抢险的界面（T24）：玩法说明、倒计时、三类目标进度、结果
 // 所有文字用 textContent 写入，来自 data/typhoon-prep-text.js；界面不判定规则，只把结果回调出去。
 import { TYPHOON_PREP_TEXT as T } from '../data/typhoon-prep-text.js';
 import { prepProgress, prepLevel } from '../typhoon-prep.js';
@@ -18,19 +18,22 @@ export function createTyphoonPrepPanel(root, { onFinish } = {}) {
   panel.hidden = true;
   const title = el('div', 'typhoon-prep-title', T.title);
   const time = el('div', 'typhoon-prep-time');
-  const hint = el('div', 'typhoon-prep-hint', T.hint);
+  // 玩法说明：开始时显示，进入结果态后收起
+  const guide = el('div', 'typhoon-prep-guide');
+  guide.append(el('p', 'typhoon-prep-brief', T.brief), el('p', 'typhoon-prep-howto', T.howto));
   const kinds = el('div', 'typhoon-prep-kinds');
   const result = el('div', 'typhoon-prep-result');
   result.hidden = true;
   const next = el('button', 'typhoon-prep-next', '继续');
   next.type = 'button';
   next.hidden = true;
-  panel.append(title, time, hint, kinds, result, next);
+  panel.append(title, time, guide, kinds, result, next);
   root.appendChild(panel);
 
   let session = null;
   next.addEventListener('click', () => { const level = prepLevel(session); hide(); onFinish?.(level); });
 
+  // 三类目标各一行：名字、还剩几处没点、在画面里长什么样
   function renderKinds() {
     kinds.replaceChildren();
     const { perKind } = prepProgress(session);
@@ -38,7 +41,11 @@ export function createTyphoonPrepPanel(root, { onFinish } = {}) {
       const stat = perKind[kind];
       if (!stat) continue;
       const row = el('div', `typhoon-prep-kind${stat.done === stat.total ? ' done' : ''}`);
-      row.append(el('span', 'typhoon-prep-kind-name', T.kinds[kind]), el('span', 'typhoon-prep-kind-count', `${stat.done}/${stat.total}`));
+      row.append(
+        el('span', 'typhoon-prep-kind-name', T.kinds[kind]),
+        el('span', 'typhoon-prep-kind-count', `${stat.done}/${stat.total}`),
+        el('span', 'typhoon-prep-kind-looks', T.looks[kind]),
+      );
       kinds.appendChild(row);
     }
   }
@@ -54,7 +61,7 @@ export function createTyphoonPrepPanel(root, { onFinish } = {}) {
       panel.hidden = false;
       result.hidden = true;
       next.hidden = true;
-      hint.hidden = false;
+      guide.hidden = false;
       this.tick(seconds);
       renderKinds();
     },
@@ -70,7 +77,7 @@ export function createTyphoonPrepPanel(root, { onFinish } = {}) {
       const level = prepLevel(session);
       time.textContent = T.level[level];
       time.classList.remove('urgent');
-      hint.hidden = true;
+      guide.hidden = true;
       result.textContent = T.result[level];
       result.dataset.level = level;
       result.hidden = false;

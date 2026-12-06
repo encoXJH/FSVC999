@@ -132,7 +132,7 @@
   padding: 8px;
   display: none;
 }
-#hud-main[data-panel="packages"] #hud-packages { display: block; }
+#hud-main[data-packages="open"] #hud-packages { display: block; }
 .pkg-item {
   padding: 6px 8px;
   margin-bottom: 4px;
@@ -174,7 +174,7 @@
   color-scheme: dark;
   display: none;
 }
-#hud-main[data-panel="metrics"] #hud-right { display: block; }
+#hud-main[data-metrics="open"] #hud-right { display: block; }
 .dispatch-header {
   display: flex;
   flex-wrap: wrap;
@@ -711,12 +711,12 @@
 @media (max-width: 900px) {
   #hud-top { flex-wrap: wrap; gap: 5px 10px; }
   #command-badge { top: 42px; }
-  #hud-main:is([data-panel="packages"], [data-panel="metrics"]) #command-badge { visibility: hidden; }
+  #hud-main:is([data-packages="open"], [data-metrics="open"]) #command-badge { visibility: hidden; }
   .compact-panels { top: 7px; left: 8px; right: 8px; justify-content: space-between; }
   #hud-packages, #hud-right { top: 41px; width: min(252px, calc(100vw - 32px)); border-top: 1px solid var(--border); }
   #hud-right { width: min(280px, calc(100vw - 32px)); }
-  #game-ui:not(.collapsed) #hud-main[data-panel="packages"] #hud-packages,
-  #game-ui:not(.collapsed) #hud-main[data-panel="metrics"] #hud-right { display: block; }
+  #game-ui:not(.collapsed) #hud-main[data-packages="open"] #hud-packages,
+  #game-ui:not(.collapsed) #hud-main[data-metrics="open"] #hud-right { display: block; }
 }
 
 #title-screen.showing-film { background: #000; }
@@ -1118,7 +1118,8 @@
 }
 
 /* 只在镜头需要玩家注意时收起侧栏；不改手动折叠和窄屏标签的状态。 */
-#game-ui.scene-focus #hud-main[data-panel] :is(#hud-packages,#hud-right),
+#game-ui.scene-focus #hud-main[data-packages="open"] #hud-packages,
+#game-ui.scene-focus #hud-main[data-metrics="open"] #hud-right,
 #game-ui.scene-focus #hud-main :is(#hud-packages,#hud-right,.compact-panels,#dispatch-reminder),
 #game-ui.scene-focus :is(#site-objectives,#site-guidance,#hud-radio .collapse-target) { display: none; }
 #game-ui.scene-focus #hud-radio { background: rgba(8,12,18,.63); }
@@ -1207,15 +1208,18 @@
    - 招人引导出现时，楼栋提示、toast、调度提醒、待办标牌都让位（引导条本身已经写明要做什么）。 */
 #game-ui:has(#judge-bar:not([hidden])) #command-badge { top: 58px; }
 #game-ui:has(#site-guidance.show) :is(#command-badge, #toast-container, #dispatch-reminder, #dispatch-todo) { display: none; }
+/* 目标条常驻顶部：招人引导出现时排到它下面一行，不互相遮挡 */
+#game-ui:has(#judge-bar:not([hidden])):has(#site-guidance.show) #site-guidance { top: 116px; }
 /* 侧栏展开时，toast 让到浮层旁边，不盖在它上面；窄屏上浮层几乎占满屏幕，toast 直接收起 */
-#game-ui:has(#hud-main[data-panel="metrics"]) #toast-container { right: calc(var(--dispatch-width, 272px) + 30px); }
-#game-ui:has(#hud-main[data-panel="packages"]) #toast-container { right: 18px; }
+#game-ui:has(#hud-main[data-metrics="open"]) #toast-container { right: calc(var(--dispatch-width, 272px) + 30px); }
+#game-ui:has(#hud-main[data-packages="open"]) #toast-container { right: 18px; }
 @media (max-width: 900px) {
   /* 窄屏上浮层几乎占满屏幕：toast 和待办标牌都收起来，不和浮层抢位置 */
-  #game-ui:has(#hud-main[data-panel]) :is(#toast-container, #dispatch-todo) { display: none; }
+  #game-ui:has(#hud-main[data-packages="open"], #hud-main[data-metrics="open"]) :is(#toast-container, #dispatch-todo) { display: none; }
 }
 /* 右栏展开时，工具栏标签落进它的顶部（浮层顶部已留出 46px），算作浮层的一部分而不是重叠 */
-#game-ui:has(#hud-main[data-panel="metrics"]) .compact-panels { right: calc(var(--dispatch-width, 272px) + 14px); }
+/* 两个侧栏都展开时，工具栏标签留在最右边（现场调度浮层的右上角） */
+#game-ui:has(#hud-main[data-metrics="open"]) .compact-panels { right: calc(var(--dispatch-width, 272px) + 14px); }
 
 /* 台风限时抢险（T24）：顶部倒计时 + 进度 */
 #typhoon-prep {
@@ -1227,12 +1231,19 @@
 .typhoon-prep-title { color: var(--gold); font-size: 16px; letter-spacing: .12em; }
 .typhoon-prep-time { font: 700 30px/1.2 var(--mono); color: var(--text); margin: 2px 0 4px; }
 .typhoon-prep-time.urgent { color: #ef9185; }
-.typhoon-prep-hint { color: var(--text-dim); font-size: 12px; }
-.typhoon-prep-kinds { display: flex; gap: 8px; margin-top: 8px; }
-.typhoon-prep-kind { flex: 1; padding: 6px 8px; border: 1px solid var(--border); background: var(--bg-panel-light); display: flex; justify-content: space-between; }
+/* 玩法说明和三类目标：每类一行，名字、进度、在画面里长什么样 */
+.typhoon-prep-guide[hidden] { display: none; }
+.typhoon-prep-brief { margin: 0 0 2px; font-size: 13px; }
+.typhoon-prep-howto { margin: 0 0 8px; color: var(--text-dim); font-size: 12px; }
+.typhoon-prep-kinds { display: grid; gap: 5px; }
+.typhoon-prep-kind { display: grid; grid-template-columns: 3.2em 3em 1fr; gap: 8px; align-items: baseline; padding: 6px 9px; border: 1px solid var(--border); background: var(--bg-panel-light); }
 .typhoon-prep-kind.done { border-color: rgba(130, 236, 169, .6); }
+.typhoon-prep-kind-name { color: var(--gold); }
 .typhoon-prep-kind-count { font: 14px var(--mono); color: var(--gold); }
 .typhoon-prep-kind.done .typhoon-prep-kind-count { color: #82eca9; }
+.typhoon-prep-kind-looks { font-size: 12px; color: var(--text-dim); }
+/* 动手玩法期间目标条让位：面板已经占住画面上方，目标条此刻没有用处 */
+#game-ui:has(#typhoon-prep:not([hidden]), #truss-lift:not([hidden]), #inspection:not([hidden])) #judge-bar { visibility: hidden; }
 .typhoon-prep-result { margin-top: 8px; padding: 8px 10px; border-left: 3px solid var(--gold); background: rgba(243, 200, 115, .07); }
 .typhoon-prep-result[data-level="none"] { border-left-color: #ef9185; }
 .typhoon-prep-result[data-level="partial"] { border-left-color: #f0a868; }
@@ -1334,7 +1345,7 @@
 }
 /* 工程包或现场调度浮层展开时，评委章节的目标条让位（浮层从 top 41 铺到底，会盖住目标条） */
 @media (max-width: 900px) {
-  #hud-main[data-panel="packages"] ~ #judge-bar, #hud-main[data-panel="metrics"] ~ #judge-bar { visibility: hidden; }
+  #hud-main[data-packages="open"] ~ #judge-bar, #hud-main[data-metrics="open"] ~ #judge-bar { visibility: hidden; }
 }
 @media (max-width: 700px) {
   #judge-bar { top: 104px; width: calc(100vw - 24px); box-sizing: border-box; }
@@ -1353,9 +1364,17 @@
   #command-badge { top: 154px; }
   #game-ui:has(#judge-bar:not([hidden])) #command-badge { top: 204px; }
   #site-guidance { top: 286px; }
+  #game-ui:has(#judge-bar:not([hidden])):has(#site-guidance.show) #site-guidance { top: 280px; }
   #toast-container { bottom: 150px; right: 12px; max-width: calc(100vw - 24px); }
   /* 指派小卡在手机上贴着对讲栏上方；楼栋提示排在待办标牌下面一行（两者都指着同一块工地，不叠） */
   #dispatch-panel { bottom: 150px; max-height: 40vh; }
   #game-ui:has(#judge-bar:not([hidden])) #command-badge { top: 160px; }
   #game-ui:has(#dispatch-todo:not([hidden])) #command-badge { top: 218px; }
+}
+
+/* 宽屏上两个侧栏同时展开时各自贴边：左栏 232px、右栏 272px，中间留给画面。
+   窄屏（<= 900px）工具栏里仍然一次只开一个。 */
+@media (min-width: 901px) {
+  #hud-main[data-packages="open"] #hud-packages { z-index: 3; }
+  #hud-main[data-metrics="open"] #hud-right { z-index: 3; }
 }
