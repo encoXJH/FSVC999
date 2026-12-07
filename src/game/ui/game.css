@@ -1227,9 +1227,13 @@
 #game-ui.st-guidance :is(#command-badge, #toast-container, #dispatch-reminder, #dispatch-todo) { display: none; }
 /* 目标条常驻顶部：招人引导出现时排到它下面一行，不互相遮挡 */
 #game-ui.st-judge.st-guidance #site-guidance { top: 116px; }
-/* 侧栏展开时，toast 让到浮层旁边，不盖在它上面；窄屏上浮层几乎占满屏幕，toast 直接收起 */
-#game-ui.st-metrics #toast-container { right: calc(var(--dispatch-width, 272px) + 30px); }
+/* 侧栏展开时，toast 让到浮层旁边，不盖在它上面；窄屏上浮层几乎占满屏幕，toast 直接收起。
+   两条都要写：左栏展开时 toast 靠右（画面中间偏右），右栏展开时让到右栏左边。
+   只写"左栏展开时靠右 18px"的话，两个侧栏同时展开时它会盖在右栏上（后写的规则赢）。 */
 #game-ui.st-packages #toast-container { right: 18px; }
+#game-ui.st-metrics #toast-container { right: calc(var(--dispatch-width, 272px) + 30px); }
+/* 左栏展开时收起待办标牌：它贴在画面左沿，会盖住左栏最上面几行。右栏展开时不动（标牌在左边，离右栏很远）。 */
+#game-ui.st-packages #dispatch-todo { display: none; }
 @media (max-width: 900px) {
   /* 窄屏上浮层几乎占满屏幕：toast 和待办标牌都收起来，不和浮层抢位置 */
   #game-ui:is(.st-packages, .st-metrics) :is(#toast-container, #dispatch-todo) { display: none; }
