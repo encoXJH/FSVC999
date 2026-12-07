@@ -4,7 +4,16 @@ export function createToast(root) {
   container.id = 'toast-container';
   root.appendChild(container);
 
+  // 同一条通知不重复堆：连着点几次"招一个人"会弹五条一样的，右边糊成一片。
+  // 已有同样文字时，把旧的那条换成新的（重新计时），而不是再加一条。
+  function removeToast(el) {
+    for (const timer of el.__toastTimers || []) clearTimeout(timer);
+    el.remove();
+  }
+
   function show(text, duration = 4000) {
+    const same = [...container.children].find((n) => n.textContent === text);
+    if (same) removeToast(same);
     const el = document.createElement('div');
     el.className = 'toast';
     el.textContent = text;
@@ -17,12 +26,8 @@ export function createToast(root) {
         timers.push(setTimeout(() => el.remove(), 500));
       }, duration),
     ];
-    while (container.children.length > 5) {
-      const old = container.firstChild;
-      for (const timer of old.__toastTimers || []) clearTimeout(timer);
-      old.remove();
-    }
     el.__toastTimers = timers;
+    while (container.children.length > 5) removeToast(container.firstChild);
   }
 
   return { show };

@@ -1187,7 +1187,8 @@
 .dispatch-need-level { color: var(--gold); font-size: 11px; letter-spacing: .08em; }
 .dispatch-need-name { font-weight: 600; }
 .dispatch-need-text { grid-column: 1 / -1; font-size: 12px; color: var(--text-dim); }
-.dispatch-more { padding: 2px 4px; font-size: 11px; color: var(--text-dim); text-shadow: 0 1px 2px rgba(0, 0, 0, .8); }
+/* "还有 N 处"那行原来只有文字阴影，压在浅色地面上几乎看不见；给它和上面几条标牌一样的深色底 */
+.dispatch-more { padding: 4px 10px; font-size: 11px; color: var(--text-dim); background: rgba(8, 12, 18, .86); border: 1px solid var(--border); border-left: 3px solid var(--gold-dim); }
 
 /* 指派小卡：没有待办时贴在左沿；有待办时贴在左下角 */
 #dispatch-panel {

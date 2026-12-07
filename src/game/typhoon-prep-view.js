@@ -6,6 +6,7 @@ import * as THREE from 'three';
 const HIGHLIGHT = 0xf3c873, DONE = 0x82eca9;
 const CAMP_BOX = { w: 46, h: 9, d: 30 };
 const MUSTER_POLE_HEIGHT = 30;   // 撤人集合点的立杆高度：比塔吊矮、比工棚高，远景里能认出来
+const BEACON_EXTRA = 16;         // 标杆比目标顶高出多少米
 
 // 塔吊：construction.js 里名字为 'tower-crane' 的组（带 userData.b / head / mast）。
 function findCranes(scene) {
@@ -78,25 +79,36 @@ export function createTyphoonPrepView(scene) {
     targets.push({ id, kind, proxy, glow, glowMat });
   }
 
+  // 每个目标顶上立一根金色标杆。抢险镜头拉得很远（几百米），只靠半透明方框的话，
+  // 塔吊和工棚在画面上只有几个像素，面板写着"金框罩着"但玩家找不到。
+  // 标杆比目标高出一截，远景里一眼能认出；点标杆或旗子也算点中；点完后一起变绿。
+  function addBeacon(t, topY) {
+    const poleMat = new THREE.MeshBasicMaterial({ color: HIGHLIGHT, toneMapped: false });
+    const h = topY + BEACON_EXTRA;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, h, 12), poleMat);
+    pole.position.set(t.proxy.position.x, h / 2, t.proxy.position.z);
+    const flag = new THREE.Mesh(new THREE.BoxGeometry(10, 6, 0.8), poleMat);
+    flag.position.set(t.proxy.position.x + 5.6, h - 3.6, t.proxy.position.z);
+    group.add(pole, flag);
+    // 点击盒从地面加高到标杆顶
+    const size = t.proxy.geometry.parameters;
+    t.proxy.scale.y = (h + 2) / size.height;
+    t.proxy.position.y = (h + 2) / 2;
+    (t.extras ||= []).push(poleMat);
+  }
+
   // 撤人集合点：除了一小圈地面的金色标记，再立一根高杆。空地上一眼看不出这里能点，
   // 面板上写的是"一根金色立柱"，之前只画了地面方框。
   function addMuster(id, x, z) {
     addTarget(id, 'muster', new THREE.Vector3(x, 4, z), [16, 8, 16], null);
     const t = targets[targets.length - 1];
-    const poleMat = new THREE.MeshBasicMaterial({ color: HIGHLIGHT, toneMapped: false });
-    // 抢险镜头拉得很远（几百米），立杆太细在画面上只有一两个像素：杆粗 2 米、旗子 10×6 米
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, MUSTER_POLE_HEIGHT, 12), poleMat);
-    pole.position.set(x, MUSTER_POLE_HEIGHT / 2, z);
-    const flag = new THREE.Mesh(new THREE.BoxGeometry(10, 6, 0.8), poleMat);
-    flag.position.set(x + 5.6, MUSTER_POLE_HEIGHT - 3.6, z);
-    const pad = new THREE.Mesh(new THREE.RingGeometry(5.2, 6.4, 40), poleMat);
+    addBeacon(t, MUSTER_POLE_HEIGHT - BEACON_EXTRA);
+    const padMat = new THREE.MeshBasicMaterial({ color: HIGHLIGHT, toneMapped: false });
+    const pad = new THREE.Mesh(new THREE.RingGeometry(5.2, 6.4, 40), padMat);
     pad.rotation.x = -Math.PI / 2;
     pad.position.set(x, 0.35, z);
-    group.add(pole, flag, pad);
-    // 点击盒加高到立柱顶：点立柱或旗子也算点中
-    t.proxy.scale.y = (MUSTER_POLE_HEIGHT + 2) / 8;
-    t.proxy.position.y = (MUSTER_POLE_HEIGHT + 2) / 2;
-    t.extras = [poleMat];
+    group.add(pad);
+    t.extras.push(padMat);
   }
 
   return {
@@ -109,11 +121,13 @@ export function createTyphoonPrepView(scene) {
       cranes.forEach((crane, i) => {
         const height = Math.max(20, crane.userData.head?.position?.y || 20);
         addTarget(`crane${i}`, 'crane', new THREE.Vector3(crane.position.x, height / 2, crane.position.z), [9, height + 6, 9]);
+        addBeacon(targets[targets.length - 1], height + 3);
       });
       camps.forEach((camp, i) => {
         // 点击盒按这一片板房的实际范围给，而不是固定尺寸
         const size = camp.box.getSize(new THREE.Vector3());
         addTarget(`camp${i}`, 'camp', new THREE.Vector3(camp.center.x, CAMP_BOX.h / 2, camp.center.z), [size.x, CAMP_BOX.h, size.z]);
+        addBeacon(targets[targets.length - 1], CAMP_BOX.h);
       });
       if (muster) addMuster('muster0', muster.x, muster.z);
       return targets.map((t) => ({ id: t.id, kind: t.kind }));

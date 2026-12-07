@@ -63,11 +63,12 @@ export function createInspectionView(scene) {
     ring.renderOrder = 7;
     root.add(ring);
     const poleMat = new THREE.MeshBasicMaterial({ color: ALERT, toneMapped: false });
-    const pole = new THREE.Mesh(new THREE.BoxGeometry(0.9, POLE_HEIGHT, 0.9), poleMat);
+    // 巡检镜头拉得很远、又常下雨：立柱太细在画面上只有一两个像素，加粗到 2 米、旗子 9×7 米
+    const pole = new THREE.Mesh(new THREE.BoxGeometry(2, POLE_HEIGHT, 2), poleMat);
     pole.position.set(x, POLE_HEIGHT / 2, z);
     root.add(pole);
-    const flag = new THREE.Mesh(new THREE.BoxGeometry(5, 5, 0.6), poleMat);
-    flag.position.set(x, POLE_HEIGHT - 2.5, z);
+    const flag = new THREE.Mesh(new THREE.BoxGeometry(9, 7, 0.8), poleMat);
+    flag.position.set(x, POLE_HEIGHT - 4, z);
     root.add(flag);
     // 点击盒跟着立柱一起加高：玩家点立柱或旗子也算找到
     proxy.scale.y = (POLE_HEIGHT + 4) / (size[1] + 2);
