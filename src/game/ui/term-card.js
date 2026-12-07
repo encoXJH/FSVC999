@@ -16,13 +16,20 @@ function el(tag, className, text) {
 
 const fill = (template, values) => template.replace(/\{(\w+)\}/g, (_, key) => values[key] ?? '');
 
-export function createTermCard(root, onChoice, { onClose, onTask = null, onWiring = null } = {}) {
+export function createTermCard(root, onChoice, { onClose, onTask = null, onWiring = null, onDefer = null, onExpand = null, onHidden = null } = {}) {
   let mask = null, kind = null;
   let wiring = null, pickedTool = null, taskArea = null, submitted = false;
+  let minimized = false;
+  let expandCurrent = null;   // 当前卡片"从小窗展开"的方法；没有卡片时为 null
 
   function hide() {
+    const had = !!mask;
     if (mask) { mask.remove(); mask = null; kind = null; }
     wiring = null; pickedTool = null; taskArea = null; submitted = false;
+    minimized = false;
+    expandCurrent = null;
+    // 主循环据此清掉"稍后选择"标记；卡片被别的流程关掉时，事件会按正常方式重新弹出。
+    if (had) onHidden?.();
   }
 
   function buildSide(event) {
@@ -224,6 +231,39 @@ export function createTermCard(root, onChoice, { onClose, onTask = null, onWirin
     }
 
     box.append(buildSide(event), body);
+
+    // "稍后选择"：卡片缩成画面右上角的小窗，遮罩不再拦截鼠标，游戏可以继续操作。
+    // 只有玩家能自己作答的普通节气卡提供；惊蛰短章的引导卡、寻迹线索卡、动手题和无人演示不提供。
+    const canDefer = !guided && event.kind !== 'trail' && !hasTask && event.taskInteractive !== false;
+    let chip = null;
+    const minimize = () => {
+      minimized = true;
+      mask.classList.add('minimized');
+      box.hidden = true;
+      if (chip) chip.hidden = false;
+      onDefer?.(event.id);
+    };
+    const expand = () => {
+      minimized = false;
+      mask.classList.remove('minimized');
+      box.hidden = false;
+      if (chip) chip.hidden = true;
+      onExpand?.();   // 展开后卡片重新挡住界面，游戏暂停到作答为止
+    };
+    expandCurrent = expand;
+    if (canDefer) {
+      const defer = el('button', 'term-defer', T.defer);
+      defer.type = 'button';
+      defer.addEventListener('click', minimize);
+      body.appendChild(defer);
+      chip = el('button', 'term-chip');
+      chip.type = 'button';
+      chip.hidden = true;
+      chip.append(el('span', 'term-chip-name', event.title || ''), el('span', 'term-chip-hint', T.deferHint));
+      chip.addEventListener('click', expand);
+      mask.appendChild(chip);
+    }
+
     mask.appendChild(box);
     root.appendChild(mask);
     if (guided || event.kind === 'trail') { box.tabIndex = -1; box.focus?.(); }
@@ -238,5 +278,14 @@ export function createTermCard(root, onChoice, { onClose, onTask = null, onWirin
     return true;
   }
 
-  return { show, hide, pickInScene, get kind() { return kind; }, get visible() { return !!mask; }, get taskActive() { return !!taskArea; } };
+  return {
+    show, hide, pickInScene,
+    // 从小窗展开（玩家点开，或主循环在必须拍板的决定排队时调用）
+    expand() { expandCurrent?.(); },
+    get kind() { return kind; },
+    get visible() { return !!mask; },
+    // 缩成小窗后不算"挡住界面"：遮罩不再拦截鼠标，游戏可以照常操作。
+    get minimized() { return !!mask && minimized; },
+    get taskActive() { return !!taskArea; },
+  };
 }

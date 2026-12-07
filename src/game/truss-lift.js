@@ -8,7 +8,7 @@
 import {
   TRUSS_SEGMENTS, TRUSS_TIME_LIMIT, TRUSS_FIELD, TRUSS_YARD, TRUSS_SLOT_Z0, TRUSS_SLOT_GAP, TRUSS_START_HEIGHT,
   TRUSS_WIND, TRUSS_SWAY, TRUSS_SPEED, TRUSS_LIFT_SPEED, TRUSS_MAX_HEIGHT, TRUSS_CLEAR_HEIGHT,
-  TRUSS_SNAP, TRUSS_SLOW, TRUSS_BUMP, TRUSS_RESULT,
+  TRUSS_SNAP, TRUSS_SLOW, TRUSS_BUMP, TRUSS_RESULT, TRUSS_LAND_HEIGHT,
 } from './data/config.js';
 
 export const slotOf = (index) => ({ x: 0, z: TRUSS_SLOT_Z0 + TRUSS_SLOT_GAP * index });
@@ -55,7 +55,7 @@ export function stepTrussLift(session, keys, dt) {
   if (Math.abs(h.z) > TRUSS_FIELD.z) { h.z = Math.sign(h.z) * TRUSS_FIELD.z; h.vz = -h.vz * 0.3; }
 
   const speed = Math.hypot(h.vx, h.vz);
-  const settled = speed < TRUSS_SLOW && h.y < 0.5;
+  const settled = speed < TRUSS_SLOW && h.y < TRUSS_LAND_HEIGHT;
 
   if (session.phase === 'pickup') {
     // 空钩回到料场并降下来：吊起下一段
@@ -100,6 +100,27 @@ function finish(session, events) {
   session.phase = 'done';
   session.result = trussResult(session);
   events.finished = true;
+}
+
+// 现在该做什么（给界面显示当前步骤用）：只读状态，不改任何东西。
+// 返回步骤的键，界面从 data/truss-lift-text.js 取对应句子。
+export function trussHint(session) {
+  if (session.phase === 'done') return null;
+  const h = session.hook;
+  const slow = Math.hypot(h.vx, h.vz) < TRUSS_SLOW;
+  const low = h.y < TRUSS_LAND_HEIGHT;
+  if (session.phase === 'pickup') {
+    if (Math.hypot(h.x - TRUSS_YARD.x, h.z - TRUSS_YARD.z) >= TRUSS_SNAP) return 'toYard';
+    return low ? 'waitStop' : 'lowerAtYard';
+  }
+  const target = slotOf(session.placed.length);
+  if (Math.hypot(h.x - target.x, h.z - target.z) >= TRUSS_SNAP) {
+    // 吊着构件、吊得低、又贴着已装好的段：先升起来再过
+    const near = session.placed.find((i) => Math.abs(h.z - slotOf(i).z) < TRUSS_BUMP && Math.abs(h.x) < 8);
+    return near !== undefined && h.y < TRUSS_CLEAR_HEIGHT ? 'liftOver' : 'toSlot';
+  }
+  if (!low) return 'lowerAtSlot';
+  return 'waitStop';
 }
 
 // 结果换算成原来 E18 的选项键：

@@ -281,7 +281,7 @@ export const DEMO_CHAPTERS = Object.freeze([
   { id: 'opening', name: '工地起步', day: 1, description: '从一片空地开始，给工地安排第一批施工队。' },
   { id: 'typhoon', name: '台风将至', day: 148, description: '台风预警响起。决定是否停工、给塔吊降臂。' },
   { id: 'gaokao', name: '高考请假', day: 451, description: '老陈想请假陪女儿高考。工期正紧，你怎么安排？' },
-  { id: 'truss', name: '体育馆网架', day: 464, description: '为体育馆选择钢网架施工方案，权衡工期和风险。' },
+  { id: 'truss', name: '体育馆网架', day: 357, description: '体育馆主体完工，屋顶要吊钢网架。亲手开吊车，把 6 段网架吊到落点上。' },
   { id: 'semester', name: '开学交付', day: 917, description: '学生就要进校，看看宿舍和食堂能否如期交付。' },
   { id: 'finale', name: '竣工验收', day: 921, description: '选择迎检方式，看校园交付后的结局。' },
 ]);

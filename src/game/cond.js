@@ -67,13 +67,18 @@ function resolveValue(state, path, derived = {}) {
 
   const parts = path.split('.');
 
-  // 特殊处理：pkg.Pxx.<phase> / pkg.Pxx.done / anyPkg.<phase>
+  // 特殊处理：pkg.Pxx.<phase> / pkg.Pxx.done / pkg.Pxx.<phase>.done / anyPkg.<phase>
   if (parts[0] === 'pkg' && parts.length >= 3) {
     const pkgId = parts[1];
     const phase = parts[2];
     const pkg = state.packages[pkgId];
     if (!pkg) return undefined;
     if (phase === 'done') return pkg.doneDay !== null;
+    // pkg.Pxx.<phase>.done：该阶段是否已完成（已过该阶段）。
+    // 原来这里只看前 3 段，".done" 被悄悄丢掉，条件变成"该阶段有一点进度"，
+    // E18 因此在体育馆主体刚开工时就弹出。
+    if (parts[3] === 'done') return phaseProgress(state, pkgId, phase) >= 1;
+    if (parts.length > 3) return undefined;
     // 阶段进度：当前处于该阶段时为 prog / wu，已过该阶段时为 1
     return phaseProgress(state, pkgId, phase);
   }

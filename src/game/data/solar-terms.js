@@ -45,6 +45,7 @@ export const TERM_CARD_TEXT = Object.freeze({
   okEffect: '顺着节气干活：全场工效 +{pct}%，持续 {days} 天',
   missEffect: '逆着节气干活：全场工效 −{pct}%，持续 {days} 天',
   answerLabel: '正确做法', explainLabel: '为什么', next: '继续施工', confirm: '就这么定',
+  defer: '稍后选择', deferHint: '点开继续作答',
   hou: '三候', saying: '谚语', folk: '民俗', termNo: '第 {no} / {total} 个节气', trailNo: '寻迹 · 线索 {no} / {total}',
   passive: '{name} · {hou}',
 });

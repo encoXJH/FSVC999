@@ -2,12 +2,22 @@
 // 规则与数值在 data/config.js；判定在 src/game/truss-lift.js；这里只有屏幕上的句子。
 export const TRUSS_LIFT_TEXT = Object.freeze({
   title: '网架吊装',
-  brief: '把 6 段网架从料场吊到屋顶的落点上。方向键移动吊钩，Q 升、E 降。吊着构件经过已装好的段时，升到 3 米以上再过。',
-  keys: '← → ↑ ↓ 移动 · Q 升 · E 降',
+  brief: '把 6 段网架从近处的料场吊到屋顶的金色落点上。',
+  keys: '← → ↑ ↓ 移动吊钩 · Q 升 · E 降',
   timeLeft: '剩 {s} 秒',
   progress: '已放稳 {placed}/{total}',
   bumps: '碰撞 {n} 次',
-  phase: Object.freeze({ pickup: '空钩：回料场，降下来吊下一段', place: '吊着：送到最远的空落点，降下来放稳' }),
+  // 当前这一步该做什么（规则层 trussHint 给出键，这里给句子和要按的键）
+  step: Object.freeze({
+    toYard: '按 ↓ 把吊钩移到料场（棕色垫板）上方',
+    lowerAtYard: '按 E 把吊钩降到料场上，吊起下一段',
+    toSlot: '按 ↑ 把构件送到最远的金色落点上方',
+    liftOver: '前面是已装好的段：先按 Q 升到 3 米以上再过去',
+    lowerAtSlot: '按 E 把构件降到落点上',
+    waitStop: '别动，等吊钩停稳',
+  }),
+  // 读数：吊钩离地高度和当前速度（放稳要求：离地低于 0.5 米、速度低于 1.2 米/秒）
+  readout: Object.freeze({ height: '吊钩离地 {h} 米', speed: '速度 {v} 米/秒', slow: '够慢', fast: '太快' }),
   // 结果：按换算出的原选项给一句话
   result: Object.freeze({
     A: '6 段全部稳稳放好，一次没碰。整体提升。',

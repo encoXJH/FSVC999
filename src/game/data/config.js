@@ -52,7 +52,7 @@ export const TYPHOON_PREP_WEIGHTS = Object.freeze({ crane: 1, camp: 1, muster: 1
 // T24 网架吊装：亲手开吊车把 6 段网架吊到位。规则在 src/game/truss-lift.js（纯函数，不读时钟）。
 export const TRUSS_SEGMENTS = 6;          // 要吊的段数
 export const TRUSS_TIME_LIMIT = 120;      // 限时（秒）
-export const TRUSS_FIELD = Object.freeze({ x: 28, z: 26 });   // 场地半宽、半深（米）
+export const TRUSS_FIELD = Object.freeze({ x: 28, z: 17 });   // 场地半宽、半深（米）：南北收在体育馆屋顶（半深 17.4 米）之内
 export const TRUSS_YARD = Object.freeze({ x: 0, z: 10 });     // 料场：空钩到这里降下才能吊起
 export const TRUSS_SLOT_Z0 = -12;         // 第一个落点（最远）的 z
 export const TRUSS_SLOT_GAP = 3;          // 相邻落点的间距
@@ -63,6 +63,7 @@ export const TRUSS_SPEED = 7;             // 吊钩移动速度（米/秒）
 export const TRUSS_LIFT_SPEED = 3.5;      // 升降速度（米/秒）
 export const TRUSS_MAX_HEIGHT = 10;       // 吊钩最高能升到几米
 export const TRUSS_CLEAR_HEIGHT = 3;      // 吊着构件升到这个高度以上，经过已装好的段不会碰
+export const TRUSS_LAND_HEIGHT = 0.5;     // 吊钩离地低于这个值才算落地（料场吊起、落点放稳都要落地）
 export const TRUSS_SNAP = 1.5;            // 落位容差（米）
 export const TRUSS_SLOW = 1.2;            // 放稳要求的速度上限（米/秒）
 export const TRUSS_BUMP = 1.5;            // 离已装好的段这么近（米）且吊得低，就算碰撞

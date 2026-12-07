@@ -653,6 +653,76 @@ test('选择题：选项不带答案，作答后在卡上显示顺时/逆时与�
   assert.equal(closed, 1);
 });
 
+test('稍后选择：卡片缩成小窗、不再挡住界面；点开可继续作答，答完正常结算', (t) => {
+  const { root } = installDom(t);
+  const state = createState(1);
+  state.day = 36;
+  enqueue(state, 'J_qingming');
+  const deferred = [];
+  let closed = 0;
+  const card = createTermCard(root, (id, key) => applyChoice(state, id, key), {
+    onClose: () => { closed++; },
+    onDefer: (id) => deferred.push(id),
+  });
+  card.show(getActiveEvent(state));
+  assert.equal(card.visible, true);
+  assert.equal(card.minimized, false);
+  const chip = root.querySelector('.term-chip');
+  assert.ok(chip, '有小窗按钮');
+  assert.equal(chip.hidden, true, '展开时小窗不显示');
+
+  // 点"稍后选择"：缩成小窗，事件仍然待答
+  root.querySelector('.term-defer').click();
+  assert.equal(card.visible, true, '卡片还在（小窗）');
+  assert.equal(card.minimized, true);
+  assert.equal(chip.hidden, false, '小窗显示出来');
+  assert.equal(chip.querySelector('.term-chip-name').textContent, '清明');
+  assert.deepEqual(deferred, ['J_qingming'], '通知主循环');
+  assert.equal(state.events.active, 'J_qingming', '事件保持待答');
+  assert.equal(root.querySelector('#term-mask').classList.contains('minimized'), true);
+
+  // 点小窗：恢复成完整卡片
+  chip.click();
+  assert.equal(card.minimized, false);
+  assert.equal(chip.hidden, true);
+
+  // 再缩小一次，然后直接从小窗展开后作答：照常结算
+  root.querySelector('.term-defer').click();
+  assert.equal(card.minimized, true);
+  // 主循环在必须拍板的决定排队时也会调用 expand()（不能被稍后选择的卡压住）
+  card.expand();
+  assert.equal(card.minimized, false);
+  assert.equal(chip.hidden, true);
+  root.querySelectorAll('.term-option').find((button) => button.textContent.includes('截水沟')).click();
+  assert.equal(root.querySelector('.term-verdict').textContent, '顺时');
+  assert.equal(state.terms.correct, 1);
+  assert.equal(card.visible, true, '讲解期间仍然显示');
+  root.querySelector('.term-next').click();
+  assert.equal(card.visible, false);
+  assert.equal(card.minimized, false);
+  assert.equal(closed, 1);
+});
+
+test('稍后选择：动手题、寻迹线索卡和引导卡不提供', (t) => {
+  const { root } = installDom(t);
+  const state = createState(1);
+  state.day = 6;
+  enqueue(state, 'J_jingzhe');
+  const card = createTermCard(root, (id, key) => applyChoice(state, id, key), { onTask: (id, wiring) => applyTask(state, id, wiring) });
+  card.show(getActiveEvent(state));
+  assert.equal(root.querySelector('.term-defer'), null, '动手题没有稍后选择');
+  assert.equal(root.querySelector('.term-chip'), null);
+  card.hide();
+
+  const guided = { ...getActiveEvent(createState(1, '测试')), echoGuided: true };
+  const guidedState = createState(1, '测试');
+  guidedState.day = 6;
+  enqueue(guidedState, 'J_jingzhe');
+  const guideCard = createTermCard(root, (id, key) => applyChoice(guidedState, id, key), { onTask: (id, wiring) => applyTask(guidedState, id, wiring) });
+  guideCard.show({ ...getActiveEvent(guidedState), echoGuided: true });
+  assert.equal(root.querySelector('.term-defer'), null, '引导卡没有稍后选择');
+});
+
 // 接线：先点器材再点端子；面板把接线交给规则层，接对了才是顺时。
 function wire(root, pairs) {
   const tools = root.querySelectorAll('.term-task-tool');

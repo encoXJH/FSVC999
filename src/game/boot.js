@@ -54,7 +54,7 @@ import { createJudgeBar, showJudgeResult } from './ui/judge-chapter.js';
 import { recordFrame, recordMark, timelapseDuration, frameAt } from './timelapse.js';
 import { TIMELAPSE_TEXT } from './data/timelapse-text.js';
 import { readJudgeBoard, writeJudgeBoard } from './save.js';
-import { TRUSS_FIELD, TRUSS_YARD } from './data/config.js';
+import { TRUSS_YARD } from './data/config.js';
 import { TYPHOON_PREP_SECONDS } from './data/config.js';
 import { allocate } from './alloc.js';
 import { nextDispatchReminder } from './dispatch-reminders.js';
@@ -687,7 +687,7 @@ async function startGame() {
       return;
     }
     if (echoTrial) return;
-    if (homeVisible || endingStarted || state.events.active || modal.visible || camFly.flying) return;
+    if (homeVisible || endingStarted || (state.events.active && !deferred()) || modal.visible || camFly.flying) return;
     if (inspectTrailAt(e.clientX, e.clientY)) return;
     const hit = picker.lastHit;
     if (!hit || !hit.pkg) return;
@@ -882,7 +882,7 @@ async function startGame() {
   hudMain.before(dispatchReminder.el);
 
   function updateDispatchReminder() {
-    const reminder = !chapterTrial && !stewardOn(state) && !modal.visible && !siteGuidance.classList.contains('show')
+    const reminder = !chapterTrial && !stewardOn(state) && !modal.visible && !(state.events.active && !deferred()) && !siteGuidance.classList.contains('show')
       ? nextDispatchReminder(state) : null;
     dispatchReminder.update(reminder);
     metricsPanel.setGuide(reminder?.trade ?? null);
@@ -903,6 +903,7 @@ async function startGame() {
   function chooseEvent(eventId, key, speech = '') {
     const r = applyChoice(state, eventId, key, speech);
     if (r.ok) {
+      if (eventId === deferredEventId) deferredEventId = null;
       audio.stopSpeech('event');
       // 弹出角色回话
       if (r.reply) radio.addLine(r.reply.npc, r.reply.text, { typewriter: true });
@@ -1004,7 +1005,10 @@ async function startGame() {
     dispatchPanel.setVisible(false);
     document.querySelector('#debug-panel')?.style.setProperty('display', 'none');
     cameraRig.pan?.setKeyboardEnabled(false);   // 方向键归吊钩
-    camFly.flyTo(trussView.center, TRUSS_FIELD.z * 2.4, 0.9);
+    // 镜头固定到屋顶正南侧上方俯视（不沿当前方位角）：这样画面里 ↑↓←→ 和吊钩的移动方向一致。
+    // 玩法期间不让玩家转动镜头，否则方向键和画面又对不上。
+    camFly.flyTo(trussView.center, 60, 0.9, trussView.cameraFrom);
+    cameraRig.controls.enabled = false;
     radio.addLine('li', TRUSS_LIFT_TEXT.brief, { typewriter: true });
     pauseForHandsOn();
   }
@@ -1018,6 +1022,7 @@ async function startGame() {
     const original = core.scene.getObjectByName('gym-truss');
     if (original) original.visible = true;
     cameraRig.pan?.setKeyboardEnabled(true);
+    cameraRig.controls.enabled = true;   // 玩法期间镜头是锁住的，结束后放开
     dispatchPanel.setVisible(true);
     document.querySelector('#debug-panel')?.style.removeProperty('display');
     // 调试接口可能已经结算过（事件不再是 E18）：不重复结算
@@ -1102,8 +1107,13 @@ async function startGame() {
 
   // 剧本事件用原弹窗，节气卡和寻迹线索用节气卡；对外仍是一个 modal
   const eventModal = createModal(gameUi, chooseEvent);
+  // 玩家在节气卡上点了"稍后选择"：事件保持待答，但卡片缩成小窗、不再挡住界面。
+  let deferredEventId = null;
   const termCard = createTermCard(gameUi, chooseEvent, {
     onTask: chooseTask,
+    onDefer(id) { deferredEventId = id; },
+    onExpand() { deferredEventId = null; },
+    onHidden() { deferredEventId = null; },
     onWiring(wiring, picked, submitted, judged) {
       if (!taskOpen) return;
       echoView.setWiring(wiring, submitted ? judged.faults.map((fault) => fault.tool) : null);
@@ -1160,7 +1170,7 @@ async function startGame() {
     return true;
   }
   canvas.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' || homeVisible || endingStarted || state.events.active || modal.visible || camFly.flying) return;
+    if (e.key !== 'Enter' || homeVisible || endingStarted || (state.events.active && !deferred()) || modal.visible || camFly.flying) return;
     const rect = canvas.getBoundingClientRect();
     if (inspectTrailAt(rect.left + rect.width / 2, rect.top + rect.height / 2)) e.preventDefault();
   });
@@ -1307,9 +1317,12 @@ async function startGame() {
   }
   const modal = {
     show(event) { (event.kind ? termCard : eventModal).show(event); },
-    hide() { eventModal.hide(); termCard.hide(); consequenceCard.hide(); closeTask(); },
-    get visible() { return eventModal.visible || termCard.visible || almanac.visible || consequenceCard.visible || trailCard.visible || consequenceQueue.length > 0; },
+    hide() { deferredEventId = null; eventModal.hide(); termCard.hide(); consequenceCard.hide(); closeTask(); },
+    // 缩成小窗的节气卡不算遮挡：遮罩不再拦截鼠标，游戏可以照常操作。
+    get visible() { return eventModal.visible || (termCard.visible && !termCard.minimized) || almanac.visible || consequenceCard.visible || trailCard.visible || consequenceQueue.length > 0; },
   };
+  // 事件仍在待答、但玩家选了稍后作答：推进、点楼、寻迹都放行；别的待处理事件继续排队。
+  const deferred = () => deferredEventId !== null && state.events.active === deferredEventId;
   function updateSceneFocus() {
     if (echoTrial || demoMode) return;
     const active = state.events.active;
@@ -1921,12 +1934,19 @@ async function startGame() {
       const events = stepTrussLift(trussSession, trussKeys, Math.min(dt, 0.1));
       trussView.sync(trussSession);
       trussPanel.update();
+      // 镜头锁定：飞到位后 flyTo 会把镜头控制重新打开，所以每帧再关一次。
+      // 玩家转动镜头的话，方向键和画面方向就对不上了。
+      if (!camFly.flying) cameraRig.controls.enabled = false;
       if (events.bumped) audio.play('sfx_alarm.mp3', 'sfx', 0.6);
       if (events.finished) trussPanel.finish();
     }
 
     // 先展示待处理事件，再决定是否推进；活跃事件本身比弹窗可见性更权威。
-    if (state.events.active && !modal.visible && echoScenePrimed) {
+    // 玩家选了"稍后选择"的节气卡已经缩成小窗，不再重复弹出。
+    // 但它不能压住必须按时拍板的决定：台风、春节排班一旦进了队列，就把卡片弹回来，
+    // 否则玩家会错过防台决策，台风过境时按"没防"结算。
+    if (deferred() && state.events.queue?.some(isManagerDecision)) termCard.expand();
+    if (state.events.active && !modal.visible && !deferred() && echoScenePrimed) {
       const ev = getActiveEvent(state);
       if (ev) {
         const scenePkg = eventScenePackage(ev);
@@ -1967,10 +1987,12 @@ async function startGame() {
     if (taskOpen && !termCard.visible) closeTask();
 
     // 按速度档推进 stepDay（累加器处理小数天，一帧最多 3 天）
-    if (speed > 0 && state.phase === 'play' && !state.events.active && !modal.visible) {
+    // 稍后选择的节气卡不挡住推进；其它待处理事件照常排队，等这张卡答完再弹出。
+    const blocking = state.events.active && !deferred();
+    if (speed > 0 && state.phase === 'play' && !blocking && !modal.visible) {
       acc += dt * SPEEDS[speed];
       let steps = 0;
-      while (acc >= 1 && steps < 3 && !endingReady() && state.phase === 'play' && !state.events.active && !consequenceQueue.length && !(echoTrial && echoTrialFinished(state))) {
+      while (acc >= 1 && steps < 3 && !endingReady() && state.phase === 'play' && !blocking && !consequenceQueue.length && !(echoTrial && echoTrialFinished(state))) {
         const stewardDone = stewardTick(state);
         if (stewardDone.length) radio.addLine('li', STEWARD_TEXT.report.replace('{list}', stewardDone.join('；')));
         const outputs = stepDay(state);
@@ -2116,7 +2138,7 @@ async function startGame() {
       metricsPanel.update();
       updateSiteGuidance();
       updateDispatchReminder();
-      objectives?.update(modal.visible || !!state.events.active || settingsPanel.visible);
+      objectives?.update(modal.visible || (!!state.events.active && !deferred()) || settingsPanel.visible);
       syncHudTopHeight();
       syncUiState();
       judgeBar?.update();
