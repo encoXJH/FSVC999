@@ -1378,3 +1378,25 @@
   #hud-main[data-packages="open"] #hud-packages { z-index: 3; }
   #hud-main[data-metrics="open"] #hud-right { z-index: 3; }
 }
+
+/* 宽屏（>= 1280px）：现场目标条和调度提醒浮在画面上方，不再占一整行。
+   它们原来是占整行的横条，出现时把主区域（两个侧栏）整体往下顶，侧栏上方空出一条。
+   改成浮层后侧栏从顶栏一直铺到对讲栏；两条提示仍在画面顶部居中：目标条在第一行，调度提醒在它下面一行。
+   1280px 以下保持原来的整行排布（窄屏布局是按那个排的）。
+   顶栏高度随内容变（1280 宽时混凝土条换行，顶栏 50 或 71 像素），实际高度由 boot.js 写进 --hud-top-h。 */
+@media (min-width: 1280px) {
+  .site-objectives {
+    position: absolute; top: calc(var(--hud-top-h, 50px) + 4px); left: 50%; transform: translateX(-50%);
+    margin: 0; width: min(414px, calc(100vw - 560px));
+  }
+  #dispatch-reminder {
+    position: absolute; top: calc(var(--hud-top-h, 50px) + 43px); left: 50%; transform: translateX(-50%);
+    width: min(640px, calc(100vw - 560px)); box-sizing: border-box;
+    border: 1px solid var(--border); border-radius: 3px;
+  }
+  /* 楼栋提示在主区域内（主区域从顶栏下面开始）：目标条和调度提醒浮在上面时，它要让到它们下面。
+     目标条 35px 高（4px 间距），提醒条约 40px 高。 */
+  #game-ui.st-objectives #command-badge { top: 47px; }
+  #game-ui.st-reminder #command-badge { top: 88px; }
+  #game-ui.st-objectives.st-reminder #command-badge { top: 91px; }
+}

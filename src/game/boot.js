@@ -665,13 +665,20 @@ async function startGame() {
         inspectionView.markFound(hit.id);
         inspectionPanel.found(hit.kind);
         audio.play('sfx_type.mp3', 'sfx', 1);
+        // 6 处全部找到就出结果，不让玩家干等倒计时走完
+        if (inspectionSession.found.length >= inspectionSession.targets.length) inspectionPanel.finish();
       }
       return;
     }
     // 台风抢险进行中：点塔吊、工棚、集合点
     if (prepSession && !prepPanel.finished) {
       const hit = prepView.pick(e.clientX, e.clientY, canvas.getBoundingClientRect(), core.camera);
-      if (hit && handleTarget(prepSession, hit.id)) { prepView.markDone(hit.id); prepPanel.handled(); }
+      if (hit && handleTarget(prepSession, hit.id)) {
+        prepView.markDone(hit.id);
+        prepPanel.handled();
+        // 三样都点完就出结果，不让玩家干等倒计时走完
+        if (prepSession.done.length >= prepSession.targets.length) prepPanel.finish();
+      }
       return;
     }
     // 接线题进行中：点三维配电箱上的器材或端子，与点面板按钮等效。
@@ -725,6 +732,19 @@ async function startGame() {
   hudScene.id = 'hud-scene';
   hudMain.append(hudScene, commandBadge);
   gameUi.appendChild(hudMain);
+
+  // 宽屏上现场目标条和调度提醒浮在顶栏下面（见 game.css 末尾），要按顶栏的实际高度定位：
+  // 顶栏高度随内容变（1280 宽时混凝土条换行会变高），写死数值会在换行时压到顶栏上。
+  // 顶栏在下面才创建（createHud），所以每次都现取元素，不能在创建前缓存。
+  let lastHudTopH = -1;
+  function syncHudTopHeight() {
+    const top = document.getElementById('hud-top');
+    const h = top ? Math.round(top.getBoundingClientRect().height) : 0;
+    if (h === lastHudTopH || h <= 0) return;
+    lastHudTopH = h;
+    gameUi.style.setProperty('--hud-top-h', `${h}px`);
+  }
+  window.addEventListener('resize', syncHudTopHeight);
 
   const toast = createToast(gameUi);
   let speed = echoTrial ? ECHO_TRIAL.speed : demoMode ? 3 : 1;
@@ -780,7 +800,7 @@ async function startGame() {
   // 界面状态类：样式规则靠这些类决定各提示的位置和显隐。
   // 不用 :has() 选择器——它作用于整个界面根节点，界面里任何一处 DOM 变化都会让浏览器
   // 重新检查整棵树，实测造成 0.8–2.3 秒的卡顿。这里每 0.1 秒同步一次，只在变化时改类名。
-  const uiStateNames = ['st-almanac', 'st-objectives', 'st-overlay', 'st-judge', 'st-guidance', 'st-metrics', 'st-packages', 'st-handson', 'st-todo'];
+  const uiStateNames = ['st-almanac', 'st-objectives', 'st-overlay', 'st-judge', 'st-guidance', 'st-metrics', 'st-packages', 'st-handson', 'st-todo', 'st-reminder'];
   const uiState = { current: '' };
   function syncUiState() {
     const flags = {
@@ -793,6 +813,7 @@ async function startGame() {
       'st-packages': hudMain.dataset.packages === 'open',
       'st-handson': !!document.querySelector('#typhoon-prep:not([hidden]), #truss-lift:not([hidden]), #inspection:not([hidden])'),
       'st-todo': (() => { const n = document.querySelector('#dispatch-todo'); return !!n && !n.hidden; })(),
+      'st-reminder': !!dispatchReminder && !dispatchReminder.el.hidden,
     };
     const next = uiStateNames.filter((name) => flags[name]).join(' ');
     if (next === uiState.current) return;
@@ -922,7 +943,7 @@ async function startGame() {
   const TYPHOON_PREP_OPTION = Object.freeze({ full: 'A', partial: 'B', none: 'C' });   // 三档对应的原选项键
   const prepView = createTyphoonPrepView(core.scene);
   const prepPanel = createTyphoonPrepPanel(gameUi, { onFinish: () => finishTyphoonPrep() });
-  let prepSession = null, prepEndsAt = 0;
+  let prepSession = null, prepLeftMs = 0;   // 剩余毫秒，按帧时间递减
   function startTyphoonPrepFor(eventId) {
     if (prepSession) return;   // 同一场台风只启动一次
     const { cranes, camps } = scanTyphoonTargets(core.scene);
@@ -930,7 +951,7 @@ async function startGame() {
     // 第二次台风时教学楼已经建成，集合点被埋在楼里看不到。
     const targets = prepView.start({ cranes, camps, muster: { x: 0, z: 210 } });
     prepSession = startTyphoonPrep(targets);
-    prepEndsAt = performance.now() + TYPHOON_PREP_SECONDS * 1000;
+    prepLeftMs = TYPHOON_PREP_SECONDS * 1000;
     prepPanel.start(prepSession, TYPHOON_PREP_SECONDS);
     // 抢险时把会挡住目标的界面收起来：调度面板、调试面板
     dispatchPanel.setVisible(false);
@@ -1028,13 +1049,13 @@ async function startGame() {
   // 找到几处换算成原 E15 的选项键结算，安全值、费用、记忆都沿用原事件。无人演示和调试快进仍按选项键作答。
   const inspectionView = createInspectionView(core.scene);
   const inspectionPanel = createInspectionPanel(gameUi, { onFinish: (key) => finishInspection(key) });
-  let inspectionSession = null, inspectionEndsAt = 0;
+  let inspectionSession = null, inspectionLeftMs = 0;   // 剩余毫秒，按帧时间递减
   function startInspectionFor() {
     if (inspectionSession) return;
     const { camps } = scanTyphoonTargets(core.scene);
     const targets = inspectionView.start(siteDay(state), camps);
     inspectionSession = startInspection(targets);
-    inspectionEndsAt = performance.now() + INSPECTION_SECONDS * 1000;
+    inspectionLeftMs = INSPECTION_SECONDS * 1000;
     inspectionPanel.start(inspectionSession, INSPECTION_SECONDS);
     dispatchPanel.setVisible(false);
     document.querySelector('#debug-panel')?.style.setProperty('display', 'none');
@@ -1885,14 +1906,14 @@ async function startGame() {
     // 限时玩法按"实际在玩的帧时间"计时（和吊装一样用 dt），不用墙上时钟：
     // 切到别的标签页再回来时，墙上时钟已经走完，玩法会直接判负。
     if (prepSession && !prepPanel.finished) {
-      prepEndsAt -= dt * 1000;
-      const left = prepEndsAt / 1000;
+      prepLeftMs -= dt * 1000;
+      const left = prepLeftMs / 1000;
       prepPanel.tick(left);
       if (left <= 0) prepPanel.finish();
     }
     if (inspectionSession && !inspectionPanel.finished) {
-      inspectionEndsAt -= dt * 1000;
-      const left = inspectionEndsAt / 1000;
+      inspectionLeftMs -= dt * 1000;
+      const left = inspectionLeftMs / 1000;
       inspectionPanel.tick(left);
       if (left <= 0) inspectionPanel.finish();
     }
@@ -2096,6 +2117,7 @@ async function startGame() {
       updateSiteGuidance();
       updateDispatchReminder();
       objectives?.update(modal.visible || !!state.events.active || settingsPanel.visible);
+      syncHudTopHeight();
       syncUiState();
       judgeBar?.update();
       debugPanel?.update(fps, assignments);

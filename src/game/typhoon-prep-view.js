@@ -5,6 +5,7 @@ import * as THREE from 'three';
 
 const HIGHLIGHT = 0xf3c873, DONE = 0x82eca9;
 const CAMP_BOX = { w: 46, h: 9, d: 30 };
+const MUSTER_POLE_HEIGHT = 30;   // 撤人集合点的立杆高度：比塔吊矮、比工棚高，远景里能认出来
 
 // 塔吊：construction.js 里名字为 'tower-crane' 的组（带 userData.b / head / mast）。
 function findCranes(scene) {
@@ -77,6 +78,27 @@ export function createTyphoonPrepView(scene) {
     targets.push({ id, kind, proxy, glow, glowMat });
   }
 
+  // 撤人集合点：除了一小圈地面的金色标记，再立一根高杆。空地上一眼看不出这里能点，
+  // 面板上写的是"一根金色立柱"，之前只画了地面方框。
+  function addMuster(id, x, z) {
+    addTarget(id, 'muster', new THREE.Vector3(x, 4, z), [16, 8, 16], null);
+    const t = targets[targets.length - 1];
+    const poleMat = new THREE.MeshBasicMaterial({ color: HIGHLIGHT, toneMapped: false });
+    // 抢险镜头拉得很远（几百米），立杆太细在画面上只有一两个像素：杆粗 2 米、旗子 10×6 米
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, MUSTER_POLE_HEIGHT, 12), poleMat);
+    pole.position.set(x, MUSTER_POLE_HEIGHT / 2, z);
+    const flag = new THREE.Mesh(new THREE.BoxGeometry(10, 6, 0.8), poleMat);
+    flag.position.set(x + 5.6, MUSTER_POLE_HEIGHT - 3.6, z);
+    const pad = new THREE.Mesh(new THREE.RingGeometry(5.2, 6.4, 40), poleMat);
+    pad.rotation.x = -Math.PI / 2;
+    pad.position.set(x, 0.35, z);
+    group.add(pole, flag, pad);
+    // 点击盒加高到立柱顶：点立柱或旗子也算点中
+    t.proxy.scale.y = (MUSTER_POLE_HEIGHT + 2) / 8;
+    t.proxy.position.y = (MUSTER_POLE_HEIGHT + 2) / 2;
+    t.extras = [poleMat];
+  }
+
   return {
     group,
     // 开始：按当前场景里实际有的东西列出目标。返回规则层要的目标清单 [{ id, kind }]。
@@ -93,13 +115,15 @@ export function createTyphoonPrepView(scene) {
         const size = camp.box.getSize(new THREE.Vector3());
         addTarget(`camp${i}`, 'camp', new THREE.Vector3(camp.center.x, CAMP_BOX.h / 2, camp.center.z), [size.x, CAMP_BOX.h, size.z]);
       });
-      if (muster) addTarget('muster0', 'muster', new THREE.Vector3(muster.x, 4, muster.z), [16, 8, 16]);
+      if (muster) addMuster('muster0', muster.x, muster.z);
       return targets.map((t) => ({ id: t.id, kind: t.kind }));
     },
     // 把处理过的目标改成绿色
     markDone(id) {
       const t = targets.find((item) => item.id === String(id));
-      if (t) t.glowMat.color.setHex(DONE);
+      if (!t) return;
+      t.glowMat.color.setHex(DONE);
+      for (const mat of t.extras || []) mat.color.setHex(DONE);
     },
     // 镜头要看的范围：所有目标的包围盒中心
     center() {
