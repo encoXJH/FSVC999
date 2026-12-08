@@ -397,13 +397,37 @@ export function createAudio(settings) {
     else void updateMusic();
   }, { once: true });
 
+  // 限时动手玩法里的机械运转声：按 level 淡入淡出（0 停），玩法结束时调用者传 0。
+  // 调用方每帧都会调，所以这里只在音量变化时动音频图；音频解码是异步的，
+  // 解码完要按"此刻最新的目标音量"启动，否则每帧的 0 会把它压在静音上（setAmbient 就有这个问题）。
+  const motors = new Map();
+  function motor(key, level) {
+    if (!ctx) return;
+    const state = motors.get(key) || { level: -1, token: null, loading: false };
+    motors.set(key, state);
+    if (state.level === level) return;
+    state.level = level;
+    // 场景切换会清空环境节点：手里的 token 已经停了，当作没启动过，否则下一局电机声是哑的
+    if (state.token && ambientNodes.get(key) !== state.token) { state.token = null; state.loading = false; }
+    if (state.token?.gain) { state.token.gain.gain.setTargetAtTime(level, ctx.currentTime, 0.12); return; }
+    if (level <= 0 || state.loading) return;
+    state.loading = true;
+    void startLoop(key, 'ambience', ambientNodes, 0).then((token) => {
+      state.loading = false;
+      state.token = token;
+      // 加载期间目标音量可能又变了（玩家松手了）：按最新的来
+      if (token?.gain && ambientNodes.get(key) === token) token.gain.gain.setTargetAtTime(state.level, ctx.currentTime, 0.12);
+    });
+  }
+
   return {
-    play, update, setScene, setViewerWeather, speak, stopSpeech, setFilmActive, applySettings,
+    play, update, setScene, setViewerWeather, speak, stopSpeech, setFilmActive, applySettings, motor,
     getDebug() {
       return {
         unlocked: !!ctx, state: ctx?.state || 'uninitialized', desiredMusic, currentMusic,
         musicNodes: musicNodes.size, ambientNodes: ambientNodes.size, effectNodes: effectNodes.size,
         music: [...musicNodes].map((node) => node.key), ambient: [...ambientNodes.keys()],
+        motors: [...motors.entries()].map(([key, state]) => ({ key, level: state.level, gain: state.token?.gain?.gain?.value ?? null })),
         loaded: [...buffers.keys()], warnCount, speech: lastSpeech, speechActive: activeSpeech?.channel ?? null, speechPending: speechQueue.length,
         speechSourceActive: !!speechSource, speechUtteranceActive: !!activeUtterance,
         gains: ctx ? { master: master.gain.value, music: buses.music.gain.value, sfx: buses.sfx.gain.value, voice: buses.voice.gain.value } : null,

@@ -21,6 +21,17 @@ export const TRUSS_LIFT_TEXT = Object.freeze({
   }),
   // 读数：吊钩离地高度和当前速度（放稳要求：离地低于 0.5 米、速度低于 1.2 米/秒）
   readout: Object.freeze({ height: '吊钩离地 {h} 米', speed: '速度 {v} 米/秒', slow: '够慢', fast: '太快' }),
+  // 对准读数：离目标多远、偏在哪边、风往哪吹（箭头按当前画面朝向，镜头转了会跟着变）
+  aim: Object.freeze({
+    title: '对准',
+    far: '离目标 {d} 米',
+    near: '已进入范围',
+    offset: '偏{side} {d} 米',
+    sides: Object.freeze({ left: '左', right: '右', far: '远', near: '近' }),
+    wind: '风 {level}',
+    windLevels: Object.freeze({ calm: '微风', breeze: '有风', strong: '风大' }),
+    windPush: '风正往{side}推',
+  }),
   // 结果：按换算出的原选项给一句话
   result: Object.freeze({
     A: '6 段全部稳稳放好，一次没碰。整体提升。',

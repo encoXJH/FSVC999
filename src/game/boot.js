@@ -1039,6 +1039,7 @@ async function startGame() {
     trussSession = null;
     trussView.hide();
     trussPanel.hide();
+    audio.motor('amb_truss_motor.mp3', 0);   // 玩法结束：卷扬机声停掉
     const original = core.scene.getObjectByName('gym-truss');
     if (original) original.visible = true;
     cameraRig.pan?.setKeyboardEnabled(true);   // 方向键还给相机
@@ -1953,8 +1954,15 @@ async function startGame() {
     if (trussSession && !trussPanel.finished) {
       const events = stepTrussLift(trussSession, trussKeysForCamera(), Math.min(dt, 0.1));
       trussView.sync(trussSession);
-      trussPanel.update();
-      if (events.bumped) audio.play('sfx_alarm.mp3', 'sfx', 0.6);
+      // 面板的"偏左/偏右/偏远/偏近"按当前画面朝向显示，镜头转了读数也跟着变
+      trussPanel.update(trussFwd.lengthSq() > 1e-6 ? { fx: trussFwd.x, fz: trussFwd.z, rx: trussRight.x, rz: trussRight.z } : null);
+      // 现场声：吊起、放稳、碰撞各一声（原创合成，见 scripts/make-audio.mjs）
+      if (events.picked) audio.play('sfx_truss_hoist.mp3', 'sfx', 0.8);
+      if (events.placed) audio.play('sfx_truss_place.mp3', 'sfx', 0.9);
+      if (events.bumped) audio.play('sfx_truss_clang.mp3', 'sfx', 0.9);
+      // 卷扬机运转声：按住方向键或升降键时响，松开就停
+      const moving = trussKeys.left || trussKeys.right || trussKeys.up || trussKeys.down || trussKeys.lift || trussKeys.lower;
+      audio.motor('amb_truss_motor.mp3', moving ? 0.5 : 0);
       if (events.finished) trussPanel.finish();
     }
 

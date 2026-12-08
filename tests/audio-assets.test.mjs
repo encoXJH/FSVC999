@@ -2,10 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
 
-test('17 个原创音频全部登记且真实存在', async () => {
+test('21 个原创音频全部登记且真实存在', async () => {
   const manifest = JSON.parse(await readFile('assets/game/manifest.json', 'utf8'));
-  assert.equal(manifest.audio.length, 17);
-  assert.equal(new Set(manifest.audio).size, 17);
+  assert.equal(manifest.audio.length, 21);
+  assert.equal(new Set(manifest.audio).size, 21);
   let total = 0;
   for (const key of manifest.audio) {
     assert.match(key, /\.mp3$/);

@@ -127,6 +127,21 @@ export function trussHint(session) {
   return 'waitStop';
 }
 
+// 对准读数（给界面显示用）：只读状态，不改任何东西。
+// 玩家最需要知道的是"离目标还有多远、偏在哪边、风往哪吹"——没有这些数，吊钩自己漂的时候会觉得是操作不灵。
+// dx/dz 是从吊钩指向目标的偏移（规则层 x 向右、z 向前）；dist 是水平距离；inRange 表示已在放稳/吊起的范围内。
+export function trussAim(session) {
+  const h = session.hook;
+  const target = session.phase === 'pickup' ? TRUSS_YARD : slotOf(session.placed.length);
+  const dx = target.x - h.x, dz = target.z - h.z;
+  // 此刻的风摆加速度（和 stepTrussLift 里的公式一致）
+  const gust = Math.sin(session.elapsed * 1.3) * TRUSS_WIND * session.wind;
+  return {
+    dx, dz, dist: Math.hypot(dx, dz), inRange: Math.hypot(dx, dz) < TRUSS_SNAP,
+    gust, wind: session.wind, speed: Math.hypot(h.vx, h.vz),
+  };
+}
+
 // 结果换算成原来 E18 的选项键：
 //   全部放稳且没有碰撞 → 整体提升（A）；全部放稳但有碰撞 → 分块吊装（C）；没放满 → 高空散装（B）
 export function trussResult(session) {

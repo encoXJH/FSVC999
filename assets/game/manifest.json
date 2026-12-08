@@ -18,6 +18,10 @@
     "sfx_event.mp3",
     "sfx_pkg_done.mp3",
     "sfx_milestone.mp3",
-    "sfx_alarm.mp3"
+    "sfx_alarm.mp3",
+    "sfx_truss_hoist.mp3",
+    "sfx_truss_place.mp3",
+    "sfx_truss_clang.mp3",
+    "amb_truss_motor.mp3"
   ]
 }

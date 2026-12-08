@@ -287,6 +287,10 @@ slow 72 bpm, heartfelt, documentary ending song, building to an emotional final 
 | `assets/game/audio/sfx_pkg_done.mp3` | 音效 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 工程包完工，1.8 秒 |
 | `assets/game/audio/sfx_milestone.mp3` | 音效 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 里程碑，3 秒 |
 | `assets/game/audio/sfx_alarm.mp3` | 音效 | Freesound | MichaelAtOz | CC0 | https://freesound.org/people/MichaelAtOz/sounds/427961/ | AlerTwo；切掉 120 Hz 以下、补 0.25 秒静音、提升 9.2 dB，2026-12-04 下载（页面标注 CC0，未取得作者书面确认） |
+| `assets/game/audio/sfx_truss_hoist.mp3` | 音效 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 网架吊装：吊钩咬合吊起一段，0.7 秒 |
+| `assets/game/audio/sfx_truss_place.mp3` | 音效 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 网架吊装：构件落在支座上，0.9 秒 |
+| `assets/game/audio/sfx_truss_clang.mp3` | 音效 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 网架吊装：钢构件相撞，0.8 秒；现场声，不是通知音 |
+| `assets/game/audio/amb_truss_motor.mp3` | 环境音 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 网架吊装：卷扬机运转，按住按键时响，2 秒，可循环 |
 | `assets/game/video/home.mp4` | 主页视频 | 用户提供 `final_v2.mp4`，项目内 ffmpeg 压缩 | 用户 | 用户提供素材，正式发布前确认授权 | — | 127 秒，1920×1080，60fps，目标 4Mbps，H.264 + AAC，56.6MB |
 | `assets/game/tts/zh_CN-huayan-medium.onnx` | 离线语音模型 | Piper / rhasspy 官方模型库 | huayan 数据集作者 | 按原模型许可，发布前复核 | https://huggingface.co/rhasspy/piper-voices | 约 63MB，配套同名 `.onnx.json`，仅本地推理 |
 | …… | | | | | | |

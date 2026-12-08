@@ -1285,6 +1285,12 @@
 .truss-lift-step { min-height: 2.9em; padding: 8px 10px; margin-bottom: 8px; border-left: 3px solid var(--gold); background: rgba(243, 200, 115, .1); color: var(--text); font-size: 15px; line-height: 1.45; }
 .truss-lift-readout { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 4px; font: 13px var(--mono); color: var(--text-dim); }
 .truss-lift-readout .ok { color: #91d89d; }
+/* 对准读数：离目标多远、偏在哪边、风往哪吹 */
+.truss-lift-aim { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 12px; margin-bottom: 6px; font: 13px var(--mono); color: var(--text); }
+.truss-lift-aim-title { color: var(--gold-dim); font-family: var(--serif); }
+.truss-lift-aim .ok { color: #91d89d; }
+.truss-lift-aim-side { color: var(--gold); }
+.truss-lift-wind { color: var(--text-dim); }
 .truss-lift-keys { font: 12px var(--mono); color: var(--gold-dim); margin-top: 6px; }
 .truss-lift-time { font: 700 28px/1.2 var(--mono); color: var(--text); margin: 6px 0 2px; }
 .truss-lift-time.urgent { color: #ef9185; }

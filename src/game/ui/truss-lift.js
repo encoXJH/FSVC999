@@ -3,8 +3,8 @@
 // 面板最显眼的位置放"现在该按哪个键"（规则层 trussHint 给出的步骤）和吊钩读数：
 // 放稳要求"离地低于 0.5 米、速度低于 1.2 米/秒"，玩家需要看得见这两个数。
 import { TRUSS_LIFT_TEXT as T } from '../data/truss-lift-text.js';
-import { TRUSS_SLOW, TRUSS_LAND_HEIGHT } from '../data/config.js';
-import { trussStatus, trussHint } from '../truss-lift.js';
+import { TRUSS_SLOW, TRUSS_LAND_HEIGHT, TRUSS_WIND } from '../data/config.js';
+import { trussStatus, trussHint, trussAim } from '../truss-lift.js';
 
 const fill = (template, values) => template.replace(/\{(\w+)\}/g, (_, key) => values[key] ?? '');
 
@@ -29,6 +29,12 @@ export function createTrussLiftPanel(root, { onFinish } = {}) {
   const height = el('span', 'truss-lift-height');
   const speed = el('span', 'truss-lift-speed');
   readout.append(height, speed);
+  // 对准读数：离目标多远、偏在哪边、风往哪吹。偏的方向按当前画面朝向算（getView 给出镜头的水平前方）
+  const aim = el('div', 'truss-lift-aim');
+  const aimDist = el('span', 'truss-lift-aim-dist');
+  const aimSide = el('span', 'truss-lift-aim-side');
+  const wind = el('span', 'truss-lift-wind');
+  aim.append(el('span', 'truss-lift-aim-title', T.aim.title), aimDist, aimSide, wind);
   const time = el('div', 'truss-lift-time');
   const stats = el('div', 'truss-lift-stats');
   const keys = el('div', 'truss-lift-keys', T.keys);
@@ -37,15 +43,25 @@ export function createTrussLiftPanel(root, { onFinish } = {}) {
   const next = el('button', 'truss-lift-next', T.next);
   next.type = 'button';
   next.hidden = true;
-  panel.append(title, brief, step, readout, time, stats, keys, result, next);
+  panel.append(title, brief, step, aim, readout, time, stats, keys, result, next);
   root.appendChild(panel);
 
   let session = null;
+  // 镜头的水平前方和右方（世界坐标），由主循环每帧给；没给就按初始朝向（规则层 x 向右、z 向前）
+  let view = { fx: 0, fz: -1, rx: 1, rz: 0 };
   next.addEventListener('click', () => { const key = session?.result; hide(); onFinish?.(key); });
 
   function hide() {
     panel.hidden = true;
     session = null;
+  }
+
+  // 把规则层坐标里的偏移（dx, dz）换成"画面上的左/右/远/近"
+  function sideOf(dx, dz) {
+    const right = dx * view.rx + dz * view.rz;   // 在画面右方上的分量
+    const far = -(dx * view.fx + dz * view.fz);  // 在画面远处上的分量
+    if (Math.abs(right) >= Math.abs(far)) return right > 0 ? T.aim.sides.right : T.aim.sides.left;
+    return far > 0 ? T.aim.sides.far : T.aim.sides.near;
   }
 
   function renderStats() {
@@ -61,6 +77,15 @@ export function createTrussLiftPanel(root, { onFinish } = {}) {
     height.classList.toggle('ok', h.y < TRUSS_LAND_HEIGHT);
     speed.textContent = `${fill(T.readout.speed, { v: v.toFixed(1) })} · ${v < TRUSS_SLOW ? T.readout.slow : T.readout.fast}`;
     speed.classList.toggle('ok', v < TRUSS_SLOW);
+    // 对准：距离和偏向
+    const a = trussAim(session);
+    aimDist.textContent = a.inRange ? T.aim.near : fill(T.aim.far, { d: a.dist.toFixed(1) });
+    aimDist.classList.toggle('ok', a.inRange);
+    aimSide.textContent = a.inRange || a.dist < 0.3 ? '' : fill(T.aim.offset, { side: sideOf(a.dx, a.dz), d: Math.max(Math.abs(a.dx * view.rx + a.dz * view.rz), Math.abs(a.dx * view.fx + a.dz * view.fz)).toFixed(1) });
+    // 风：按当天风力分三档；此刻正在往哪边推也写出来
+    const level = a.wind >= 0.65 ? T.aim.windLevels.strong : a.wind >= 0.3 ? T.aim.windLevels.breeze : T.aim.windLevels.calm;
+    const pushing = Math.abs(a.gust) > TRUSS_WIND * 0.15 && a.wind >= 0.3;
+    wind.textContent = fill(T.aim.wind, { level }) + (pushing ? ` · ${fill(T.aim.windPush, { side: sideOf(a.gust, 0) })}` : '');
   }
 
   return {
@@ -71,8 +96,9 @@ export function createTrussLiftPanel(root, { onFinish } = {}) {
       next.hidden = true;
       renderStats();
     },
-    // 每帧调用：刷新倒计时、进度、当前步骤和读数
-    update() {
+    // 每帧调用：刷新倒计时、进度、当前步骤和读数。view 是镜头的水平朝向 { fx, fz, rx, rz }
+    update(cameraView = null) {
+      if (cameraView) view = cameraView;
       if (session && result.hidden) renderStats();
     },
     finish() {

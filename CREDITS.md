@@ -32,7 +32,7 @@
 | `assets/game/img/readme-campus.png` | 本作 `?demo=1` 实际运行截图 | 游戏画面含原项目模型与航拍背景，随上述原素材授权范围使用 |
 | `assets/game/demo-saves/*.json` | balanced 规则机器人生成 | 项目状态数据，无外部素材 |
 | `assets/game/manifest.json` | 项目素材清单 | 记录游戏实际加载的音频与图片文件 |
-| `assets/game/audio/*.mp3`（17 个） | 14 个由 `scripts/make-audio.mjs` 原创合成；`sfx_event.mp3`、`sfx_alarm.mp3`、`sfx_type.mp3` 来自 Freesound | 原创合成的背景音乐、工地环境声与界面音效不含外部采样或 AI 演唱。三个通知音是 2026-12-04 从 Freesound 下载的 CC0 素材（作者 Qvantor、MichaelAtOz、Jummit，链接与处理方式见 `docs/game/07-ASSETS.md` 第 7 节）；页面标注 CC0，发布前由项目方复核 |
+| `assets/game/audio/*.mp3`（21 个） | 18 个由 `scripts/make-audio.mjs` 原创合成；`sfx_event.mp3`、`sfx_alarm.mp3`、`sfx_type.mp3` 来自 Freesound | 原创合成的背景音乐、工地环境声、界面音效与网架吊装现场声不含外部采样或 AI 演唱。三个通知音是 2026-12-04 从 Freesound 下载的 CC0 素材（作者 Qvantor、MichaelAtOz、Jummit，链接与处理方式见 `docs/game/07-ASSETS.md` 第 7 节）；页面标注 CC0，发布前由项目方复核 |
 | `assets/game/video/home.mp4` | 用户提供的原施工影片，项目内压缩 | 127 秒主页视频；作者和再分发许可随原项目素材待确认 |
 | `assets/game/tts/` 中的 Piper 语音模型与配置 | Piper / rhasspy 官方模型库 | huayan 中文语音模型；用于本机离线合成，原始许可见随附文件与模型来源，发布前需复核 |
 | `src/game/data/solar-terms.js`、`src/game/data/trail.js` | 项目内编写 | 节气历法、物候、民俗与公共历史知识的游戏化改写；不是地方志原文或官方校史资料 |

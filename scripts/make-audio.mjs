@@ -211,7 +211,7 @@ function ambience(kind) {
 }
 
 function sfx(kind) {
-  const seconds = { click: 0.16, static: 0.45, type: 0.06, event: 0.8, done: 1.8, milestone: 3, alarm: 1.3 }[kind];
+  const seconds = { click: 0.16, static: 0.45, type: 0.06, event: 0.8, done: 1.8, milestone: 3, alarm: 1.3, hoist: 0.7, place: 0.9, clang: 0.8, motor: 2.0 }[kind];
   const track = new Track(seconds, false);
   if (kind === 'click') {
     noise(track, { at: 0, dur: 0.05, vol: 0.4, seed: 71 });
@@ -233,6 +233,33 @@ function sfx(kind) {
       tone(track, { at: i * 0.6, dur: 0.22, freq: 660, type: 'beep', vol: 0.18 });
       tone(track, { at: i * 0.6 + 0.26, dur: 0.22, freq: 520, type: 'beep', vol: 0.16 });
     }
+  } else if (kind === 'hoist') {
+    // 吊起：吊钩咬合的"咔"一声 + 钢丝绳受力的一小段上扬
+    noise(track, { at: 0, dur: 0.06, vol: 0.35, seed: 81 });
+    tone(track, { at: 0.01, dur: 0.1, freq: 190, type: 'piano', vol: 0.25 });
+    tone(track, { at: 0.12, dur: 0.45, freq: 320, type: 'cello', vol: 0.12, attack: 0.08 });
+    tone(track, { at: 0.12, dur: 0.45, freq: 480, type: 'cello', vol: 0.06, attack: 0.08 });
+  } else if (kind === 'place') {
+    // 放稳：钢构件落在支座上的一声闷响 + 一下确认音
+    kick(track, 0, 0.5);
+    noise(track, { at: 0, dur: 0.14, vol: 0.25, seed: 82, cutoff: 0.35 });
+    tone(track, { at: 0.02, dur: 0.5, freq: 150, type: 'bass', vol: 0.3 });
+    tone(track, { at: 0.16, dur: 0.6, freq: midi(76), type: 'bell', vol: 0.1 });
+  } else if (kind === 'clang') {
+    // 碰撞：钢撞钢的"当"一声，不带旋律（不是通知音，是现场声）
+    noise(track, { at: 0, dur: 0.08, vol: 0.3, seed: 83, cutoff: 0.6 });
+    tone(track, { at: 0, dur: 0.7, freq: 410, type: 'bell', vol: 0.22 });
+    tone(track, { at: 0, dur: 0.55, freq: 1130, type: 'bell', vol: 0.12 });
+    tone(track, { at: 0, dur: 0.4, freq: 1870, type: 'bell', vol: 0.06 });
+  } else if (kind === 'motor') {
+    // 卷扬机运转：低频嗡声 + 齿轮啮合的细微颗粒，首尾淡入淡出，可循环
+    for (let i = 0; i < seconds; i++) {
+      const t = i / SR, env = Math.min(1, t / 0.15) * Math.min(1, (seconds - t) / 0.15);
+      const hum = Math.sin(2 * Math.PI * 92 * t) * 0.5 + Math.sin(2 * Math.PI * 184 * t) * 0.25 + Math.sin(2 * Math.PI * 276 * t) * 0.08;
+      const gear = Math.sin(2 * Math.PI * 23 * t) > 0.6 ? 1 : 0.55;
+      push(track, i, hum * gear * env * 0.35, 0);
+    }
+    noise(track, { at: 0, dur: seconds, vol: 0.05, seed: 84, cutoff: 0.12 });
   }
   normalize(track, 0.75);
   return track;
@@ -289,6 +316,11 @@ emit('sfx_event.mp3', sfx('event'), 96);
 emit('sfx_pkg_done.mp3', sfx('done'), 96);
 emit('sfx_milestone.mp3', sfx('milestone'), 96);
 emit('sfx_alarm.mp3', sfx('alarm'), 96);
+// 网架吊装（T24）：吊起、放稳、碰撞、卷扬机运转。原创合成，登记在 07 第 7 节。
+emit('sfx_truss_hoist.mp3', sfx('hoist'), 96);
+emit('sfx_truss_place.mp3', sfx('place'), 96);
+emit('sfx_truss_clang.mp3', sfx('clang'), 96);
+emit('amb_truss_motor.mp3', sfx('motor'), 96);
 
 const manifestPath = join(ROOT, 'assets/game/manifest.json');
 const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
