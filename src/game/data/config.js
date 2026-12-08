@@ -51,7 +51,7 @@ export const TYPHOON_PREP_PARTIAL = 0.4;  // 达到此值算"只降塔吊"，否
 export const TYPHOON_PREP_WEIGHTS = Object.freeze({ crane: 1, camp: 1, muster: 1 });   // 三类目标等权
 // T24 网架吊装：亲手开吊车把 6 段网架吊到位。规则在 src/game/truss-lift.js（纯函数，不读时钟）。
 export const TRUSS_SEGMENTS = 6;          // 要吊的段数
-export const TRUSS_TIME_LIMIT = 120;      // 限时（秒）
+export const TRUSS_TIME_LIMIT = 180;      // 限时（秒）。原 120 秒：玩家要升起来、绕开已装好的段、再对位降下，120 秒偏紧
 export const TRUSS_FIELD = Object.freeze({ x: 28, z: 17 });   // 场地半宽、半深（米）：南北收在体育馆屋顶（半深 17.4 米）之内
 export const TRUSS_YARD = Object.freeze({ x: 0, z: 10 });     // 料场：空钩到这里降下才能吊起
 export const TRUSS_SLOT_Z0 = -12;         // 第一个落点（最远）的 z

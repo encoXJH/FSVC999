@@ -1993,7 +1993,8 @@ async function startGame() {
           if (isTyphoon) startTyphoonPrepFor(ev.id);
           else if (isTruss) startTrussLiftFor();
           else startInspectionFor();
-          audio.speak(ev.speaker, ev.text, { queue: true, channel: 'event' });
+          // 动手玩法期间不朗读事件正文：玩家此刻在操作，正文是一大段剧情独白，念出来只会干扰。
+          // 玩法本身的开场提示由各自的开始函数发一条短句（见 start*For）。
           audio.play('sfx_event.mp3');
         } else {
           modal.show(ev);

@@ -2,7 +2,8 @@
 // 规则与数值在 data/config.js；判定在 src/game/truss-lift.js；这里只有屏幕上的句子。
 export const TRUSS_LIFT_TEXT = Object.freeze({
   title: '网架吊装',
-  brief: '把 6 段网架从近处的料场吊到屋顶的金色落点上。',
+  // 开场对讲只一句：玩法说明在面板上，玩家此刻要动手操作。
+  brief: '网架交给你吊了。',
   keys: '← → ↑ ↓ 移动吊钩 · Q 升 · E 降',
   timeLeft: '剩 {s} 秒',
   progress: '已放稳 {placed}/{total}',
