@@ -15,10 +15,18 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { concreteTexture, bannerTexture } from '../textures.js';
 import { BUILDINGS } from '../layout.js';
-import { TRUSS_SEGMENTS, TRUSS_YARD } from './data/config.js';
+import { TRUSS_SEGMENTS, TRUSS_YARD, TRUSS_LAND_HEIGHT } from './data/config.js';
 import { slotOf } from './truss-lift.js';
 
-const SEG = { w: 40, h: 2.2, d: 2.4 };
+const SEG = { w: 40, h: 2.2, d: 1.5 };   // 深 1.5 米：两条边贴上时中心线相距 1.5 米，和规则层的碰撞距离一致
+// 吊具的竖向尺寸（相对吊钩组原点，即滑轮组中心）：
+//   滑轮组 +0.73 ~ -0.93；吊钩 -0.9 ~ -2.65；扁担梁 -2.65 ~ -3.15（底面 -3.15）。
+// 规则层的 h.y 是"构件底面离屋面多高"（0 = 构件落地），所以：
+//   空钩时吊钩组原点 = h.y + 3.45，扁担梁底正好落在屋面上（屋面 0.3 米）；
+//   吊着构件时原点 = h.y + 3.45 + SEG.h，扁担梁底贴着构件顶面，构件底贴着屋面。
+// 上一版把吊钩放在 h.y、构件放在吊钩下方 3.35 米，结果按 Q 只有吊钩在升、构件贴地不动，
+// 而且规则认为"升到 3 米就安全"时画面上构件还在屋面高度穿过已装好的段。
+const HOOK_ABOVE_ROOF = 3.45;
 const COLORS = {
   steel: 0xd8dde2, hook: 0xf3c873, slot: 0xf3c873, yard: 0x8a6a48, rope: 0x1c2226, pad: 0x9aa1a4, yardGlow: 0x6a4416,
   crane: 0xe39a1c, craneDark: 0xb97a12, rail: 0x4a5157, cab: 0xf1f3f0, glass: 0x2b3d47, wheel: 0x2b2f33, stripe: 0x23282c, warn: 0xd8352b,
@@ -197,13 +205,13 @@ export function createTrussLiftView(scene, center = { x: 351, z: -133 }) {
   hookGroup.add(hookYellow);
   const hookSteel = merged([
     new THREE.CylinderGeometry(0.16, 0.16, 1.1, 8).translate(0, -1.45, 0),
-    new THREE.TorusGeometry(0.5, 0.13, 8, 16, Math.PI * 1.45).rotateZ(Math.PI * 0.72).translate(0, -2.35, 0),
+    new THREE.TorusGeometry(0.5, 0.13, 8, 16, Math.PI * 1.45).rotateZ(Math.PI * 0.72).translate(0, -2.15, 0),
   ], mat(0x3b4046, { roughness: 0.4, metalness: 0.7 }));
   hookGroup.add(hookSteel);
-  // 吊具扁担梁：两根钢梁 + 四个吊点，构件挂在它下面
+  // 吊具扁担梁：两根钢梁 + 四个吊点，底面在 -3.15（见文件头的吊具尺寸），构件顶面贴着它
   const spreader = merged([
-    box(SEG.w - 1, 0.5, 0.5, 0, -3.1, -SEG.d / 2 + 0.2), box(SEG.w - 1, 0.5, 0.5, 0, -3.1, SEG.d / 2 - 0.2),
-    box(0.5, 0.5, SEG.d - 0.4, 0, -3.1, 0), box(0.35, 1.1, 0.35, 0, -2.5, 0),
+    box(SEG.w - 1, 0.5, 0.5, 0, -2.9, -SEG.d / 2 + 0.2), box(SEG.w - 1, 0.5, 0.5, 0, -2.9, SEG.d / 2 - 0.2),
+    box(0.5, 0.5, SEG.d - 0.4, 0, -2.9, 0), box(0.35, 1.1, 0.35, 0, -2.3, 0),
   ], mat(COLORS.craneDark, { roughness: 0.5, metalness: 0.3 }));
   hookGroup.add(spreader);
   root.add(hookGroup);
@@ -319,17 +327,23 @@ export function createTrussLiftView(scene, center = { x: 351, z: -133 }) {
       const h = session.hook;
       bridge.position.z = h.z;
       trolley.position.set(h.x, 0, h.z);
-      hookGroup.position.set(h.x, h.y, h.z);
+      // 吊钩组原点：空钩时扁担梁底落在屋面上；吊着构件时扁担梁底贴着构件顶面（见文件头的吊具尺寸）
+      const carrying = session.carrying >= 0;
+      // 构件底面离屋面的高度：规则层把"吊钩离地低于 TRUSS_LAND_HEIGHT"算作落地，
+      // 所以这个范围内构件贴在屋面上（和已放稳的段一样高），升出这个范围后才跟着吊钩升高。
+      // 直接用 h.y 的话，吊起的那一刻吊钩可能停在 0~0.5 米之间，构件会悬在垫板上方。
+      const segBottom = 0.3 + Math.max(0, h.y - TRUSS_LAND_HEIGHT);
+      const hookY = carrying ? segBottom + SEG.h + (HOOK_ABOVE_ROOF - 0.3) : h.y + HOOK_ABOVE_ROOF;
+      hookGroup.position.set(h.x, hookY, h.z);
       // 四根钢丝绳：从滑轮组顶到小车车架
-      const len = Math.max(0.2, ROPE_TOP - h.y - 0.7);
+      const len = Math.max(0.2, ROPE_TOP - hookY - 0.73);
       for (const r of ropes) {
         const [ox, oz] = r.userData.offset;
         r.scale.y = len;
-        r.position.set(ox, 0.7 + len / 2, oz);
+        r.position.set(ox, 0.73 + len / 2, oz);
       }
-      carried.visible = session.carrying >= 0;
-      // 构件挂在吊具下面：吊钩落地（h.y = 0）时构件底部正好落在垫板上，不能沉到屋面以下被挡住
-      if (carried.visible) carried.position.set(h.x, Math.max(0.35 + SEG.h / 2, h.y - 3.35 - SEG.h / 2), h.z);
+      carried.visible = carrying;
+      if (carrying) carried.position.set(h.x, segBottom + SEG.h / 2, h.z);
       yardMat.emissiveIntensity = session.phase === 'pickup' ? 1 : 0;
       const next = session.placed.length;   // 下一个要放的落点
       // 料场堆叠：已放稳的 + 正吊着的都不在料场了；最后一段吊起后料场清空

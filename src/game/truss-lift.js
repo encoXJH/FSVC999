@@ -70,17 +70,20 @@ export function stepTrussLift(session, keys, dt) {
     }
   } else if (session.phase === 'place') {
     // 碰撞：吊着构件、吊得低、离已装好的段太近。
-    // 推开 0.6 米小于判定距离 1.5 米，同一次接触会连判好几步；每次碰到记 1 次，
-    // 之后同一段要等吊钩离开判定范围再回来才算下一次碰撞（否则"碰一下"会被记成多次）。
-    const hit = session.placed.find((i) => Math.abs(h.z - slotOf(i).z) < TRUSS_BUMP && Math.abs(h.x) < 8);
+    // 距离按构件前后中心线算（TRUSS_BUMP = 1.5 米，构件前后各 0.75 米，中心线相距 1.5 米时两条边正好贴上）。
+    // 不看左右：构件和已装好的段一样宽（40 米），场地比它窄，吊钩在左右任何位置都会和已装好的段重叠。
+    // 碰到时把吊钩推回到正好贴上的位置（而不是只推 0.6 米），画面上不会穿进去；
+    // 同一次接触只记 1 次，要等吊钩离开判定范围再回来才算下一次。
+    const hit = session.placed.find((i) => Math.abs(h.z - slotOf(i).z) < TRUSS_BUMP);
     if (hit !== undefined && h.y < TRUSS_CLEAR_HEIGHT) {
       if (session.touching !== hit) {
         session.bumps++;
         events.bumped = true;
         session.touching = hit;
       }
+      const away = Math.sign(h.z - slotOf(hit).z) || 1;
       h.vz = -h.vz * 0.4;
-      h.z += Math.sign(h.z - slotOf(hit).z || 1) * 0.6;
+      h.z = slotOf(hit).z + away * TRUSS_BUMP;
     } else {
       session.touching = -1;
     }
@@ -118,8 +121,8 @@ export function trussHint(session) {
   }
   const target = slotOf(session.placed.length);
   if (Math.hypot(h.x - target.x, h.z - target.z) >= TRUSS_SNAP) {
-    // 吊着构件、吊得低、又贴着已装好的段：先升起来再过
-    const near = session.placed.find((i) => Math.abs(h.z - slotOf(i).z) < TRUSS_BUMP && Math.abs(h.x) < 8);
+    // 吊着构件、吊得低、又贴着已装好的段：先升起来再过（判定与 stepTrussLift 一致，不看左右）
+    const near = session.placed.find((i) => Math.abs(h.z - slotOf(i).z) < TRUSS_BUMP);
     if (near !== undefined && h.y < TRUSS_CLEAR_HEIGHT) return 'liftOver';
     return low ? 'liftToSlot' : 'toSlot';
   }
