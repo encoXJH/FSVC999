@@ -991,6 +991,27 @@ async function startGame() {
   let trussSession = null;
   const trussKeys = { left: false, right: false, up: false, down: false, lift: false, lower: false };
   const TRUSS_KEYMAP = Object.freeze({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', KeyQ: 'lift', KeyE: 'lower' });
+  // 方向键按"当前画面朝向"换算：玩家转动镜头后，按 ↑ 仍然是往画面远处走、→ 往画面右边走。
+  // 做法：取镜头在水平面上的前方 f 和右方 r，把四个按键合成一个水平方向 d，
+  // 再投影到规则层的两个轴上（规则层 x = 画面初始的右，z = 画面初始的近）。
+  // 镜头正俯视时水平前方长度接近 0，退回"不转镜头"的初始方向，避免除以零。
+  const trussFwd = new THREE.Vector3(), trussRight = new THREE.Vector3();
+  function trussKeysForCamera() {
+    if (!trussKeys.up && !trussKeys.down && !trussKeys.left && !trussKeys.right) return trussKeys;
+    core.camera.getWorldDirection(trussFwd);
+    trussFwd.y = 0;
+    if (trussFwd.lengthSq() < 1e-6) return trussKeys;
+    trussFwd.normalize();
+    trussRight.set(-trussFwd.z, 0, trussFwd.x);   // 水平右方 = 前方绕 y 轴转 90°
+    const f = Number(trussKeys.up) - Number(trussKeys.down), r = Number(trussKeys.right) - Number(trussKeys.left);
+    const dx = trussFwd.x * f + trussRight.x * r, dz = trussFwd.z * f + trussRight.z * r;
+    // 换算成规则层的按键：哪个轴的分量大就按哪个轴（只允许四个正方向，规则层没有斜向按键）
+    const T = 0.38;
+    return {
+      left: dx < -T, right: dx > T, up: dz < -T, down: dz > T,
+      lift: trussKeys.lift, lower: trussKeys.lower,
+    };
+  }
   function startTrussLiftFor() {
     if (trussSession) return;
     // 风力取当天天气：晴天 0.2，阴天 0.4，雨天 0.8
@@ -1005,10 +1026,9 @@ async function startGame() {
     dispatchPanel.setVisible(false);
     document.querySelector('#debug-panel')?.style.setProperty('display', 'none');
     cameraRig.pan?.setKeyboardEnabled(false);   // 方向键归吊钩
-    // 镜头固定到屋顶正南侧上方俯视（不沿当前方位角）：这样画面里 ↑↓←→ 和吊钩的移动方向一致。
-    // 玩法期间不让玩家转动镜头，否则方向键和画面又对不上。
+    // 镜头先飞到屋顶南侧上方俯视（规则层的 ↑ = 画面远处）。之后玩家可以自由转动镜头：
+    // 方向键按当前画面朝向换算（见 frameBody 里的 trussKeysForCamera），转了视角也不会按反。
     camFly.flyTo(trussView.center, 60, 0.9, trussView.cameraFrom);
-    cameraRig.controls.enabled = false;
     radio.addLine('li', TRUSS_LIFT_TEXT.brief, { typewriter: true });
     pauseForHandsOn();
   }
@@ -1021,8 +1041,8 @@ async function startGame() {
     trussPanel.hide();
     const original = core.scene.getObjectByName('gym-truss');
     if (original) original.visible = true;
-    cameraRig.pan?.setKeyboardEnabled(true);
-    cameraRig.controls.enabled = true;   // 玩法期间镜头是锁住的，结束后放开
+    cameraRig.pan?.setKeyboardEnabled(true);   // 方向键还给相机
+    cameraRig.controls.enabled = true;          // 镜头飞行中会被禁用，结束后放开
     dispatchPanel.setVisible(true);
     document.querySelector('#debug-panel')?.style.removeProperty('display');
     // 调试接口可能已经结算过（事件不再是 E18）：不重复结算
@@ -1931,12 +1951,9 @@ async function startGame() {
       if (left <= 0) inspectionPanel.finish();
     }
     if (trussSession && !trussPanel.finished) {
-      const events = stepTrussLift(trussSession, trussKeys, Math.min(dt, 0.1));
+      const events = stepTrussLift(trussSession, trussKeysForCamera(), Math.min(dt, 0.1));
       trussView.sync(trussSession);
       trussPanel.update();
-      // 镜头锁定：飞到位后 flyTo 会把镜头控制重新打开，所以每帧再关一次。
-      // 玩家转动镜头的话，方向键和画面方向就对不上了。
-      if (!camFly.flying) cameraRig.controls.enabled = false;
       if (events.bumped) audio.play('sfx_alarm.mp3', 'sfx', 0.6);
       if (events.finished) trussPanel.finish();
     }

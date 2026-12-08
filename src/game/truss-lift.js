@@ -40,8 +40,12 @@ export function stepTrussLift(session, keys, dt) {
 
   // 加速度 = (目标速度 − 当前速度) × 阻尼：稳态速度正好是设定速度，松手后按指数衰减，
   // 滑行距离 = 速度 / 阻尼（约 3 米），所以要提前松手才能停稳。
-  const ax = (axis(keys, 'right', 'left') * TRUSS_SPEED - h.vx) * TRUSS_SWAY;
-  const az = (axis(keys, 'down', 'up') * TRUSS_SPEED - h.vz) * TRUSS_SWAY;
+  // 吊钩落地时不能主动平移：贴着屋面拖构件会穿过已装好的段。要走先升起来。
+  // 已经在滑行的（松手后的惯性）照常减速停下，所以"落地后停稳"仍然算放稳。
+  const grounded = h.y <= TRUSS_LAND_HEIGHT;
+  const drive = grounded ? 0 : 1;
+  const ax = (axis(keys, 'right', 'left') * TRUSS_SPEED * drive - h.vx) * TRUSS_SWAY;
+  const az = (axis(keys, 'down', 'up') * TRUSS_SPEED * drive - h.vz) * TRUSS_SWAY;
   // 风：按固定周期左右推（不用随机数，同一局可复现）
   const gust = Math.sin(session.elapsed * 1.3) * TRUSS_WIND * session.wind;
   h.vx += (ax + gust) * dt;
@@ -107,17 +111,17 @@ function finish(session, events) {
 export function trussHint(session) {
   if (session.phase === 'done') return null;
   const h = session.hook;
-  const slow = Math.hypot(h.vx, h.vz) < TRUSS_SLOW;
-  const low = h.y < TRUSS_LAND_HEIGHT;
+  const low = h.y < TRUSS_LAND_HEIGHT;   // 落地后不能主动平移，要走先升起来
   if (session.phase === 'pickup') {
-    if (Math.hypot(h.x - TRUSS_YARD.x, h.z - TRUSS_YARD.z) >= TRUSS_SNAP) return 'toYard';
+    if (Math.hypot(h.x - TRUSS_YARD.x, h.z - TRUSS_YARD.z) >= TRUSS_SNAP) return low ? 'liftToYard' : 'toYard';
     return low ? 'waitStop' : 'lowerAtYard';
   }
   const target = slotOf(session.placed.length);
   if (Math.hypot(h.x - target.x, h.z - target.z) >= TRUSS_SNAP) {
     // 吊着构件、吊得低、又贴着已装好的段：先升起来再过
     const near = session.placed.find((i) => Math.abs(h.z - slotOf(i).z) < TRUSS_BUMP && Math.abs(h.x) < 8);
-    return near !== undefined && h.y < TRUSS_CLEAR_HEIGHT ? 'liftOver' : 'toSlot';
+    if (near !== undefined && h.y < TRUSS_CLEAR_HEIGHT) return 'liftOver';
+    return low ? 'liftToSlot' : 'toSlot';
   }
   if (!low) return 'lowerAtSlot';
   return 'waitStop';

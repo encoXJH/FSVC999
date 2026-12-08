@@ -13,6 +13,9 @@ export const TRUSS_LIFT_TEXT = Object.freeze({
     lowerAtYard: '按 E 把吊钩降到料场上，吊起下一段',
     toSlot: '按 ↑ 把构件送到最远的金色落点上方',
     liftOver: '前面是已装好的段：先按 Q 升到 3 米以上再过去',
+    // 吊钩贴着屋面时不能平移（规则如此），提示里要写清升起来之后去哪里
+    liftToYard: '吊钩贴着屋面，不能平移：先按 Q 升起来，再按 ↓ 回料场',
+    liftToSlot: '吊钩贴着屋面，不能平移：先按 Q 升起来，再按 ↑ 送到最远的金色落点',
     lowerAtSlot: '按 E 把构件降到落点上',
     waitStop: '别动，等吊钩停稳',
   }),

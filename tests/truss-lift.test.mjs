@@ -9,7 +9,9 @@ import { startTrussLift, stepTrussLift, trussResult, trussStatus, slotOf } from 
 
 const idle = { left: false, right: false, up: false, down: false, lift: false, lower: false };
 
-// 自动驾驶：按"预计滑行距离"提前松手，接近后降钩
+// 自动驾驶：按"预计滑行距离"提前松手，接近后降钩。
+// 落地后不能主动平移（规则如此），所以要先升到 1 米高再平移，接近目标再降下来——和玩家的操作顺序一致。
+const CARRY_Y = 1;
 function drive(session, target, maxSteps = 3000) {
   for (let i = 0; i < maxSteps && session.phase !== 'done'; i++) {
     const h = session.hook;
@@ -18,7 +20,7 @@ function drive(session, target, maxSteps = 3000) {
     const stop = Math.hypot(h.vx, h.vz) / TRUSS_SWAY;   // 松手后还会滑多远
     const go = dist > stop + 0.3;
     const keys = go
-      ? { ...idle, right: dx > 0.3, left: dx < -0.3, down: dz > 0.3, up: dz < -0.3 }
+      ? { ...idle, right: dx > 0.3, left: dx < -0.3, down: dz > 0.3, up: dz < -0.3, lift: h.y < CARRY_Y }
       : { ...idle, lower: h.y > 0 };
     const ev = stepTrussLift(session, keys, 1 / 60);
     if (ev.picked || ev.placed) return true;
