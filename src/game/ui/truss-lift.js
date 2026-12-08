@@ -3,8 +3,8 @@
 // 面板最显眼的位置放"现在该按哪个键"（规则层 trussHint 给出的步骤）和吊钩读数：
 // 放稳要求"离地低于 0.5 米、速度低于 1.2 米/秒"，玩家需要看得见这两个数。
 import { TRUSS_LIFT_TEXT as T } from '../data/truss-lift-text.js';
-import { TRUSS_SLOW, TRUSS_LAND_HEIGHT, TRUSS_WIND } from '../data/config.js';
-import { trussStatus, trussHint, trussAim } from '../truss-lift.js';
+import { TRUSS_SLOW, TRUSS_LAND_HEIGHT, TRUSS_WIND, TRUSS_ATTEMPTS } from '../data/config.js';
+import { trussStatus, trussHint, trussAim, trussCanRetry } from '../truss-lift.js';
 
 const fill = (template, values) => template.replace(/\{(\w+)\}/g, (_, key) => values[key] ?? '');
 
@@ -15,12 +15,15 @@ function el(tag, className, text) {
   return node;
 }
 
-export function createTrussLiftPanel(root, { onFinish } = {}) {
+export function createTrussLiftPanel(root, { onFinish, onRetry } = {}) {
   const panel = el('div', 'truss-lift');
   panel.id = 'truss-lift';
   panel.hidden = true;
   const title = el('div', 'truss-lift-title', T.title);
   const brief = el('div', 'truss-lift-brief', T.brief);
+  // 机会次数：标题右边一直标注"第几次、共几次"；最后一次机会时标红提醒
+  const attempt = el('span', 'truss-lift-attempt');
+  title.appendChild(attempt);
   // 当前步骤：只显示"现在该做什么"，做完一步自动换下一句
   const step = el('div', 'truss-lift-step');
   step.setAttribute('role', 'status');
@@ -40,16 +43,26 @@ export function createTrussLiftPanel(root, { onFinish } = {}) {
   const keys = el('div', 'truss-lift-keys', T.keys);
   const result = el('div', 'truss-lift-result');
   result.hidden = true;
+  // 重来时说明上一次差在哪（时间没到 / 碰了几次），放在步骤那一行的位置
+  const retryWhy = el('div', 'truss-lift-step truss-lift-retry-why');
+  retryWhy.hidden = true;
   const next = el('button', 'truss-lift-next', T.next);
   next.type = 'button';
   next.hidden = true;
-  panel.append(title, brief, step, aim, readout, time, stats, keys, result, next);
+  // 还能重来时的"再试一次"：和"继续"并排
+  const retry = el('button', 'truss-lift-retry', T.retry);
+  retry.type = 'button';
+  retry.hidden = true;
+  const actions = el('div', 'truss-lift-actions');
+  actions.append(retry, next);
+  panel.append(title, brief, retryWhy, step, aim, readout, time, stats, keys, result, actions);
   root.appendChild(panel);
 
   let session = null;
   // 镜头的水平前方和右方（世界坐标），由主循环每帧给；没给就按初始朝向（规则层 x 向右、z 向前）
   let view = { fx: 0, fz: -1, rx: 1, rz: 0 };
   next.addEventListener('click', () => { const key = session?.result; hide(); onFinish?.(key); });
+  retry.addEventListener('click', () => { if (session && trussCanRetry(session)) onRetry?.(); });
 
   function hide() {
     panel.hidden = true;
@@ -69,8 +82,13 @@ export function createTrussLiftPanel(root, { onFinish } = {}) {
     time.textContent = fill(T.timeLeft, { s: Math.ceil(st.left) });
     time.classList.toggle('urgent', st.left <= 15);
     stats.textContent = `${fill(T.progress, { placed: st.placed, total: st.total })} · ${fill(T.bumps, { n: st.bumps })}`;
+    // 机会次数：一直标注；最后一次机会时在步骤上方再提醒一句
+    attempt.textContent = fill(st.attempt >= st.attempts ? T.attemptLast : T.attempt, { n: st.attempt, total: st.attempts });
+    attempt.classList.toggle('last', st.attempt >= st.attempts);
     const hint = trussHint(session);
     step.textContent = hint ? T.step[hint] || '' : '';
+    // 没有步骤可显示时（已结束）整块收起，不留一个空的色块
+    step.hidden = !step.textContent;
     const h = session.hook;
     const v = Math.hypot(h.vx, h.vz);
     height.textContent = fill(T.readout.height, { h: h.y.toFixed(1) });
@@ -89,11 +107,20 @@ export function createTrussLiftPanel(root, { onFinish } = {}) {
   }
 
   return {
-    start(newSession) {
+    start(newSession, { last = null } = {}) {
       session = newSession;
       panel.hidden = false;
       result.hidden = true;
       next.hidden = true;
+      retry.hidden = true;
+      // 重来时说明上一次差在哪；第一次开始时提醒有几次机会
+      if (last) {
+        retryWhy.textContent = fill(T.retryWhy[last.result] || '', { placed: last.placed, total: last.total, bumps: last.bumps });
+        retryWhy.hidden = !retryWhy.textContent;
+      } else {
+        retryWhy.textContent = fill(T.retryHint, { total: TRUSS_ATTEMPTS });
+        retryWhy.hidden = false;
+      }
       renderStats();
     },
     // 每帧调用：刷新倒计时、进度、当前步骤和读数。view 是镜头的水平朝向 { fx, fz, rx, rz }
@@ -106,11 +133,17 @@ export function createTrussLiftPanel(root, { onFinish } = {}) {
       const key = session.result;
       renderStats();
       step.textContent = '';
+      step.hidden = true;
+      retryWhy.hidden = true;
       result.textContent = T.result[key] || '';
       result.dataset.key = key;
       result.hidden = false;
+      // 还能重来：给"再试一次"（主按钮），"继续"保留给想直接结算的玩家
+      const canRetry = trussCanRetry(session);
+      retry.textContent = fill(T.retry, { left: trussStatus(session).retriesLeft });
+      retry.hidden = !canRetry;
       next.hidden = false;
-      next.focus?.();
+      (canRetry ? retry : next).focus?.();
     },
     get visible() { return !panel.hidden && !!session; },
     get finished() { return !!session && !result.hidden; },

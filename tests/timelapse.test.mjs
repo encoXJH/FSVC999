@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createState } from '../src/game/state.js';
-import { TIMELAPSE_EVERY, TIMELAPSE_SECONDS, TIMELAPSE_MARKS } from '../src/game/data/config.js';
+import { TIMELAPSE_EVERY, TIMELAPSE_SECONDS, TIMELAPSE_MARKS, TIMELAPSE_CAM } from '../src/game/data/config.js';
 import { recordFrame, recordMark, timelapseDuration, frameAt } from '../src/game/timelapse.js';
 
 function run(days, { typhoonDay = null } = {}) {
@@ -90,4 +90,13 @@ test('记录能随存档带走；同种子记录一致', () => {
   const copy = JSON.parse(JSON.stringify(a.timelapse));
   assert.deepEqual(copy, a.timelapse);
   assert.ok(!('timelapse' in createState(1)), '新局没有记录，由第一次记录创建');
+});
+
+test('回放机位离校园足够近：镜头到校园中心的距离不超过 480 米', () => {
+  // 雾按镜头到景物的距离累积。原来的机位是 420 米高、760 米远（到中心约 870 米），整段回放被压成一片灰白。
+  // 这里的上限按实测定：230 / 400 时竣工画面清晰，整座校园在画面里。
+  const dist = Math.hypot(TIMELAPSE_CAM.height, TIMELAPSE_CAM.radius);
+  assert.ok(dist <= 480, `镜头离校园中心 ${dist.toFixed(0)} 米，太远会被雾压灰`);
+  assert.ok(TIMELAPSE_CAM.radius >= 360, '镜头也不能太近：要能看全整座校园');
+  assert.ok(TIMELAPSE_CAM.sweep > 0 && TIMELAPSE_CAM.sweep <= Math.PI / 3, '回放只做小幅度的缓慢摆动');
 });

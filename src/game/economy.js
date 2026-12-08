@@ -3,8 +3,9 @@
 import { PACKAGES } from './data/packages.js';
 import { TRADES, SPRING_FESTIVAL_DISCOUNT } from './data/trades.js';
 import { POLICIES } from './data/policies.js';
-import { PRICE, MATERIAL_RATE, PROGRESS_RATE, PROGRESS_TRUST_BONUS, PROGRESS_TRUST_PENALTY, PROGRESS_WITHHOLD_BELOW, PROGRESS_WITHHOLD_RATE, FINAL_RATE, OVERHEAD, INTEREST_RATE, FAIL_CASH, FAIL_CASH_DAYS } from './data/config.js';
+import { PRICE, MATERIAL_RATE, PROGRESS_RATE, PROGRESS_TRUST_BONUS, PROGRESS_TRUST_PENALTY, PROGRESS_WITHHOLD_BELOW, PROGRESS_WITHHOLD_RATE, FINAL_RATE, OVERHEAD, INTEREST_RATE, FAIL_CASH, FAIL_CASH_DAYS, FINANCE_CUTOFF_WAGE_RATE } from './data/config.js';
 import { monthOf } from './state.js';
+import { interestMult, materialsCutOff } from './finance.js';
 
 // 春节期间（腊月廿三到正月十五，约第 330–350 和 685–705 天）日费折扣
 function isSpringFestival(day) {
@@ -17,10 +18,11 @@ export function dailyCost(state) {
   const costs = { labor: 0, equip: 0, overhead: OVERHEAD, policy: 0, interest: 0 };
   const springMult = isSpringFestival(state.day) ? SPRING_FESTIVAL_DISCOUNT : 1;
 
-  // 人工：在岗队伍日费（空闲也计费）
+  // 人工：在岗队伍日费（空闲也计费）。供应商停供期间没有材料可干，队伍只拿一半日费（finance.js）。
+  const wageRate = materialsCutOff(state) ? FINANCE_CUTOFF_WAGE_RATE : 1;
   for (const [trade, crew] of Object.entries(state.crews)) {
     if (trade === 'crane') continue;
-    costs.labor += crew.n * TRADES[trade].dailyCost * springMult;
+    costs.labor += crew.n * TRADES[trade].dailyCost * springMult * wageRate;
   }
   // 塔吊日租
   costs.equip += state.cranes.n * TRADES.crane.dailyCost * springMult;
@@ -42,9 +44,9 @@ export function dailyCost(state) {
     state.wagesOwedDays = 0;
   }
 
-  // 透支利息
+  // 透支利息。银行收紧或供应商停供时利息加倍（finance.js）
   if (state.cash < 0) {
-    costs.interest = Math.round(-state.cash * INTEREST_RATE * 100) / 100;
+    costs.interest = Math.round(-state.cash * INTEREST_RATE * interestMult(state.cash) * 100) / 100;
   }
 
   return costs;

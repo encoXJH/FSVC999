@@ -17,6 +17,10 @@ import { EVENTS } from './data/events.js';
 import { check as eventsCheckImpl, fireAccidentEvent, enqueue as enqueueEvent } from './events.js';
 import { acceptanceTick } from './acceptance.js';
 import { needsConcrete, useConcrete, arriveConcrete, ensureEmergency, concreteState } from './concrete.js';
+import { materialsCutOff, financeState } from './finance.js';
+
+// 要材料的施工阶段：供应商停供时这些阶段干不动
+const MATERIAL_PHASES = new Set(['FD', 'ST', 'TR', 'FA']);
 import { ACCEPTANCE_TEXT } from './data/acceptance-text.js';
 import { directorTick } from './director.js';
 import { passiveTermLine } from './term-cards.js';
@@ -154,10 +158,13 @@ function produce(state, assignments, mods, rng) {
     prod *= mods.prodPkgMult[pkgId] || 1;
     if (phase === 'FA' && state.weather.today.type === 'humid' && state.emergency.dehumid) prod *= 0.7;
 
-    // 累计进度。主体和网架要混凝土：没库存就停工，库存只够一部分就干到用完为止。
+    // 累计进度。供应商停供期间（资金低于停供线）没有材料：要材料的阶段干不动，工地建不下去（finance.js）。
+    // 场平、开挖和室外收尾是土方和机械的活，不受影响。
+    // 主体和网架要混凝土：没库存就停工，库存只够一部分就干到用完为止。
     const wu = phaseWu(state, pkgId, phase);
     const before = pkg.prog;
-    let gain = Math.min(wu - before, prod);
+    const cutOff = MATERIAL_PHASES.has(phase) && materialsCutOff(state);
+    let gain = cutOff ? 0 : Math.min(wu - before, prod);
     let short = false;
     if (needsConcrete(phase)) {
       const used = useConcrete(state, Math.max(0, gain));
@@ -167,6 +174,7 @@ function produce(state, assignments, mods, rng) {
     pkg.prog = before + Math.max(0, gain);
     const actualProd = Math.max(0, pkg.prog - before);
     if (short) outputs.push({ type: 'concreteShort', pkg: pkgId, phase });
+    if (cutOff) outputs.push({ type: 'materialCutOff', pkg: pkgId, phase });
     // 大雨及以上实际浇筑了主体或网架：界面据此提醒一次
     if (actualProd > 0 && needsConcrete(phase) && weather.env.rain >= 1) outputs.push({ type: 'rainPour', pkg: pkgId, wu: actualProd });
     if (actualProd > 0 && !pkg.startDay) pkg.startDay = state.day;
@@ -410,6 +418,15 @@ export function stepDay(state) {
   // 8. 成本
   const costs = dailyCost(state);
   applyDailyCost(state, costs);
+  // 资金状态变了（变得更紧，或者缓过来）时输出一次，界面据此提醒玩家；同一种状态只提醒一次。
+  // 记录只存在资金不正常时（flags._financeState）：资金正常就不写这个字段，正常对局的存档和原来逐字一致。
+  const finance = financeState(state.cash);
+  const financeWas = state.flags._financeState || 'ok';
+  if (finance !== financeWas) {
+    if (finance === 'ok') delete state.flags._financeState;
+    else state.flags._financeState = finance;
+    outputs.push({ type: 'finance', from: financeWas, to: finance });
+  }
 
   // 9. 士气和安全
   updateMetrics(state, mods);

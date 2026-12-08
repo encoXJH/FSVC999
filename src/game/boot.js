@@ -6,6 +6,7 @@ import { stepDay } from './sim.js';
 import { targetVday, siteDay, envFromState, smoothVday } from './visual-bridge.js';
 import { PACKAGES } from './data/packages.js';
 import { SPEEDS } from './data/config.js';
+import { WEATHER } from './data/climate.js';
 import { BUILDINGS } from '../layout.js';
 import { createPickBoxes, createPicker } from './picking.js';
 import { createCameraRig } from './camera.js';
@@ -43,6 +44,13 @@ import { createTrussLiftView } from './truss-lift-view.js';
 import { createTrussLiftPanel } from './ui/truss-lift.js';
 import { startTrussLift, stepTrussLift, trussStatus, slotOf } from './truss-lift.js';
 import { TRUSS_LIFT_TEXT } from './data/truss-lift-text.js';
+import { createConcretePourView } from './concrete-pour-view.js';
+import { createPitPumpView } from './pit-pump-view.js';
+import { startConcretePour, stepConcretePour, pourHint, pourStatus, cellOk } from './concrete-pour.js';
+import { startPitPump, stepPitPump, pumpHint, pumpStatus } from './pit-pump.js';
+import { createHandsOnPanel } from './ui/hands-on.js';
+import { POUR_TEXT, PUMP_TEXT } from './data/hands-on-text.js';
+import { POUR_MIN, POUR_MAX, POUR_COLD_SECONDS, PUMP_TIME_LIMIT, PUMP_SAFE_LEVEL, POUR_SITE, PUMP_SITE } from './data/config.js';
 import { createInspectionView } from './inspection-view.js';
 import { createInspectionPanel } from './ui/inspection.js';
 import { startInspection, findHazard, inspectionResult } from './inspection.js';
@@ -54,7 +62,9 @@ import { createJudgeBar, showJudgeResult } from './ui/judge-chapter.js';
 import { recordFrame, recordMark, timelapseDuration, frameAt } from './timelapse.js';
 import { TIMELAPSE_TEXT } from './data/timelapse-text.js';
 import { readJudgeBoard, writeJudgeBoard } from './save.js';
-import { TRUSS_YARD } from './data/config.js';
+import { TRUSS_YARD, TRUSS_SEGMENTS, TRUSS_TIME_LIMIT, TIMELAPSE_CAM, FINANCE_TIGHT, FINANCE_CUTOFF } from './data/config.js';
+import { FINANCE_TEXT } from './data/finance-text.js';
+import { materialsCutOff } from './finance.js';
 import { TYPHOON_PREP_SECONDS } from './data/config.js';
 import { allocate } from './alloc.js';
 import { nextDispatchReminder } from './dispatch-reminders.js';
@@ -64,7 +74,6 @@ import { showTitle } from './ui/title.js';
 import { playIntro } from './intro.js';
 import { configureTutorial, tutorialCheck } from './tutorial.js';
 import { captureCampusComparison } from './completion-view.js';
-import { createCompletionExit } from './ui/project-results.js';
 import { buildEnding } from './ending.js';
 import { finalSettlement, earlyLateBonus } from './scoring.js';
 import { showEnding } from './ui/ending.js';
@@ -362,7 +371,9 @@ async function startFilm() {
 }
 
 // 竣工演出：先用 6 秒完成场地，再复用原片 100–127 秒镜头。
-function playCompletion(core, state, rate = 1, allowQuick = true) {
+// 不再提供"直接看本局成果"的跳过按钮（用户要求去掉）：演出走完整流程，
+// 竣工对照和本局纪事改在评分页上显示（见 startEnding 里的 showScore）。
+function playCompletion(core, state, rate = 1) {
   return new Promise((resolve) => {
     const filmUi = document.getElementById('ui');
     const big = document.querySelector('#big666 .n');
@@ -374,14 +385,12 @@ function playCompletion(core, state, rate = 1, allowQuick = true) {
     const from = Math.min(630, siteDay(state));
     const start = performance.now();
     let raf = 0, settled = false;
-    const exit = allowQuick ? createCompletionExit(document.body, () => finish('quick')) : null;
-    function finish(path) {
+    function finish() {
       if (settled) return;
       settled = true;
       cancelAnimationFrame(raf);
-      exit?.remove();
       filmUi.style.display = 'none';
-      resolve(path);
+      resolve('full');
     }
     function frame(now) {
       const elapsed = (now - start) / 1000 * rate;
@@ -402,7 +411,7 @@ function playCompletion(core, state, rate = 1, allowQuick = true) {
         return;
       }
       core.renderAt(127, true, true, true);
-      finish('full');
+      finish();
     }
     raf = requestAnimationFrame(frame);
   });
@@ -774,7 +783,7 @@ async function startGame() {
   }
   let manualSpeedRevision = 0;
   // 动手玩法进行中：玩家的速度快捷键不生效（玩法结束后要恢复开始前的速度）
-  const handsOnActive = () => !!(prepSession || trussSession || inspectionSession);
+  const handsOnActive = () => !!(prepSession || trussSession || inspectionSession || pourSession || pumpSession);
 
   const packagesPanel = createPackagesPanel(hudMain, state, (pkgId) => {
     focusPackage(pkgId);
@@ -811,7 +820,7 @@ async function startGame() {
       'st-guidance': siteGuidance.classList.contains('show'),
       'st-metrics': hudMain.dataset.metrics === 'open',
       'st-packages': hudMain.dataset.packages === 'open',
-      'st-handson': !!document.querySelector('#typhoon-prep:not([hidden]), #truss-lift:not([hidden]), #inspection:not([hidden])'),
+      'st-handson': !!document.querySelector('#typhoon-prep:not([hidden]), #truss-lift:not([hidden]), #inspection:not([hidden]), #concrete-pour:not([hidden]), #pit-pump:not([hidden])'),
       'st-todo': (() => { const n = document.querySelector('#dispatch-todo'); return !!n && !n.hidden; })(),
       'st-reminder': !!dispatchReminder && !dispatchReminder.el.hidden,
     };
@@ -987,7 +996,13 @@ async function startGame() {
   // 网架吊装（T24）：E18 不再弹三选一，玩家亲手开吊车把 6 段网架吊到位。
   // 结果换算成原来的选项键结算，费用、记忆、台词沿用原事件。无人演示和调试快进仍按选项键作答。
   const trussView = createTrussLiftView(core.scene, { x: 351, z: -133 });
-  const trussPanel = createTrussLiftPanel(gameUi, { onFinish: (key) => finishTrussLift(key) });
+  // 机会次数（TRUSS_ATTEMPTS）：没拿到最好的结果时玩家可以"再试一次"，从头开始；机会用完按最后一次的结果结算。
+  // lastAttempt 记上一次的结果，重来时面板上说明差在哪。
+  let trussAttempt = 1, lastTrussAttempt = null;
+  const trussPanel = createTrussLiftPanel(gameUi, {
+    onFinish: (key) => finishTrussLift(key),
+    onRetry: () => { if (trussSession) { lastTrussAttempt = { result: trussSession.result, placed: trussSession.placed.length, total: TRUSS_SEGMENTS, bumps: trussSession.bumps }; startTrussLiftFor(true); } },
+  });
   let trussSession = null;
   const trussKeys = { left: false, right: false, up: false, down: false, lift: false, lower: false };
   const TRUSS_KEYMAP = Object.freeze({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', KeyQ: 'lift', KeyE: 'lower' });
@@ -1012,24 +1027,32 @@ async function startGame() {
       lift: trussKeys.lift, lower: trussKeys.lower,
     };
   }
-  function startTrussLiftFor() {
-    if (trussSession) return;
+  function startTrussLiftFor(isRetry = false) {
+    if (trussSession && !isRetry) return;
     // 风力取当天天气：晴天 0.2，阴天 0.4，雨天 0.8
     const windByWeather = { sunny: 0.2, cloudy: 0.3, overcast: 0.4, fog: 0.3, light_rain: 0.7, heavy_rain: 0.9, storm: 1, typhoon: 1, heat: 0.2, cold: 0.5, humid: 0.3 };
-    trussSession = startTrussLift(windByWeather[state.weather.today.type] ?? 0.4);
+    if (isRetry) {
+      // 重来：上一次的会话收掉（不结算），机会次数加一，从头开始
+      audio.motor('amb_truss_motor.mp3', 0);
+      trussSession = null;
+      trussView.hide();
+      trussPanel.hide();
+      trussAttempt++;
+    }
+    trussSession = startTrussLift(windByWeather[state.weather.today.type] ?? 0.4, trussAttempt);
     trussView.show();
     trussView.sync(trussSession);
     // 场景里原有的 12 段网架占着屋顶：亲手吊装时先藏起来，结束后恢复
     const original = core.scene.getObjectByName('gym-truss');
     if (original) original.visible = false;
-    trussPanel.start(trussSession);
+    trussPanel.start(trussSession, { last: isRetry ? lastTrussAttempt : null });
     dispatchPanel.setVisible(false);
     document.querySelector('#debug-panel')?.style.setProperty('display', 'none');
     cameraRig.pan?.setKeyboardEnabled(false);   // 方向键归吊钩
     // 镜头先飞到屋顶南侧上方俯视（规则层的 ↑ = 画面远处）。之后玩家可以自由转动镜头：
     // 方向键按当前画面朝向换算（见 frameBody 里的 trussKeysForCamera），转了视角也不会按反。
     camFly.flyTo(trussView.center, 60, 0.9, trussView.cameraFrom);
-    radio.addLine('li', TRUSS_LIFT_TEXT.brief, { typewriter: true });
+    if (!isRetry) radio.addLine('li', TRUSS_LIFT_TEXT.brief, { typewriter: true });
     pauseForHandsOn();
   }
   function finishTrussLift(optionKey) {
@@ -1039,6 +1062,9 @@ async function startGame() {
     trussSession = null;
     trussView.hide();
     trussPanel.hide();
+    // 事件结算后这一局的吊装结束；机会次数留给下一次触发时重新开始
+    trussAttempt = 1;
+    lastTrussAttempt = null;
     audio.motor('amb_truss_motor.mp3', 0);   // 玩法结束：卷扬机声停掉
     const original = core.scene.getObjectByName('gym-truss');
     if (original) original.visible = true;
@@ -1070,6 +1096,126 @@ async function startGame() {
     if (key) trussKeys[key] = false;
   });
   window.addEventListener('blur', () => { for (const key of Object.keys(trussKeys)) trussKeys[key] = false; });
+
+  // 混凝土浇筑（E24 寒潮）和基坑抽水（E07 梅雨泡坑）：不再弹三选一，玩家用键盘亲手操作。
+  // 结果换算成原事件的选项键结算，费用、记忆、台词都沿用原事件。无人演示和调试快进仍按选项键作答。
+  // 两个玩法共用一套按键：← → 左右移动，按住空格出料（抽水）。
+  const HANDSON_KEYS = Object.freeze({ ArrowLeft: 'left', ArrowRight: 'right', Space: 'pour' });
+  const handsOnKeys = { left: false, right: false, pour: false };
+  let handsOnGame = null;   // 'pour' | 'pump' | null：当前进行的是哪个玩法
+  const pourView = createConcretePourView(core.scene, POUR_SITE);
+  const pumpView = createPitPumpView(core.scene, PUMP_SITE);
+  const pourPanel = createHandsOnPanel(gameUi, {
+    id: 'concrete-pour', text: POUR_TEXT,
+    onFinish: (key) => finishHandsOn('E24', key),
+  });
+  const pumpPanel = createHandsOnPanel(gameUi, {
+    id: 'pit-pump', text: PUMP_TEXT,
+    onFinish: (key) => finishHandsOn('E07', key),
+  });
+  let pourSession = null, pumpSession = null;
+  function startPourFor() {
+    if (pourSession) return;
+    // E24 是寒潮事件：混凝土凝得快，限时更短
+    pourSession = startConcretePour(true);
+    handsOnGame = 'pour';
+    pourView.show();
+    pourView.sync(pourSession);
+    pourPanel.start(pourSession, pourReadout);
+    beginHandsOn(pourView, 'li', POUR_TEXT.brief);
+  }
+  function startPumpFor() {
+    if (pumpSession) return;
+    // 雨势按当天天气：小雨 0.6，大雨 1.2，暴雨 2
+    const rainByWeather = { light_rain: 0.6, heavy_rain: 1.2, storm: 2, typhoon: 2 };
+    pumpSession = startPitPump(rainByWeather[state.weather.today.type] ?? 1);
+    handsOnGame = 'pump';
+    pumpView.show();
+    pumpView.sync(pumpSession);
+    pumpPanel.start(pumpSession, pumpReadout);
+    beginHandsOn(pumpView, 'li', PUMP_TEXT.brief);
+  }
+  // 两个玩法开始时共用的收尾：收起会挡画面的界面、锁住相机方向键、飞到机位、暂停时间
+  function beginHandsOn(view, speaker, brief) {
+    dispatchPanel.setVisible(false);
+    document.querySelector('#debug-panel')?.style.setProperty('display', 'none');
+    cameraRig.pan?.setKeyboardEnabled(false);   // 方向键归布料杆 / 抽水管
+    camFly.flyTo(view.center, 46, 0.9, view.cameraFrom);
+    radio.addLine(speaker, brief, { typewriter: true });
+    pauseForHandsOn();
+  }
+  function finishHandsOn(eventId, optionKey) {
+    const session = eventId === 'E24' ? pourSession : pumpSession;
+    if (!session) return;
+    resumeAfterHandsOn();
+    const active = state.events.active;
+    if (eventId === 'E24') { pourSession = null; pourView.hide(); } else { pumpSession = null; pumpView.hide(); }
+    handsOnGame = null;
+    for (const key of Object.keys(handsOnKeys)) handsOnKeys[key] = false;
+    cameraRig.pan?.setKeyboardEnabled(true);   // 方向键还给相机
+    cameraRig.controls.enabled = true;
+    dispatchPanel.setVisible(true);
+    document.querySelector('#debug-panel')?.style.removeProperty('display');
+    // 调试接口可能已经结算过（事件不再是这个事件）：不重复结算
+    if (active !== eventId || !optionKey) return;
+    const settled = settleHandsOn(state, eventId, optionKey);
+    if (!settled) return;
+    const text = eventId === 'E24' ? POUR_TEXT : PUMP_TEXT;
+    radio.addLine('system', text.result[settled.key]);
+    if (settled.result.reply) radio.addLine(settled.result.reply.npc, settled.result.reply.text, { typewriter: true });
+    audio.stopSpeech('event');
+    saveNow();
+  }
+  // 面板读数：把规则层的状态换成屏幕上的文字
+  function pourReadout(session) {
+    const st = pourStatus(session);
+    const index = st.cell;
+    const r = POUR_TEXT.readout;
+    let gaugeText;
+    if (index < 0) gaugeText = r.offSlab;
+    else {
+      const fill = session.cells[index];
+      gaugeText = fill >= POUR_MAX ? r.over : fill >= POUR_MIN ? r.enough : fill > 0.01 ? r.filling.replace('{pct}', String(Math.round(fill * 100))) : r.empty;
+    }
+    const warn = index >= 0 && session.cells[index] > POUR_MAX;
+    return {
+      left: st.left, step: pourHint(session),
+      stats: `${fill(POUR_TEXT.progress, { good: st.good, total: st.total })} · ${fill(POUR_TEXT.overflow, { n: st.over })}`,
+      gauge: [{ text: gaugeText, ok: index >= 0 && cellOk(session.cells[index]), warn }],
+      extra: POUR_TEXT.range,
+    };
+  }
+  function pumpReadout(session) {
+    const st = pumpStatus(session);
+    const level = st.rain < 0.6 ? PUMP_TEXT.rain.light : st.rain < 1.3 ? PUMP_TEXT.rain.normal : PUMP_TEXT.rain.heavy;
+    // 最深的一处积水（还没到安全线的）
+    const worst = st.levels.reduce((best, l, i) => (l > best.level ? { level: l, i } : best), { level: -1, i: 0 });
+    const safe = worst.level <= PUMP_SAFE_LEVEL;
+    return {
+      left: st.left, step: pumpHint(session),
+      stats: fill(PUMP_TEXT.progress, { safe: st.safe, total: st.total }),
+      gauge: [
+        { text: level, ok: false },
+        { text: fill(PUMP_TEXT.level.high, { pct: Math.round(worst.level * 100) }), ok: safe, warn: !safe },
+      ],
+    };
+  }
+  window.addEventListener('keydown', (e) => {
+    const key = HANDSON_KEYS[e.code];
+    if (!key || !handsOnGame) return;
+    const panel = handsOnGame === 'pour' ? pourPanel : pumpPanel;
+    if (panel.finished) return;
+    // 焦点在输入框里时不抢按键；打开了设置或事件卡时也不动
+    if (e.target.closest?.('input,textarea,select,[contenteditable="true"]')) return;
+    if (settingsPanel.visible || eventModal.visible || termCard.visible || almanac.visible) return;
+    handsOnKeys[key] = true;
+    e.preventDefault();   // 空格是"暂停"的快捷键，玩法期间归出料（抽水）
+  });
+  window.addEventListener('keyup', (e) => {
+    const key = HANDSON_KEYS[e.code];
+    if (key) handsOnKeys[key] = false;
+  });
+  window.addEventListener('blur', () => { for (const key of Object.keys(handsOnKeys)) handsOnKeys[key] = false; });
 
   // 巡检找茬（T24）：E15 不再弹三选一，玩家在 90 秒内找出工地上的 6 处隐患。
   // 找到几处换算成原 E15 的选项键结算，安全值、费用、记忆都沿用原事件。无人演示和调试快进仍按选项键作答。
@@ -1664,29 +1810,20 @@ async function startGame() {
     document.getElementById('ui').style.display = 'none';
     // 本局延时片：把这一局每 3 天记下的进度按顺序回放一遍（可跳过）
     if (!failed && timelapseDuration(state) > 0) await playTimelapse();
-    const quick = !failed && await playCompletion(core, state, debug ? 6 : 1, !demoMode) === 'quick';
+    // 竣工演出不再提供"直接看本局成果"的捷径按钮（用户要求去掉）；演出走完整流程。
+    // 竣工对照图和"这局发生的事"原来只在捷径的评分页上显示，现在在正常流程的评分页上显示。
+    if (!failed) await playCompletion(core, state, debug ? 6 : 1);
     if (!failed) {
       try { content.comparison = captureCampusComparison(core, state); } catch { content.comparison = null; }
     }
     try {
       content.screenshot = content.comparison?.after || core.renderer.domElement.toDataURL('image/png');
     } catch { content.screenshot = null; }
-    if (quick) {
-      const summary = showScore(content, state, {
-        quick: true,
-        async onBook() {
-          summary.overlay.inert = true;
-          try { await showEnding(content, { directBook: true }); }
-          finally { summary.overlay.inert = false; }
-        },
-      });
-    } else {
-      window.__game.endingStage = 'ending';
-      await showEnding(content);
-      window.__game.endingStage = 'credits';
-      await showCredits(content.credits, { duration: debug ? 12000 : 90000 });
-      showScore(content, state);
-    }
+    window.__game.endingStage = 'ending';
+    await showEnding(content);
+    window.__game.endingStage = 'credits';
+    await showCredits(content.credits, { duration: debug ? 12000 : 90000 });
+    showScore(content, state, { showResults: true });
     window.__game.endingStage = 'score';
     if (saveEnabled && endingSave !== null) clearSaveIfUnchanged(endingSave);
     saveEnabled = false;
@@ -1728,11 +1865,14 @@ async function startGame() {
       const cam = core.camera;
       const startPos = cam.position.clone();
       const startTgt = cameraRig.controls.target.clone();
-      // 镜头拉到能看全整个校园的位置（以校园中心为轴），而不是沿用结算前的近景
-      const orbitTarget = new THREE.Vector3(0, 20, 40);
-      const radius = 760;
-      const height = 420;
-      const startAngle = Math.atan2(startPos.x - orbitTarget.x, startPos.z - orbitTarget.z);
+      // 镜头固定在校园正南侧上空（以校园中心为轴），全程只缓慢摆过一个小角度，不沿用结算前的近景。
+      // 上一版从玩家竣工那一刻的方位起绕半圈：多数角度下校园只占画面中间一小块，四周大片空地显得发灰。
+      // 距离、高度和摆动幅度写在 data/config.js 的 TIMELAPSE_CAM：镜头离得太远，雾会把整段回放压成灰白。
+      const orbitTarget = new THREE.Vector3(0, TIMELAPSE_CAM.lookY, 40);
+      const radius = TIMELAPSE_CAM.radius;
+      const height = TIMELAPSE_CAM.height;
+      // 从正南偏西一点摆到正南偏东一点（0 弧度 = 正南）
+      const startAngle = -TIMELAPSE_CAM.sweep / 2;
       const began = performance.now();
       let done = false;
       const finish = () => {
@@ -1759,8 +1899,8 @@ async function startGame() {
         const frame = frameAt(state, t);
         if (!frame || t >= duration) { finish(); return; }
         for (const id of Object.keys(frame.vdays)) vis.set(id, frame.vdays[id]);
-        // 回放时镜头绕场地缓慢转半圈
-        const angle = startAngle + (t / duration) * Math.PI * 0.5;
+        // 回放时镜头绕着正南方向缓慢摆过一个小角度
+        const angle = startAngle + (t / duration) * TIMELAPSE_CAM.sweep;
         cam.position.set(orbitTarget.x + Math.sin(angle) * radius, height, orbitTarget.z + Math.cos(angle) * radius);
         cameraRig.controls.target.copy(orbitTarget);
         cameraRig.controls.update();
@@ -1768,8 +1908,12 @@ async function startGame() {
         fill.style.width = `${Math.min(100, (t / duration) * 100)}%`;
         for (const m of marks) m.dot.classList.toggle('on', m.day <= frame.day);
         core.updateScene((b) => vis.get(b.id), now / 1000, { night: 0, siteDay: frame.siteDay });
-        // 渲染环境自己构造：帧循环里的 envRender 是局部变量，这里取不到
-        const env = { ...envFromState(state, now / 1000), t: now / 1000, siteDay: frame.siteDay };
+        // 渲染环境固定用晴天，不沿用竣工当天的天气：原来每一帧都按结算当天的天气渲染，
+        // 竣工那天如果是雾天或雨天，回放里就会下雨、起雾。
+        // 只固定天气还不够：雾按镜头到景物的距离累积，镜头离得远，晴天也会灰白，所以机位也要近（见 TIMELAPSE_CAM）。
+        // 环境参数写在 data/climate.js 的 WEATHER.sunny.env。
+        const sunny = WEATHER.sunny.env;
+        const env = { day: frame.siteDay, tod: 10, cloud: sunny.cloud, rain: 0, wet: 0, fog: sunny.fog, night: 0, wind: 0, t: now / 1000, siteDay: frame.siteDay };
         env._derived = core.applyEnvironment(env);
         const updateShadow = now - lastTimelapseShadow > SHADOW_MIN_INTERVAL;
         if (updateShadow) lastTimelapseShadow = now;
@@ -1799,6 +1943,39 @@ async function startGame() {
     trussState() {
       if (!trussSession) return null;
       return { ...trussStatus(trussSession), hook: { ...trussSession.hook }, slot: slotOf(trussSession.placed.length), yard: { x: TRUSS_YARD.x, z: TRUSS_YARD.z } };
+    },
+    // 把当前这次机会的倒计时拨到只剩 1 秒（调试和自动化测试用）：验证"超时后能再试一次"时不用真等 180 秒
+    trussExpireSoon() {
+      if (!trussSession || trussSession.phase === 'done') return false;
+      trussSession.elapsed = TRUSS_TIME_LIMIT - 1;
+      return true;
+    },
+    // 让当前这次机会按指定的结果结束（调试和自动化测试用）：'A' 放满零碰撞，'C' 放满有碰撞，'B' 只放稳 placed 段后超时。
+    // 只结束这一次机会并让面板显示结果，不替玩家结算事件（"继续"或"再试一次"仍由玩家点）。
+    trussEndWith(key, placed = TRUSS_SEGMENTS) {
+      if (!trussSession || trussSession.phase === 'done') return false;
+      const full = key === 'A' || key === 'C';
+      trussSession.placed = Array.from({ length: full ? TRUSS_SEGMENTS : Math.max(0, Math.min(TRUSS_SEGMENTS - 1, placed)) }, (_, i) => i);
+      trussSession.bumps = key === 'C' ? 2 : 0;
+      trussSession.carrying = -1;
+      trussSession.phase = 'done';
+      trussSession.result = key;
+      trussSession.elapsed = full ? trussSession.elapsed : TRUSS_TIME_LIMIT;
+      trussView.sync(trussSession);
+      trussPanel.finish();
+      return true;
+    },
+    // 混凝土浇筑 / 基坑抽水（调试和自动化测试用）：读当前状态
+    handsOnState() {
+      if (handsOnGame === 'pour' && pourSession) return { game: 'pour', ...pourStatus(pourSession), x: pourSession.x, cells: [...pourSession.cells] };
+      if (handsOnGame === 'pump' && pumpSession) return { game: 'pump', ...pumpStatus(pumpSession), x: pumpSession.x };
+      return null;
+    },
+    // 把当前这一次的倒计时拨到只剩 1 秒（调试和自动化测试用）
+    handsOnExpireSoon() {
+      if (handsOnGame === 'pour' && pourSession) { pourSession.elapsed = POUR_COLD_SECONDS - 1; return true; }
+      if (handsOnGame === 'pump' && pumpSession) { pumpSession.elapsed = PUMP_TIME_LIMIT - 1; return true; }
+      return false;
     },
     // 本局延时片：读记录和时长（调试和自动化测试用）；播放中可跳过
     timelapseState() {
@@ -1834,6 +2011,17 @@ async function startGame() {
         trussPanel.finish();
         if (result.ok && result.reply) radio.addLine(result.reply.npc, result.reply.text, { typewriter: true });
         return { ok: result.ok };
+      }
+      // 混凝土浇筑 / 基坑抽水进行中：直接按最好的结果收尾（先结算事件，再让面板显示结果）
+      for (const [id, session, view, panel, label] of [['E24', pourSession, pourView, pourPanel, 'pour'], ['E07', pumpSession, pumpView, pumpPanel, 'pump']]) {
+        if (session && state.events.active === id) {
+          session.phase = 'done'; session.result = 'A'; session.pumping = false;
+          view.sync(session);
+          const result = applyChoice(state, id, 'A');
+          panel.finish();
+          if (result.ok && result.reply) radio.addLine(result.reply.npc, result.reply.text, { typewriter: true });
+          return { ok: result.ok };
+        }
       }
       // 台风抢险进行中：直接按"全面防台"收尾
       if (prepSession && Object.hasOwn(TYPHOON_EVENTS, state.events.active)) {
@@ -1912,6 +2100,8 @@ async function startGame() {
   const shakeBase = new THREE.Vector3();
   // 天气画面参数插值（1.5 秒过渡）
   let envCur = { cloud: 0.3, rain: 0, wet: 0, fog: 0.0006 };
+  // 供应商停供期间传给施工场景的时间：停在断供开始的那一刻，机械动作就停了（见下面的渲染部分）
+  let siteTime = null;
   let fps = 0, fpsFrames = 0, fpsMark = performance.now();
 
   let echoScenePrimed = !echoTrial;
@@ -1965,6 +2155,19 @@ async function startGame() {
       audio.motor('amb_truss_motor.mp3', moving ? 0.5 : 0);
       if (events.finished) trussPanel.finish();
     }
+    // 混凝土浇筑 / 基坑抽水：按帧推进，刷新画面和面板
+    if (pourSession && !pourPanel.finished) {
+      const events = stepConcretePour(pourSession, handsOnKeys, Math.min(dt, 0.1));
+      pourView.sync(pourSession);
+      pourPanel.update();
+      if (events.finished) pourPanel.finish();
+    }
+    if (pumpSession && !pumpPanel.finished) {
+      const events = stepPitPump(pumpSession, handsOnKeys, Math.min(dt, 0.1));
+      pumpView.sync(pumpSession);
+      pumpPanel.update();
+      if (events.finished) pumpPanel.finish();
+    }
 
     // 先展示待处理事件，再决定是否推进；活跃事件本身比弹窗可见性更权威。
     // 玩家选了"稍后选择"的节气卡已经缩成小窗，不再重复弹出。
@@ -1987,12 +2190,16 @@ async function startGame() {
         const isTyphoon = Object.hasOwn(TYPHOON_EVENTS, ev.id) && !demoMode;
         const isTruss = ev.id === 'E18' && !demoMode;
         const isInspection = ev.id === 'E15' && !demoMode;
-        if (prepSession || trussSession || inspectionSession) {
+        const isPour = ev.id === 'E24' && !demoMode;
+        const isPump = ev.id === 'E07' && !demoMode;
+        if (prepSession || trussSession || inspectionSession || pourSession || pumpSession) {
           // 动手玩法进行中：什么都不做
-        } else if (isTyphoon || isTruss || isInspection) {
+        } else if (isTyphoon || isTruss || isInspection || isPour || isPump) {
           if (isTyphoon) startTyphoonPrepFor(ev.id);
           else if (isTruss) startTrussLiftFor();
-          else startInspectionFor();
+          else if (isInspection) startInspectionFor();
+          else if (isPour) startPourFor();
+          else if (isPump) startPumpFor();
           // 动手玩法期间不朗读事件正文：玩家此刻在操作，正文是一大段剧情独白，念出来只会干扰。
           // 玩法本身的开场提示由各自的开始函数发一条短句（见 start*For）。
           audio.play('sfx_event.mp3');
@@ -2039,6 +2246,16 @@ async function startGame() {
             audio.play('sfx_milestone.mp3');
             if (output.id === 'M4') recordMark(state, 'done');
           } else if (output.type === 'typhoon') recordMark(state, 'typhoon');
+          // 资金状态变了（透支、银行收紧、材料断供，或者缓过来了）：李工在对讲里说明情况（文字在 data/finance-text.js）
+          else if (output.type === 'finance') {
+            const line = output.to === 'tight' ? FINANCE_TIGHT : FINANCE_CUTOFF;
+            const text = output.to === 'ok'
+              ? FINANCE_TEXT.radio.recovered
+              : fill(FINANCE_TEXT.radio[output.to], { cash: Math.round(Math.abs(state.cash)).toLocaleString(), line: Math.abs(line).toLocaleString() });
+            radio.addLine('li', text, { typewriter: true });
+            // 材料断供是最严重的一档：工地建不下去了，再弹一条醒目的提示（多停留一会儿）
+            if (output.to === 'cutoff') { toast.show(FINANCE_TEXT.label.cutoff, 7000); audio.play('sfx_alarm.mp3', 'sfx', 1); }
+          }
           // 预警音是柔和的双音（−17 LUFS），按原音量 0.65 播放会被紧张音乐盖住，改为与其他通知音同档
           else if (output.type === 'accident' || output.type === 'weatherWarn') audio.play('sfx_alarm.mp3', 'sfx', 1);
           if (output.type === 'notice' && output.text) radio.addLine('system', output.text, { typewriter: true });
@@ -2140,7 +2357,12 @@ async function startGame() {
       lastShadowNight = derived.night;
       shadowDirty = false;
     }
-    core.updateScene((b) => vis.get(b.id), now / 1000, { night: derived.night, siteDay: sd });
+    // 供应商停供期间工地上没有材料可干：把机械动作的时间冻结住，塔吊不再转动、挖掘机不再摆动、没有焊接火花。
+    // 画面上要看得出来"工地停了"，不能只是顶栏变一个字。
+    const cutOffNow = materialsCutOff(state);
+    if (cutOffNow) siteTime ??= now / 1000;
+    else siteTime = null;
+    core.updateScene((b) => vis.get(b.id), siteTime ?? now / 1000, { night: derived.night, siteDay: sd });
     // 镜头推近或拉远时挖掘机会换细节级别，阴影缓存要跟着重算一次
     if (core.constr.lodChanged) shadowDirty = true;
     core.rain.material.uniforms.uCam.value.copy(core.camera.position);

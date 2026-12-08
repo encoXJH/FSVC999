@@ -8,13 +8,14 @@
 import {
   TRUSS_SEGMENTS, TRUSS_TIME_LIMIT, TRUSS_FIELD, TRUSS_YARD, TRUSS_SLOT_Z0, TRUSS_SLOT_GAP, TRUSS_START_HEIGHT,
   TRUSS_WIND, TRUSS_SWAY, TRUSS_SPEED, TRUSS_LIFT_SPEED, TRUSS_MAX_HEIGHT, TRUSS_CLEAR_HEIGHT,
-  TRUSS_SNAP, TRUSS_SLOW, TRUSS_BUMP, TRUSS_RESULT, TRUSS_LAND_HEIGHT,
+  TRUSS_SNAP, TRUSS_SLOW, TRUSS_BUMP, TRUSS_RESULT, TRUSS_LAND_HEIGHT, TRUSS_ATTEMPTS,
 } from './data/config.js';
 
 export const slotOf = (index) => ({ x: 0, z: TRUSS_SLOT_Z0 + TRUSS_SLOT_GAP * index });
 
 // 开始一次吊装。wind 是风力（0–1），由调用方按当天天气给出，这里不读随机数。
-export function startTrussLift(wind = 0.5) {
+// attempt 是这是第几次机会（从 1 起），只用于界面标注。
+export function startTrussLift(wind = 0.5, attempt = 1) {
   return {
     hook: { x: TRUSS_YARD.x, z: TRUSS_YARD.z, y: TRUSS_START_HEIGHT, vx: 0, vz: 0, vy: 0 },
     carrying: -1,         // 吊着第几段（-1 表示空钩）
@@ -25,7 +26,15 @@ export function startTrussLift(wind = 0.5) {
     wind: Math.max(0, Math.min(1, wind)),
     phase: 'pickup',      // pickup（空钩去料场）→ place（送到空落点）→ done
     result: null,
+    attempt: Math.max(1, Math.min(TRUSS_ATTEMPTS, Math.trunc(attempt) || 1)),
   };
+}
+
+// 机会次数：这一次结束后还能不能重来（纯判定，不改状态）。
+// 拿到最好的结果（整体提升）或者机会已用完，就不能再来；其余情况都可以再试一次。
+export function trussCanRetry(session) {
+  if (!session || session.phase !== 'done') return false;
+  return session.result !== TRUSS_RESULT.clean && session.attempt < TRUSS_ATTEMPTS;
 }
 
 const axis = (keys, positive, negative) => (keys?.[positive] ? 1 : 0) - (keys?.[negative] ? 1 : 0);
@@ -162,5 +171,9 @@ export function trussStatus(session) {
     phase: session.phase,
     carrying: session.carrying,
     result: session.result,
+    attempt: session.attempt,                 // 这是第几次机会（从 1 起）
+    attempts: TRUSS_ATTEMPTS,                 // 一共几次机会
+    retriesLeft: Math.max(0, TRUSS_ATTEMPTS - session.attempt),   // 这次之后还剩几次机会
+    canRetry: trussCanRetry(session),
   };
 }

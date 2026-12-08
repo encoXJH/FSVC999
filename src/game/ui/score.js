@@ -2,13 +2,19 @@ import { generateStoneCandidates } from '../ai/chronicle.js';
 import { saveStone } from '../save.js';
 import { createProjectResults } from './project-results.js';
 import { TERM_SCORE_TEXT } from '../data/solar-terms.js';
+import { FINANCE_DEBT_SPLIT, FINANCE_DEBT_GRADE_MAX } from '../data/config.js';
+import { FINANCE_TEXT } from '../data/finance-text.js';
+
+const fill = (template, values) => template.replace(/\{(\w+)\}/g, (_, key) => values[key] ?? '');
 
 const DIMENSIONS = Object.freeze([
   ['duration', '工期', 300], ['quality', '质量', 250], ['safety', '安全', 200],
   ['cost', '成本', 150], ['heart', '人心', 100],
 ]);
 
-export function showScore(content, state, { quick = false, onBook } = {}) {
+// showResults：正常流程的评分页也显示竣工对照和"这局发生的事"。
+// 原来这些只在竣工演出的"直接看本局成果"捷径里显示；那个按钮按用户要求去掉了，内容改到这里。
+export function showScore(content, state, { quick = false, onBook, showResults = false } = {}) {
   const overlay = document.createElement('section');
   overlay.id = 'score-screen';
   overlay.className = 'score-screen';
@@ -29,6 +35,8 @@ export function showScore(content, state, { quick = false, onBook } = {}) {
   title.className = 'score-ending-title';
   title.textContent = content.title;
   page.append(kicker, grade, total, title);
+  // 正常流程的评分页也显示竣工对照和"这局发生的事"，但要有内容才显示这一块：
+  // 对照图没截到、纪事也为空的局不留下一个空的成果区。
   if (content.result?.id !== 'fail' && (content.comparison || content.projectMoments?.length || quick || onBook)) {
     page.classList.add('has-project-results');
     page.appendChild(createProjectResults(content, { quick, onBook }));
@@ -52,6 +60,25 @@ export function showScore(content, state, { quick = false, onBook } = {}) {
     dimensions.appendChild(row);
   }
   page.appendChild(dimensions);
+
+  // 待还债务：竣工结算后账上为负时显示欠了多少、预计多久还清；欠得太多时说明本局按"负债经营"结算
+  if (content.debt?.level && content.debt.level !== 'none') {
+    const debtBox = document.createElement('section');
+    debtBox.className = 'score-debt';
+    debtBox.dataset.level = content.debt.level;
+    const debtTitle = document.createElement('h2');
+    debtTitle.textContent = FINANCE_TEXT.debt.title;
+    const debtLine = document.createElement('p');
+    debtLine.textContent = fill(FINANCE_TEXT.debt.line, { debt: `-${content.debt.debt.toLocaleString()}`, months: content.debt.months });
+    debtBox.append(debtTitle, debtLine);
+    if (content.debt.gradeCapped) {
+      const capped = document.createElement('p');
+      capped.className = 'score-debt-heavy';
+      capped.textContent = fill(FINANCE_TEXT.debt.heavy, { split: FINANCE_DEBT_SPLIT.toLocaleString(), grade: FINANCE_DEBT_GRADE_MAX });
+      debtBox.appendChild(capped);
+    }
+    page.appendChild(debtBox);
+  }
 
   const achievementTitle = document.createElement('h2');
   achievementTitle.textContent = `本局成就 · ${content.achievements.length} / 16`;

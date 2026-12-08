@@ -1,13 +1,16 @@
 // 网架吊装（T24）：吊钩惯性、落位、碰撞、结果换算
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as config from '../src/game/data/config.js';
 import {
   TRUSS_SEGMENTS, TRUSS_TIME_LIMIT, TRUSS_RESULT, TRUSS_SNAP, TRUSS_SLOW, TRUSS_SWAY, TRUSS_SPEED,
-  TRUSS_YARD, TRUSS_SLOT_Z0, TRUSS_SLOT_GAP, TRUSS_START_HEIGHT, TRUSS_CLEAR_HEIGHT, TRUSS_FIELD,
+  TRUSS_YARD, TRUSS_SLOT_Z0, TRUSS_SLOT_GAP, TRUSS_START_HEIGHT, TRUSS_CLEAR_HEIGHT, TRUSS_FIELD, TRUSS_ATTEMPTS,
 } from '../src/game/data/config.js';
-import { startTrussLift, stepTrussLift, trussResult, trussStatus, slotOf } from '../src/game/truss-lift.js';
+import { startTrussLift, stepTrussLift, trussResult, trussStatus, slotOf, trussCanRetry } from '../src/game/truss-lift.js';
 
 const idle = { left: false, right: false, up: false, down: false, lift: false, lower: false };
+// trussStatus 里关于"机会次数"的字段（其余是原有的进度字段）
+const TRUSS_ATTEMPT_FIELDS = { attempt: 1, attempts: 1, retriesLeft: 1, canRetry: 1 };
 
 // 自动驾驶：按"预计滑行距离"提前松手，接近后降钩。
 // 落地后不能主动平移（规则如此），所以要先升到 1 米高再平移，接近目标再降下来——和玩家的操作顺序一致。
@@ -41,7 +44,11 @@ test('开局：空钩悬在料场上方，还没吊起任何一段', () => {
   const s = startTrussLift(0.5);
   assert.deepEqual([s.phase, s.carrying, s.placed.length, s.bumps, s.wind], ['pickup', -1, 0, 0, 0.5]);
   assert.deepEqual([s.hook.x, s.hook.z, s.hook.y], [TRUSS_YARD.x, TRUSS_YARD.z, TRUSS_START_HEIGHT]);
-  assert.deepEqual(trussStatus(s), { placed: 0, total: TRUSS_SEGMENTS, bumps: 0, left: TRUSS_TIME_LIMIT, phase: 'pickup', carrying: -1, result: null });
+  const status = trussStatus(s);
+  // 原有的进度字段逐项核对（整个对象比较会连带后面新增的机会次数字段）
+  assert.deepEqual(Object.fromEntries(Object.entries(status).filter(([k]) => !(k in TRUSS_ATTEMPT_FIELDS))), { placed: 0, total: TRUSS_SEGMENTS, bumps: 0, left: TRUSS_TIME_LIMIT, phase: 'pickup', carrying: -1, result: null });
+  // 机会次数字段：开局是第 1 次
+  assert.deepEqual(Object.fromEntries(Object.entries(status).filter(([k]) => k in TRUSS_ATTEMPT_FIELDS)), { attempt: 1, attempts: TRUSS_ATTEMPTS, retriesLeft: TRUSS_ATTEMPTS - 1, canRetry: false });
   // 落点从远到近排开，离料场足够远
   assert.ok(slotOf(0).z < slotOf(TRUSS_SEGMENTS - 1).z);
   assert.ok(TRUSS_YARD.z - slotOf(TRUSS_SEGMENTS - 1).z > TRUSS_SNAP * 2, '最后一个落点不能贴着料场');
@@ -160,6 +167,41 @@ test('同输入得到同结果；结束后不再推进', () => {
   stepTrussLift(done, { ...idle, left: true }, 1 / 60);
   assert.equal(JSON.stringify(done), before);
   assert.deepEqual(stepTrussLift(done, idle, 0), { picked: false, placed: false, bumped: false, finished: false });
+});
+
+test('机会次数：没拿到最好的结果可以再试，最多用完 TRUSS_ATTEMPTS 次', () => {
+  assert.equal(TRUSS_ATTEMPTS, 3, '用户要求一局给三次机会');
+  assert.deepEqual([trussStatus(startTrussLift(0)).attempt, trussStatus(startTrussLift(0)).attempts, trussStatus(startTrussLift(0)).retriesLeft],
+    [1, TRUSS_ATTEMPTS, TRUSS_ATTEMPTS - 1], '开局标注：第 1 次，还剩 2 次');
+  // 没结束（进行中）时不能重来
+  assert.equal(trussCanRetry(startTrussLift(0)), false, '进行中不算');
+  assert.equal(trussCanRetry(null), false);
+  // 第 1 次：时间到了没放满（B）→ 还能重来
+  const first = startTrussLift(0, 1);
+  first.placed = [0];
+  for (let i = 0; i < TRUSS_TIME_LIMIT * 60 + 10 && first.phase !== 'done'; i++) stepTrussLift(first, idle, 1 / 60);
+  assert.equal(first.result, TRUSS_RESULT.incomplete);
+  assert.equal(trussCanRetry(first), true, '没放满，可以再来一次');
+  assert.equal(trussStatus(first).retriesLeft, TRUSS_ATTEMPTS - 1);
+  // 第 2 次：放满了但有碰撞（C）→ 还能再来一次
+  const second = startTrussLift(0, 2);
+  second.phase = 'done'; second.result = TRUSS_RESULT.bumped;
+  assert.equal(trussCanRetry(second), true, '有碰撞，可以再来一次');
+  assert.equal(trussStatus(second).retriesLeft, TRUSS_ATTEMPTS - 2);
+  // 第 3 次：无论什么结果都不能再来（机会用完）
+  const third = startTrussLift(0, 3);
+  third.phase = 'done'; third.result = TRUSS_RESULT.incomplete;
+  assert.equal(trussCanRetry(third), false, '机会已用完');
+  assert.equal(trussStatus(third).retriesLeft, 0);
+  assert.equal(trussStatus(third).attempt, 3, '面板标注这是第 3 次');
+  // 拿到最好的结果（A）：不用再来
+  const best = startTrussLift(0, 1);
+  best.phase = 'done'; best.result = TRUSS_RESULT.clean;
+  assert.equal(trussCanRetry(best), false, '整体提升已经是最好的结果');
+  // 次数超出范围时按边界算，不会标注成第 0 次或第 4 次
+  assert.equal(startTrussLift(0, 0).attempt, 1);
+  assert.equal(startTrussLift(0, 99).attempt, TRUSS_ATTEMPTS);
+  assert.equal(startTrussLift(0.5, 2).wind, 0.5, '重来时当天的风力不变');
 });
 
 test('场地边界：出界会反弹，不会飞出场地', () => {

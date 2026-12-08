@@ -7,6 +7,8 @@ import { ACCEPTANCE_TEXT as ACCEPTANCE } from '../data/acceptance-text.js';
 import { TERM_HUD_TEXT as TERM_TEXT, ALMANAC_TEXT } from '../data/solar-terms.js';
 import { termStatus } from '../term-cards.js';
 import { stewardOn } from '../steward.js';
+import { financeState } from '../finance.js';
+import { FINANCE_TEXT } from '../data/finance-text.js';
 
 const fill = (template, values) => template.replace(/\{(\w+)\}/g, (_, key) => values[key] ?? '');
 
@@ -89,7 +91,13 @@ export function createHud(root, state, onSpeed, { onSettings, onHome, onAlmanac,
     setText(stewardBtn, 'steward', steward ? TERM_TEXT.stewardOn : TERM_TEXT.stewardOff);
     stewardBtn.classList.toggle('on', steward);
     const cash = Math.round(state.cash);
-    setText(cashEl, 'cash', `资金 ¥ ${cash.toLocaleString()} 万`);
+    // 资金为负后越亏越紧：透支（橙）、银行收紧（红）、材料断供（红 + 闪烁），并标注状态文字
+    const finance = financeState(state.cash);
+    const label = FINANCE_TEXT.label[finance];
+    setText(cashEl, 'cash', `资金 ¥ ${cash.toLocaleString()} 万${label ? ` · ${label}` : ''}`);
+    cashEl.classList.toggle('overdrawn', finance === 'overdrawn');
+    cashEl.classList.toggle('tight', finance === 'tight');
+    cashEl.classList.toggle('cutoff', finance === 'cutoff');
     if (lastCash !== null && cash !== lastCash) flashCash(cash - lastCash);
     lastCash = cash;
     // 总进度 = 已完成 WU / 总 WU

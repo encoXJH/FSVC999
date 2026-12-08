@@ -4,11 +4,11 @@
   "description": "《999天：一座校园的诞生》",
   "type": "module",
   "scripts": {
-    "start": "node server.mjs",
-    "test": "node --test tests/*.test.mjs",
-    "balance": "node scripts/balance.mjs",
-    "shot": "node scripts/shot.mjs",
-    "audio": "node scripts/make-audio.mjs"
+    "start": "node --max-old-space-size=4096 server.mjs",
+    "test": "node --max-old-space-size=4096 --test --test-concurrency=4 tests/*.test.mjs",
+    "balance": "node --max-old-space-size=4096 scripts/balance.mjs",
+    "shot": "node --max-old-space-size=4096 scripts/shot.mjs",
+    "audio": "node --max-old-space-size=4096 scripts/make-audio.mjs"
   },
   "license": "ISC",
   "dependencies": {

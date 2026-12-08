@@ -4,6 +4,7 @@ import { computeScore, grade, ending, achievements } from './scoring.js';
 import { dateOf } from './state.js';
 import { evalCond } from './cond.js';
 import { DEADLINE, FAIL_MAJOR } from './data/config.js';
+import { debtOutcome, capGrade } from './finance.js';
 import { termSummary, termBadges } from './term-cards.js';
 import { RESULT_TEXT } from './data/project-results.js';
 import { TRAIL_SCENE_TEXT } from './data/trail-scene.js';
@@ -40,6 +41,12 @@ function endingText(state, result, facts, score) {
   if (key === 'A' && n === DEADLINE) {
     template = template.replace('{date}，竣工验收通过。比合同约定早了 {early} 天。', `{date}，竣工验收通过。${def.variantN999}。`);
   }
+  // 竣工结算后的欠债：欠得多时结局本身就是"负债经营"（正文里写明金额和还清时间）；
+  // 欠得少时结局不变，在原正文后面接一段"账上还欠着多少、要还多久"。
+  const debt = debtOutcome(state.cash);
+  const debtValues = { debt: debt.debt.toLocaleString('en-US'), months: debt.months };
+  if (key === 'B_debt') template = fill(template, debtValues);
+  else if (debt.level === 'debt') template += `\n${fill(ENDINGS.debtNote, debtValues)}`;
   return fill(template, {
     N: n,
     date: dateOf(n),
@@ -170,7 +177,8 @@ export function buildEnding(state, { stones = [], production = {} } = {}) {
     result,
     days: state.milestones.M4.day || state.day,
     score,
-    grade: grade(score.total),
+    // 评级：欠债太多时最多到 B（结局是"负债经营"，评级不能还是 A 或 S）
+    grade: capGrade(grade(score.total), state.cash),
     title: ENDINGS[key].title,
     text: endingText(state, result, facts, score),
     epilogues,
@@ -182,5 +190,7 @@ export function buildEnding(state, { stones = [], production = {} } = {}) {
     credits: buildCredits(state, result, epilogues, production),
     achievements: achievements(state, { stones }),
     terms: { ...termSummary(state), badges: termBadges(state) },
+    // 竣工结算后的欠债（评分页显示"待还债务"用）；竣工失败时不算
+    debt: result.id === 'fail' ? { level: 'none', debt: 0, months: 0, gradeCapped: false } : debtOutcome(state.cash),
   };
 }

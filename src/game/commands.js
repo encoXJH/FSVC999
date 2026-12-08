@@ -6,6 +6,8 @@ import { changeAffinity } from './npc.js';
 import { TERM_SITE_ADDITIONS } from './data/term-consequences.js';
 import { noteRescue, noteSafetyRescue } from './term-consequences.js';
 import { canOrderConcrete, orderConcrete } from './concrete.js';
+import { hireCap } from './finance.js';
+import { FINANCE_TEXT } from './data/finance-text.js';
 
 const CREW_TRADES = ['earth', 'structure', 'finish'];
 const SPEAKERS = ['li', 'chen', 'fang', 'huang', 'zhou', 'zheng'];
@@ -128,7 +130,10 @@ export function validate(state, cmd) {
       const cur = state.crews[cmd.trade].n + state.crews[cmd.trade].incoming.reduce((a, i) => a + i.n, 0);
       const can = Math.min(cmd.n, def.max - cur);
       if (can <= 0) return { ok: false, code: 'max', human: `市场上${def.name}最多 ${def.max} 个，现在已经有 ${cur} 个` };
-      return { ok: true, truncated: can < cmd.n ? can : null };
+      // 银行收紧或供应商停供时招人受限（finance.js）：一次最多招 1 个队，路上的队伍满了就招不了
+      const cap = hireCap(state);
+      if (cap <= 0) return { ok: false, code: 'finance', human: FINANCE_TEXT.hireBlocked };
+      return { ok: true, truncated: can < cmd.n || cmd.n > cap ? Math.min(can, cap) : null };
     }
     case 'dismiss': {
       const cur = state.crews[cmd.trade].n;
@@ -199,7 +204,7 @@ function apply(state, cmd, options = {}) {
     case 'hire': {
       const def = TRADES[cmd.trade];
       const cur = state.crews[cmd.trade].n + state.crews[cmd.trade].incoming.reduce((a, i) => a + i.n, 0);
-      const n = Math.min(cmd.n, def.max - cur);
+      const n = Math.min(cmd.n, def.max - cur, hireCap(state));
       state.cash -= def.hireCost * n;
       state.spent.labor += def.hireCost * n;
       state.crews[cmd.trade].incoming.push({ arrive: state.day + def.arriveDays, n });

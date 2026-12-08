@@ -69,6 +69,9 @@ export const TRUSS_SLOW = 1.2;            // 放稳要求的速度上限（米/�
 export const TRUSS_BUMP = 1.5;            // 离已装好的段这么近（米）且吊得低，就算碰撞
 // 结果换算：全部放稳且没有碰撞 → 整体提升（原选项 A）；有碰撞但放满 → 分块吊装（原选项 C）；否则高空散装（原选项 B）
 export const TRUSS_RESULT = Object.freeze({ clean: 'A', bumped: 'C', incomplete: 'B' });
+// 机会次数：一局吊装最多试这么多次。第一次没拿到最好的结果（整体提升）时可以"再试一次"，
+// 每次重来都从头开始（6 段重新摆好、吊钩回料场、倒计时重置）。机会用完，按最后一次的结果结算。
+export const TRUSS_ATTEMPTS = 3;
 // T24 巡检找茬：90 秒内在工地里找出 6 处隐患，找到的比例换算成原来 E15 的三个选项。
 // 规则在 src/game/inspection.js（纯函数，不读时钟）。
 export const INSPECTION_SECONDS = 90;       // 限时
@@ -76,11 +79,65 @@ export const INSPECTION_HAZARDS = 6;        // 隐患数量
 export const INSPECTION_FULL = 5;           // 找到 5 处及以上：全部整改（原选项 A）
 export const INSPECTION_PARTIAL = 2;        // 找到 2–4 处：先改最要紧的（原选项 B）；更少：过了这阵子再说（原选项 C）
 export const INSPECTION_RESULT = Object.freeze({ full: 'A', partial: 'B', none: 'C' });
+// 混凝土浇筑（E24 寒潮）：亲手操作布料杆，把一块楼板的每一格浇到标定线。
+// 规则在 src/game/concrete-pour.js（纯函数，不读时钟、不用随机数）。
+export const POUR_CELLS = 8;              // 楼板分成几格
+export const POUR_FIELD = Object.freeze({ x: 16 });   // 楼板的半宽（米）：从 -16 到 16，每格 4 米
+export const POUR_CART_SPEED = 9;          // 布料杆左右移动的速度（米/秒）
+export const POUR_FILL_RATE = 0.55;        // 出料时每格高度的上涨速度（每秒）：一格浇到合格下限约 1.5 秒
+// 出料速度的手感依据：合格带是 80%–100%。0.55/秒时从下限到上限有 0.36 秒，玩家看得到读数变化、来得及松手。
+// 第一版是 0.9/秒：一格从空到溢出只有 1.1 秒，只能一下一下点按，没有判断的余地。
+export const POUR_MIN = 0.8;               // 每格浇到这个高度算"浇够了"
+export const POUR_MAX = 1.0;               // 超过这个高度就是溢出
+export const POUR_MAX_FILL = 1.3;          // 溢出后最多还能涨到多高
+export const POUR_SETTLE_SECONDS = 0.6;     // 所有格子都浇够后，停手这么久自动收面结束
+export const POUR_TIME_LIMIT = 120;        // 限时（秒）：混凝土的初凝时间
+export const POUR_COLD_SECONDS = 75;       // 寒潮天的限时：气温低，混凝土凝得快
+// 限时的依据：自动驾驶（每格精确对准、浇到 0.9 立即停手、不停顿）浇完 8 格要几十秒（见 tests/concrete-pour.test.mjs 的实测）。
+// 真人要移动、对准、判断何时松手，用时约为它的 1.3–1.7 倍：寒潮天给 75 秒，熟练的玩家来得及，手忙脚乱的会超时。
+// 第一版定的是 60 / 40 秒，寒潮天连完美操作都超时，最好的结果根本拿不到。
+// 结果换算：全部格子合格且没有溢出 → 保温养护（A）；合格 5–7 格，或者有溢出 → 寒潮期间停止浇筑（B）；
+// 合格不到 5 格 → 照常浇筑（C，最差：没浇好的楼板就留在那里了）
+export const POUR_RESULT = Object.freeze({ clean: 'A', partial: 'B', poor: 'C' });
+export const POUR_CLEAN_CELLS = 8;         // 最好的结果要求全部格子合格
+export const POUR_PARTIAL_CELLS = 5;       // 合格这么多格及以上算中等
+// 两个玩法的作业面摆在场地里的位置（世界坐标，米）。作业面是游戏层自建的临时摆件，要放在没有楼的空地上，
+// 否则会和校园里的楼、塔吊重叠。空地的位置按 layout.js 里各楼的分布查过：楼群南侧（z < -200）和东南角是空地。
+export const POUR_SITE = Object.freeze({ x: -120, z: -260 });   // 混凝土浇筑：楼群正南侧，镜头从南往北看，背后就是校园
+export const PUMP_SITE = Object.freeze({ x: 150, z: -240 });    // 基坑抽水：东南角的空地，和浇筑面分开
+// 基坑抽水（E07 梅雨泡坑）：雨还在下，操作抽水管把基坑里的积水抽到安全线以下。
+// 规则在 src/game/pit-pump.js（纯函数，不读时钟；水位的变化由带种子的确定性函数给出，不用随机数）。
+export const PUMP_TIME_LIMIT = 40;         // 限时（秒）。完美操作约 15 秒，真人约 20–25 秒
+export const PUMP_FIELD = Object.freeze({ x: 20 });   // 基坑的半宽（米）：抽水管从 -20 到 20 移动
+export const PUMP_PIPE_SPEED = 10;         // 抽水管左右移动的速度（米/秒）
+export const PUMP_RATE = 0.16;             // 抽水时正下方水位每秒下降多少（0..1）
+// 抽水速度要明显快过下雨回升（PUMP_RAIN_RATE），否则玩家按着抽水、水位却还在涨。
+// 0.16 时，离正下方 5 米处（约六成效果）每秒净降 0.076，按两三秒就能看出变化。第一版是 0.11，太弱。
+// 影响半径要大于相邻两处的间距（40 米 ÷ 5 处 = 8 米）：抽一处时旁边那一处也跟着降，玩家可以站在两处中间"一箭双雕"。
+// 第一版是 7 米，连相邻处都够不着。
+export const PUMP_RADIUS = 12;
+export const PUMP_RAIN_RATE = 0.008;       // 下雨时每处水位每秒回升多少。
+// 回升作用在全部 5 处上，抽水一次只作用在一处附近，所以回升不能高：
+//   0.02 时雨势 ≥ 1 连完美操作都超时（E07 默认是大雨天，最好的结果根本拿不到）；
+//   0.008 时雨势 0.5–1.2（小、中、大雨）都能在限时内抽完，暴雨（雨势 2）才抽不完。
+export const PUMP_SAFE_LEVEL = 0.25;       // 所有位置的积水都降到这个水位以下算安全
+export const PUMP_START_LEVEL = 0.6;       // 开始时每处的积水水位（0..1）：水面在坑的中段，往下抽的方向看得清
+export const PUMP_SPOTS = 5;              // 基坑里分成几处积水
+// 结果换算：限时内全部抽到安全线以下 → 抽排加固（A）；抽到一半以上 → 停工等雨停（B）；更少 → 边抽边干（C，风险最大）
+export const PUMP_RESULT = Object.freeze({ full: 'A', partial: 'B', poor: 'C' });
+export const PUMP_PARTIAL = 0.5;           // 抽到这个比例及以上算中等
 // T24 本局延时片：每 3 天记一帧各楼的进度，竣工后按记录回放 30 秒。
 // 规则在 src/game/timelapse.js（纯函数，不读时钟）；记录存在 state.timelapse 里，存档能带走。
 export const TIMELAPSE_EVERY = 3;           // 每隔几天记一帧
 export const TIMELAPSE_SECONDS = 30;        // 回放最长秒数
 export const TIMELAPSE_MARKS = Object.freeze(['typhoon', 'topping', 'semester', 'done']);   // 回放时显示的事件标记
+// 回放机位：镜头在校园正南侧上空，绕着校园中心做小幅度的缓慢环绕。height 是高度、radius 是离中心的水平距离（米），
+// sweep 是整段回放里转过的弧度，lookY 是镜头注视点离地的高度。
+// 原来是从玩家竣工那一刻的方位起绕 420 米高空转半圈：镜头离校园近一公里，雾按镜头到景物的距离累积，
+// 整段回放被压成一片灰白（用户截图"都是雾霾"）。实测同一个晴天场景，只把镜头从 77 米高、213 米远
+// 换到 420 米高、900 米远，画面就由清晰变成灰蒙蒙。
+// 这一组是对比 9 组机位后选的：整座校园都在画面里，颜色和游玩时一致。
+export const TIMELAPSE_CAM = Object.freeze({ height: 230, radius: 400, sweep: Math.PI / 6, lookY: 14 });
 
 // §5 政策（详见 policies.js）
 // §6 指标动态
@@ -131,6 +188,21 @@ export const LATE_PENALTY_MAX = 12000;
 export const INTEREST_RATE = 0.0003;     // 透支日息 0.03%
 export const FAIL_CASH = -25000;         // 资金低于此值持续 30 天失败
 export const FAIL_CASH_DAYS = 30;
+// 资金状态与负债结算（用户要求："资金为负，结尾应提到负债要还款；资金亏得太多，要有资金链断了无法继续建校的效果"）
+// 过程中按资金分档：透支（只计息）→ 银行收紧（利息加倍、招人受限）→ 供应商停供（要材料的阶段停工，建不下去）。
+export const FINANCE_TIGHT = -8000;        // 资金低于此值：银行收紧（利息加倍、招人受限）
+export const FINANCE_CUTOFF = -23000;     // 资金低于此值：供应商停供，基础、主体、网架、外装停工；回到此值以上复工
+export const FINANCE_CUTOFF_WAGE_RATE = 0.5; // 停供期间队伍的日费比例：没材料干等着，只拿一半。
+// 停供线的位置要用机器人对照着定（改动前 20 个种子：激进打法竣工 13 局、不指派不下单 20 局全部建成）：
+//   −15000：激进打法掉到 4 局，不下单的掉到 7 局——停供后没有进度款，资金越跌越深，再也回不到线以上；
+//   −20000：激进打法 6 局、不下单的 18 局，仍然误伤（激进打法的资金最低点中位数就是 −22300 左右）；
+//   −23000：只比失败线（−25000）高一点，留给真正亏空巨大的局面。
+export const FINANCE_TIGHT_RATE_MULT = 2;  // 银行收紧后的利息倍率
+export const FINANCE_TIGHT_HIRE_MAX = 1;  // 银行收紧后，一次最多招这么多个队（原来一次可以招多个）
+export const FINANCE_TIGHT_INCOMING_CAP = 2; // 银行收紧后，还在路上的队伍最多这么多个；到工地的队伍不受限（裁不裁由玩家决定）
+export const FINANCE_DEBT_SPLIT = 10000;   // 竣工结算后负债超过此值（万）：结局降为"负债经营"
+export const FINANCE_DEBT_GRADE_MAX = 'B'; // 负债经营时评级的上限
+export const FINANCE_REPAY_PER_MONTH = 300; // 预计还清时间：项目每月能拿出这么多万还债
 
 // T22 竣工验收门槛（03-DATA §9、04-STORY E26）
 export const ACCEPT_TRUST_MIN = 30;      // 信任低于此值：验收不通过，整改到回升

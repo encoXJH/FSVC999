@@ -21,6 +21,7 @@ import { createTermCard } from '../src/game/ui/term-card.js';
 import { createFeaturedChapter } from '../src/game/ui/title.js';
 import { showEchoTrial } from '../src/game/ui/echo-trial.js';
 import { createCompletionExit, createProjectResults } from '../src/game/ui/project-results.js';
+import { showScore } from '../src/game/ui/score.js';
 import { createTrailSceneCard } from '../src/game/ui/trail-scene.js';
 import { ECHO_TEXT } from '../src/game/data/echo-trial.js';
 import { createAlmanac } from '../src/game/ui/almanac.js';
@@ -175,6 +176,12 @@ class FakeElement extends FakeEventTarget {
   focus() { this.ownerDocument.activeElement = this; }
   click() { this.dispatchEvent({ type: 'click' }); }
   animate() { return { cancel() {} }; }
+  // 断言失败时 Node 会把实际值整个打印进错误信息。假元素里全是循环引用（ownerDocument、parentNode、
+  // classList.element），打印出来是几十 GB 的对象树，会把内存吃光（实测一条失败的断言分配到 27 GB）。
+  // 给出一个简短的自我描述，错误信息里只出现一行标签。
+  get [Symbol.for('nodejs.util.inspect.custom')]() {
+    return () => `<${this.tagName.toLowerCase()}${this.id ? ` id="${this.id}"` : ''}${this.className ? ` class="${this.className}"` : ''}>`;
+  }
   setPointerCapture(pointerId) { this.captures.add(pointerId); }
   hasPointerCapture(pointerId) { return this.captures.has(pointerId); }
   releasePointerCapture(pointerId) {
@@ -1065,6 +1072,25 @@ test('快速成果同时保留真实开工/竣工图与可读作品声明，普�
   const noCapture = createProjectResults({ ...content, comparison: null }, { quick: true });
   assert.equal(noCapture.querySelectorAll('img').length, 0);
   assert.notEqual(noCapture.querySelector('.project-declaration'), null);
+});
+
+test('竣工演出去掉"直接看本局成果"按钮后，正常流程的评分页仍显示竣工对照和本局纪事', (t) => {
+  const { root } = installDom(t);
+  const content = { days: 876, comparison: { before: 'data:image/jpeg;base64,a', after: 'data:image/jpeg;base64,b' },
+    projectMoments: ['第 150 天 · 风后清点完成'], credits: '完整片尾文字', grade: 'A', title: '如期而至',
+    score: { total: 817, duration: 290, quality: 200, safety: 180, cost: 100, heart: 47 }, achievements: [], result: { id: 'A' } };
+  // 正常流程（不走捷径）：评分页要有竣工对照和纪事。
+  // 测试用的假 DOM 只支持单层选择器，所以先取到成果区再在里面查。
+  const { page } = showScore(content, createState(1), { showResults: true });
+  const results = page.querySelector('.project-results');
+  assert.ok(results, '评分页显示竣工成果');
+  assert.deepEqual(results.querySelectorAll('img').map((image) => image.src), [content.comparison.before, content.comparison.after]);
+  assert.match(results.querySelector('.project-moments').textContent, /风后清点完成/);
+  // 正常流程不再重复显示作品声明和完整片尾（那两项在结局页和片尾已经展示过）
+  assert.equal(results.querySelector('.project-declaration'), null);
+  // 没有竣工成果的局（比如对照图没截到）不显示这一块
+  const plain = showScore({ ...content, comparison: null, projectMoments: [] }, createState(1), { showResults: true });
+  assert.equal(plain.page.querySelector('.project-results'), null);
 });
 
 test('寻迹作答后仍保留现场类别，观察关闭才还原面板', (t) => {

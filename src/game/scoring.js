@@ -3,6 +3,7 @@
 import { SCORE, DEADLINE, SEMESTER_DAY, HARD_CAP, FAIL_MAJOR, FAIL_CASH_DAYS, EARLY_BONUS_PER_DAY, EARLY_BONUS_MAX, LATE_PENALTY_PER_DAY, LATE_PENALTY_MAX, FINAL_RATE } from './data/config.js';
 import { ACHIEVEMENTS } from './data/achievements.js';
 import { evalCond } from './cond.js';
+import { debtOutcome } from './finance.js';
 
 // 计分（满分 1000）
 export function computeScore(state) {
@@ -62,13 +63,16 @@ export function ending(state) {
   // 2. C：受贿曝光或重大事故
   if (state.flags.bribe_exposed) return { id: 'C', variant: 'bribe' };
   if (state.accidents.major > 0) return { id: 'C', variant: 'accident', accDay: state.accidents.log.find((l) => l.level === 'major')?.day };
-  // 3. S：第 916 天前竣工，评分 >= 900，无重大事故
+  // 3. 负债经营：竣工结算后欠债太多（03-DATA §8）。排在受贿和事故之后（那两件事更严重），
+  //    排在 S、A 之前：一边欠着大笔的债，一边拿到最好的评价，说不过去。
+  if (debtOutcome(state.cash).level === 'heavy') return { id: 'B', variant: 'debt' };
+  // 4. S：第 916 天前竣工，评分 >= 900，无重大事故
   const finishDay = state.milestones.M4.day || state.day;
   const score = computeScore(state);
   if (finishDay < SEMESTER_DAY && score.total >= 900 && state.accidents.major === 0) return { id: 'S' };
-  // 4. A：第 999 天前竣工，评分 >= 650
+  // 5. A：第 999 天前竣工，评分 >= 650
   if (finishDay <= DEADLINE && score.total >= 650) return { id: 'A' };
-  // 5. B：其余
+  // 6. B：其余
   if (finishDay > DEADLINE) return { id: 'B', variant: 'late' };
   return { id: 'B', variant: 'low' };
 }

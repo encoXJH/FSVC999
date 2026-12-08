@@ -37,6 +37,12 @@
 }
 #hud-top .day { font-size: 18px; color: var(--gold); font-family: var(--mono); }
 #hud-top .cash { color: var(--gold); font-family: var(--mono); }
+/* 资金为负后越亏越紧（规则见 src/game/finance.js）：透支是橙色，银行收紧和材料断供是红色；断供是最严重的一档，加闪烁提醒 */
+#hud-top .cash.overdrawn { color: #f0a868; }
+#hud-top .cash.tight, #hud-top .cash.cutoff { color: #ef9185; }
+#hud-top .cash.cutoff { animation: cash-cutoff 1.1s ease-in-out infinite; }
+@keyframes cash-cutoff { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { #hud-top .cash.cutoff { animation: none; } }
 #hud-top .progress { color: var(--text-dim); }
 #hud-top .speed button {
   background: none;
@@ -580,6 +586,13 @@
 .score-bar { height: 5px; background: rgba(255,255,255,.1); }
 .score-bar i { display: block; height: 100%; background: var(--gold); }
 .score-page h2 { color: var(--gold); font-size: 16px; font-weight: 400; }
+/* 待还债务（竣工结算后账上为负）：橙色边框的提示框；欠得太多（负债经营）时用红色 */
+.score-debt { margin: 0 auto 28px; padding: 12px 18px; text-align: left; border: 1px solid rgba(240, 168, 104, .55); border-left: 3px solid #f0a868; background: rgba(240, 168, 104, .07); }
+.score-debt h2 { margin: 0 0 4px; color: #f0a868; }
+.score-debt p { margin: 2px 0; font-size: 14px; line-height: 1.7; color: var(--text); }
+.score-debt[data-level="heavy"] { border-color: rgba(239, 145, 133, .6); border-left-color: #ef9185; background: rgba(239, 145, 133, .08); }
+.score-debt[data-level="heavy"] h2 { color: #ef9185; }
+.score-debt .score-debt-heavy { font-size: 13px; color: var(--text-dim); }
 .achievement-list { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .achievement-item { border: 1px solid var(--border); padding: 7px 12px; color: var(--gold); font-size: 13px; }
 .achievement-empty { color: var(--text-dim); font-size: 13px; }
@@ -1280,9 +1293,13 @@
 }
 #truss-lift[hidden] { display: none; }
 .truss-lift-title { color: var(--gold); font-size: 16px; letter-spacing: .12em; }
+/* 机会次数：标注在标题右边；最后一次机会时变红 */
+.truss-lift-attempt { float: right; font: 600 13px/1.4 var(--mono); letter-spacing: 0; color: var(--text-dim); border: 1px solid var(--border); padding: 1px 8px; }
+.truss-lift-attempt.last { color: #ef9185; border-color: rgba(239, 145, 133, .6); }
 .truss-lift-brief { font-size: 12px; color: var(--text-dim); margin: 4px 0 8px; }
 /* 当前步骤：面板里最显眼的一行，写明现在该按哪个键 */
 .truss-lift-step { min-height: 2.9em; padding: 8px 10px; margin-bottom: 8px; border-left: 3px solid var(--gold); background: rgba(243, 200, 115, .1); color: var(--text); font-size: 15px; line-height: 1.45; }
+.truss-lift-step[hidden] { display: none; }
 .truss-lift-readout { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 4px; font: 13px var(--mono); color: var(--text-dim); }
 .truss-lift-readout .ok { color: #91d89d; }
 /* 对准读数：离目标多远、偏在哪边、风往哪吹 */
@@ -1300,6 +1317,43 @@
 .truss-lift-result[data-key="C"] { border-left-color: #f0a868; }
 .truss-lift-next { display: block; width: 100%; margin-top: 10px; padding: 9px 14px; border: 1px solid var(--gold); background: var(--gold); color: #19120a; font: 700 14px var(--serif); cursor: pointer; }
 .truss-lift-next[hidden] { display: none; }
+/* 结果出来后的两个按钮并排："再试一次"（还能重来时）和"继续" */
+.truss-lift-actions { display: flex; gap: 8px; }
+.truss-lift-actions button { flex: 1; }
+.truss-lift-retry { display: block; margin-top: 10px; padding: 9px 14px; border: 1px solid var(--gold); background: var(--gold); color: #19120a; font: 700 14px var(--serif); cursor: pointer; }
+.truss-lift-retry[hidden] { display: none; }
+/* 还能重来时"继续"是次要按钮（直接按这一次的结果结算） */
+.truss-lift-retry:not([hidden]) + .truss-lift-next { margin-top: 10px; background: none; color: var(--gold); }
+/* 上一次差在哪：和"当前步骤"同一块位置，用偏暖的边色区别于步骤提示 */
+.truss-lift-retry-why { border-left-color: #f0a868; background: rgba(240, 168, 104, .1); }
+.truss-lift-retry-why[hidden] { display: none; }
+
+/* 键盘操作类动手玩法的通用面板（混凝土浇筑、基坑抽水）：位置、配色和网架吊装的面板一致 */
+.hands-on {
+  position: absolute; top: 64px; left: 250px; width: min(420px, calc(100vw - 280px)); padding: 12px 16px;
+  pointer-events: auto; background: rgba(8, 12, 18, .92); border: 1px solid var(--gold); box-shadow: 0 12px 40px rgba(0, 0, 0, .5);
+  font: 13px/1.6 var(--serif); z-index: 14;
+}
+.hands-on[hidden] { display: none; }
+.hands-on-title { color: var(--gold); font-size: 16px; letter-spacing: .12em; }
+.hands-on-brief { font-size: 12px; color: var(--text-dim); margin: 4px 0 8px; }
+.hands-on-step { min-height: 2.4em; padding: 8px 10px; margin-bottom: 6px; border-left: 3px solid var(--gold); background: rgba(243, 200, 115, .1); color: var(--text); font-size: 15px; line-height: 1.45; }
+.hands-on-step[hidden] { display: none; }
+/* 读数：当前这一格（或这一处）的状态。合格是绿色，不合格（溢出、积水太深）是红色 */
+.hands-on-gauge { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 2px 0 4px; font: 13px var(--mono); color: var(--text-dim); }
+.hands-on-gauge .ok { color: #91d89d; }
+.hands-on-gauge .warn { color: #ef9185; }
+.hands-on-time { font: 700 28px/1.2 var(--mono); color: var(--text); margin: 6px 0 2px; }
+.hands-on-time.urgent { color: #ef9185; }
+.hands-on-stats { font-size: 13px; }
+.hands-on-keys { font: 12px var(--mono); color: var(--gold-dim); margin-top: 6px; }
+.hands-on-extra { margin-top: 6px; font-size: 12px; color: var(--text-dim); }
+.hands-on-extra[hidden] { display: none; }
+.hands-on-result { margin-top: 8px; padding: 8px 10px; border-left: 3px solid var(--gold); background: rgba(243, 200, 115, .07); }
+.hands-on-result[data-key="B"] { border-left-color: #f0a868; }
+.hands-on-result[data-key="C"] { border-left-color: #ef9185; }
+.hands-on-next { display: block; width: 100%; margin-top: 10px; padding: 9px 14px; border: 1px solid var(--gold); background: var(--gold); color: #19120a; font: 700 14px var(--serif); cursor: pointer; }
+.hands-on-next[hidden] { display: none; }
 
 /* 巡检找茬（T24）：左上角说明 + 倒计时 + 进度 */
 #inspection {
@@ -1354,15 +1408,17 @@
 .judge-home { background: none; color: var(--gold); }
 .judge-replay:focus-visible, .judge-home:focus-visible { outline: 2px solid var(--gold-dim); outline-offset: 2px; }
 
-/* 本局延时片（T24）：底部标题、当前天、进度条和事件标记 */
-.timelapse { position: fixed; left: 50%; bottom: 8vh; transform: translateX(-50%); width: min(680px, calc(100vw - 40px)); padding: 14px 18px 12px; background: rgba(8, 12, 18, .88); border: 1px solid var(--gold-dim); font: 13px/1.6 var(--serif); color: var(--text); z-index: 40; }
-.timelapse-title { color: var(--gold); font-size: 16px; letter-spacing: .12em; }
-.timelapse-day { font: 700 24px/1.3 var(--mono); margin: 2px 0 8px; }
-.timelapse-track { position: relative; height: 6px; background: rgba(243, 200, 115, .16); margin-bottom: 10px; }
+/* 本局延时片（T24）：贴着画面顶边的一条信息条（标题、当前天、跳过在一行，进度条和事件标记在下面）。
+   原来在画面底部中间：会压住校园的下半部分（校门、广场、宿舍）。回放期间游戏界面全部隐藏，顶边是空的。 */
+.timelapse { position: fixed; left: 0; right: 0; top: 0; display: grid; grid-template-columns: auto auto 1fr auto; grid-template-rows: auto auto; align-items: center; column-gap: 18px; row-gap: 0; padding: 10px 22px 14px;
+  background: linear-gradient(to bottom, rgba(8, 12, 18, .93), rgba(8, 12, 18, .78)); border-bottom: 1px solid var(--gold-dim); font: 13px/1.6 var(--serif); color: var(--text); z-index: 40; }
+.timelapse-title { grid-column: 1; grid-row: 1; color: var(--gold); font-size: 15px; letter-spacing: .12em; white-space: nowrap; }
+.timelapse-day { grid-column: 2; grid-row: 1; font: 700 20px/1.3 var(--mono); margin: 0; white-space: nowrap; }
+.timelapse-track { grid-column: 1 / -1; grid-row: 2; position: relative; height: 6px; margin: 8px 0 0; background: rgba(243, 200, 115, .16); }
 .timelapse-track i { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--gold); }
 .timelapse-mark { position: absolute; top: -4px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; border: 2px solid var(--gold-dim); background: rgba(8, 12, 18, .9); }
 .timelapse-mark.on { background: var(--gold); border-color: var(--gold); }
-.timelapse-skip { position: absolute; top: 12px; right: 14px; padding: 4px 12px; border: 1px solid var(--border); background: none; color: var(--text-dim); font: 12px var(--serif); cursor: pointer; }
+.timelapse-skip { grid-column: 4; grid-row: 1; justify-self: end; align-self: center; min-height: 32px; padding: 4px 14px; border: 1px solid var(--border); background: none; color: var(--text-dim); font: 12px var(--serif); cursor: pointer; }
 .timelapse-skip:hover, .timelapse-skip:focus-visible { border-color: var(--gold); color: var(--text); outline: none; }
 
 /* 窄屏布局修正（放在文件末尾，覆盖前面的基础规则）：
