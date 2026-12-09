@@ -49,6 +49,7 @@ import { createPitPumpView } from './pit-pump-view.js';
 import { startConcretePour, stepConcretePour, pourHint, pourStatus, cellOk, cellAt } from './concrete-pour.js';
 import { startPitPump, stepPitPump, pumpHint, pumpStatus } from './pit-pump.js';
 import { createHandsOnPanel } from './ui/hands-on.js';
+import { installClickFeedback } from './ui/click-feedback.js';
 import { POUR_TEXT, PUMP_TEXT } from './data/hands-on-text.js';
 import { POUR_MIN, POUR_MAX, POUR_MAX_FILL, POUR_FIELD, POUR_COLD_SECONDS, PUMP_TIME_LIMIT, PUMP_FIELD, PUMP_SAFE_LEVEL, POUR_SITE, PUMP_SITE } from './data/config.js';
 import { createInspectionView } from './inspection-view.js';
@@ -733,6 +734,9 @@ async function startGame() {
   echoCue.hidden = true;
   gameUi.appendChild(echoCue);
   document.body.appendChild(gameUi);
+  // 点击反馈：界面上所有按钮和可点击的元素，按下时缩小变亮，点击时有一圈波纹和一声"嗒"。
+  // 监听器装在 document.body 上：事件卡、结局页、评分页这些弹层有的直接挂在 body 下，不在 gameUi 里面。
+  const clickFeedback = installClickFeedback(document.body, audio);
   const objectives = !chapterTrial && !demoMode && !debug && !q.has('jump')
     ? createSiteObjectives(gameUi, state, { focus: (id) => focusPackage(id, 160) }) : null;
   const hudMain = document.createElement('div');
@@ -796,6 +800,7 @@ async function startGame() {
     const op = delta > 0 ? (trade === 'crane' ? 'rent_crane' : 'hire') : (trade === 'crane' ? 'return_crane' : 'dismiss');
     const r = execute(state, { op, trade, n: Math.abs(delta) });
     toast.show(r.ok ? r.summary : r.human);
+    if (!r.ok) clickFeedback.reject();   // 招满了、钱不够等：按钮抖一下并响一声"不行"，否则点了没反应会像坏了
     if (r.ok && delta > 0 && speed === 0) {
       const { incoming } = trade === 'crane' ? state.cranes : state.crews[trade];
       const day = Math.min(...incoming.map((batch) => batch.arrive));
@@ -804,6 +809,7 @@ async function startGame() {
   }, (key, value) => {
     const r = execute(state, { op: 'set_policy', key, value });
     toast.show(r.ok ? r.summary : r.human);
+    if (!r.ok) clickFeedback.reject();
   });
 
   // 界面状态类：样式规则靠这些类决定各提示的位置和显隐。
@@ -1861,7 +1867,8 @@ async function startGame() {
     window.__game.endingStage = 'ending';
     await showEnding(content);
     window.__game.endingStage = 'credits';
-    await showCredits(content.credits, { duration: debug ? 12000 : 90000 });
+    // 片尾默认 45 秒（按住空格 10 倍速，回车 / Escape / 按钮直接跳过）；调试模式缩短到 12 秒
+    await showCredits(content.credits, { duration: debug ? 12000 : 45000 });
     showScore(content, state, { showResults: true });
     window.__game.endingStage = 'score';
     if (saveEnabled && endingSave !== null) clearSaveIfUnchanged(endingSave);

@@ -310,6 +310,45 @@ test('片尾结束后清理所有键盘和指针监听器', async (t) => {
   assert.equal(window.innerHeight, 0);
 });
 
+test('片尾可以直接跳过：点"跳过片尾"或按回车 / Escape，立即结束并清理干净', async (t) => {
+  const { document } = installDom(t, { innerHeight: 0 });
+  const frames = [];
+  setGlobal(t, 'requestAnimationFrame', (callback) => { frames.push(callback); return frames.length; });
+  setGlobal(t, 'setTimeout', (callback) => { callback(); return 0; });
+  // 1) 点"跳过片尾"：不播直接结束
+  let promise = showCredits('字幕', { duration: 60000 });
+  const skip = document.getElementById('credits-screen').querySelector('.credits-skip');
+  assert.ok(skip, '有"跳过片尾"按钮');
+  assert.equal(skip.textContent, '跳过片尾');
+  skip.dispatchEvent({ type: 'click' });
+  await promise;
+  assert.equal(document.getElementById('credits-screen'), null, '跳过后片尾消失');
+  assert.equal(document.listenerCount('keydown'), 0, '键盘监听器已清理');
+  assert.equal(document.listenerCount('pointerup'), 0, '指针监听器已清理');
+  // 2) 按回车和 Escape：同样直接结束
+  for (const code of ['Enter', 'Escape']) {
+    promise = showCredits('字幕', { duration: 60000 });
+    document.dispatchEvent({ type: 'keydown', code, preventDefault() { this.defaultPrevented = true; } });
+    await promise;
+    assert.equal(document.getElementById('credits-screen'), null, `按 ${code} 后片尾消失`);
+    assert.equal(document.listenerCount('keydown'), 0, `按 ${code} 后键盘监听器已清理`);
+  }
+});
+
+test('片尾播完立即进入评分页，不再有 3 秒的黑屏等待', async (t) => {
+  const { document } = installDom(t, { innerHeight: 0 });
+  const frames = [];
+  setGlobal(t, 'requestAnimationFrame', (callback) => { frames.push(callback); return frames.length; });
+  // setTimeout 不执行：如果播完后还要等 3 秒，这个 Promise 就不会完成
+  let finished = false;
+  setGlobal(t, 'setTimeout', () => 0);
+  const promise = showCredits('字幕', { duration: 1 }).then(() => { finished = true; });
+  frames.shift()(performance.now() + 101);
+  await promise;
+  assert.equal(finished, true, '播完立刻结束');
+  assert.equal(document.getElementById('credits-screen'), null);
+});
+
 test('探探学校标注移动、俯视，天气选择走独立的查看器回调', (t) => {
   const { document } = installDom(t);
   const changed = [];
