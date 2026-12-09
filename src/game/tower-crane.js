@@ -1,175 +1,266 @@
 // src/game/tower-crane.js — 塔吊吊装的规则层（E27）
 // 纯函数：不碰 DOM、Three.js、时钟或随机数。
 //
-// 塔吊有三个动作同时由玩家控制：回转（角度 θ）、变幅（小车在大臂上的距离 r）、起升（吊钩高度 h）。
-// 吊钩的位置 = (r·cosθ, h, r·sinθ)。钢梁挂在吊钩下面，会摆动：回转和变幅停得太急，钢梁会甩出去，
-// 要等它稳住才能放。空钩回到料场降下去就吊起下一根；吊着送到楼顶的目标、对准、停稳、降到位就算放稳。
+// 作业面是一小块：塔吊立在原点，楼在 +x 一侧（楼顶 16 米），料场紧挨着楼的南侧（z = 11）。
+// 钢梁沿 z 方向（长 9 米），在料场和楼顶都是这个朝向；吊具和钢梁沿 x 一排排摆放。
+// 操作按画面方向：A / D 左右、W / S 前后（都按当前镜头朝向换算成世界方向）、Q / E 升降；
+// 大臂的回转和小车的前后由规则层自己分解，玩家不用再管"回转 / 变幅"。
+// 吊具和钢梁都不能低于它们正下方的支撑面（料场垫木、料场的钢梁、屋面、已装好的梁）：
+// 水平移动撞上更高的支撑面会被挡住（能沿着滑就滑过去），垂直下降会停在支撑面上方 0.1 米 —— 画面上不会穿进任何东西。
+// 贴着支撑面时不能水平拖动（吊具搁在钢梁上、钢梁搁在屋面上），要先升起来。
+// 吊着的钢梁会摆动：吊钩的速度突然变化，钢梁因为惯性甩出去；越接近支撑面摆幅越小，搁稳时正好在吊钩正下方。
 // 结果换算成 E27 的三个选项键，结算完全沿用原事件。
 import {
-  CRANE_BEAMS, CRANE_TIME_LIMIT, CRANE_SLEW_SPEED, CRANE_TROLLEY_SPEED, CRANE_HOIST_SPEED,
-  CRANE_SLEW_ACCEL, CRANE_TROLLEY_ACCEL, CRANE_SWAY, CRANE_SWAY_GAIN, CRANE_SNAP, CRANE_SLOW,
-  CRANE_CLEAR, CRANE_BUMP, CRANE_PICKUP_R, CRANE_PICKUP_ANGLE, CRANE_JIB, CRANE_HEIGHT, CRANE_RESULT, CRANE_BEAM_LEN,
+  CRANE_BEAMS, CRANE_BEAM_LEN, CRANE_BEAM_H, CRANE_BEAM_W, CRANE_SLOT_X, CRANE_YARD_Z, CRANE_YARD_SHIFT, CRANE_YARD_HALF, CRANE_YARD_MARGIN,
+  CRANE_ROOF, CRANE_BUILDING_HALF, CRANE_BUILDING_MARGIN, CRANE_YARD_FLOOR, CRANE_HOOK_DROP, CRANE_HOOK_HALF, CRANE_HOOK_REACH, CRANE_HOOK_GAP, CRANE_RIG,
+  CRANE_START_HEIGHT, CRANE_TIME_LIMIT, CRANE_HOOK_SPEED, CRANE_HOOK_ACCEL, CRANE_APPROACH_RADIUS, CRANE_APPROACH_MIN, CRANE_HOIST_SPEED,
+  CRANE_ANGLE_MIN, CRANE_ANGLE_MAX, CRANE_SWAY, CRANE_SWAY_GAIN, CRANE_WIND_GAIN, CRANE_SWAY_MAX, CRANE_SWAY_FADE, CRANE_SWAY_KILL,
+  CRANE_PICK_Z, CRANE_PLACE_X, CRANE_PLACE_Z, CRANE_SLOW, CRANE_BUMP, CRANE_TROLLEY_MIN, CRANE_JIB, CRANE_HEIGHT, CRANE_RESULT,
 } from './data/config.js';
 
-// 楼的平面范围：5 个落点的包围范围外扩 5 米（外扩 3 米时最边上那根梁的一端会伸出屋面）；楼顶 = 落点的高度。
-// 画面层的楼骨架按同一个范围搭（见 tower-crane-view.js）。
-export function buildingFootprint() {
-  const xs = BEAM_TARGETS.map((t) => polar(t.angle, t.r).x), zs = BEAM_TARGETS.map((t) => polar(t.angle, t.r).z);
-  return {
-    x0: Math.min(...xs) - 5, x1: Math.max(...xs) + 5,
-    z0: Math.min(...zs) - 5, z1: Math.max(...zs) + 5,
-    roof: BEAM_TARGETS[0].h,
-  };
-}
+const EPS = 1e-6;
+const HALF_LEN = CRANE_BEAM_LEN / 2, HALF_W = CRANE_BEAM_W / 2;
+const RISE = CRANE_RIG + CRANE_BEAM_H / 2;             // 吊钩滑轮组中心到钢梁底的高度
+const REACH = CRANE_HOOK_HALF + HALF_W;                // 两个半宽相加：两个东西在 x 方向上刚好贴上
+const TOUCH_X = CRANE_BEAM_W + CRANE_BUMP;             // 吊着的钢梁离已装好的梁这么近（沿 x）且没高出它，就算碰到
+const ROOF_BEAM_TOP = CRANE_ROOF + CRANE_BEAM_H;
+const YARD_BEAM_TOP = CRANE_YARD_FLOOR + CRANE_BEAM_H;
 
-// 吊钩（连同钢梁的半长）是否在楼的平面范围内
-function overBuilding(angle, r) {
-  const f = buildingFootprint(), m = CRANE_BEAM_LEN / 2;
-  const p = polar(angle, r);
-  return p.x > f.x0 - m && p.x < f.x1 + m && p.z > f.z0 - m && p.z < f.z1 + m;
-}
+// 料场里 5 根钢梁的位置：比对应的落点靠近塔身 4 米，每趟都要横移
+export const LANE_X = Object.freeze(CRANE_SLOT_X.map((x) => x - CRANE_YARD_SHIFT));
+export const BUILDING = Object.freeze({
+  x0: CRANE_SLOT_X[0] - CRANE_BUILDING_MARGIN, x1: CRANE_SLOT_X[CRANE_SLOT_X.length - 1] + CRANE_BUILDING_MARGIN,
+  z0: -CRANE_BUILDING_HALF, z1: CRANE_BUILDING_HALF, roof: CRANE_ROOF,
+});
+export const YARD = Object.freeze({
+  x0: LANE_X[0] - CRANE_YARD_MARGIN, x1: LANE_X[LANE_X.length - 1] + CRANE_YARD_MARGIN,
+  z0: CRANE_YARD_Z - CRANE_YARD_HALF, z1: CRANE_YARD_Z + CRANE_YARD_HALF,
+});
+// 作业范围：料场和楼顶所在的那块平台（吊钩出不去）
+export const AREA = Object.freeze({
+  x0: Math.min(BUILDING.x0, YARD.x0) - 0.5, x1: Math.max(BUILDING.x1, YARD.x1) + 0.5,
+  z0: BUILDING.z0 - 1, z1: YARD.z1 + 0.5,
+});
+// 三个关键高度（吊钩滑轮组中心的高度）
+export const YARD_SEAT = YARD_BEAM_TOP + CRANE_HOOK_GAP + CRANE_HOOK_DROP;   // 空钩的吊具压在料场的钢梁上
+export const ROOF_SEAT = CRANE_ROOF + CRANE_HOOK_GAP + RISE;                 // 吊着钢梁落在屋面上
+export const TRAVEL_HEIGHT = ROOF_BEAM_TOP + CRANE_BUMP + RISE;              // 吊着钢梁从已装好的梁上方经过
 
-// 5 根钢梁在楼顶的目标位置（极坐标：角度、距离、离地高度）。高度都等于楼顶的高度。
-// 原来分散在 30–42 米不同的层：但规则层"钢梁不能低于楼顶进楼"以最低的落点为楼顶，高于楼顶的落点下面没有楼板，
-// 梁放上去是悬在半空的。统一到楼顶后，每根梁都放在屋面板上，钢梁也永远不会进到楼里。
-// 方位和距离各不相同：先吊近的。
-export const ROOF_HEIGHT = 30;
-export const BEAM_TARGETS = Object.freeze([
-  Object.freeze({ angle: 0.25, r: 20, h: ROOF_HEIGHT }),
-  Object.freeze({ angle: 0.75, r: 26, h: ROOF_HEIGHT }),
-  Object.freeze({ angle: 1.2, r: 22, h: ROOF_HEIGHT }),
-  Object.freeze({ angle: 0.5, r: 34, h: ROOF_HEIGHT }),
-  Object.freeze({ angle: 0.95, r: 38, h: ROOF_HEIGHT }),
-]);
-
-// 极坐标 → 平面坐标（规则层自己的坐标系：x 向右、z 向前）
-export const polar = (angle, r) => ({ x: Math.cos(angle) * r, z: Math.sin(angle) * r });
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const axis = (keys, positive, negative) => (keys?.[positive] ? 1 : 0) - (keys?.[negative] ? 1 : 0);
+const still = () => ({ x: 0, z: 0, vx: 0, vz: 0 });
 
 export function startTowerCrane(wind = 0.3) {
+  const x = LANE_X[0], z = CRANE_YARD_Z;
   return {
-    angle: CRANE_PICKUP_ANGLE,   // 回转角（弧度）
-    r: CRANE_PICKUP_R,           // 小车在大臂上的距离（米）
-    h: 20,                       // 吊钩离地高度（米）：开局悬在料场上方，要先降下去
-    w: 0,                        // 回转角速度
-    v: 0,                        // 小车速度
-    sway: { x: 0, z: 0, vx: 0, vz: 0 },   // 钢梁相对吊钩的摆动偏移（米）和速度
-    carrying: -1,                // 吊着第几根（-1 空钩）
-    placed: [],                  // 已放稳的序号
-    bumps: 0,                    // 碰撞次数
+    x, z,                       // 吊钩的平面位置（米）：规则层的 x 向右、z 朝向默认机位
+    vx: 0, vz: 0,               // 吊钩的水平速度（米/秒）
+    h: CRANE_START_HEIGHT,      // 吊钩滑轮组中心离地高度（米）：开局悬在 1 号钢梁上方
+    angle: Math.atan2(z, x),    // 大臂的回转角（弧度）：0 = 指向 +x；画面层用
+    r: Math.hypot(x, z),        // 小车在大臂上的距离（米）：画面层用
+    sway: still(),              // 钢梁相对吊钩的摆动偏移（米）和速度
+    carrying: -1,               // 吊着第几根（-1 空钩）
+    pickedFrom: null,           // 吊起时钢梁在料场的位置（画面层用来把钢梁平滑地收到吊钩正下方）
+    used: [],                   // 已经离开料场的钢梁（吊着的、已放稳的）
+    placed: [],                 // 已放稳的落点序号
+    bumps: 0,                   // 碰撞次数
     elapsed: 0,
-    wind: Math.max(0, Math.min(1, wind)),
-    phase: 'pickup',             // pickup（空钩去料场）→ place（送到目标）→ done
+    wind: clamp(wind, 0, 1),
+    phase: 'pickup',            // pickup（空钩去料场）→ place（送到落点）→ done
     result: null,
+    blocked: false,             // 这一步水平移动是否被支撑面挡住
+    blockedBy: null,            // 被什么挡住：'building' 楼 / 'placed' 楼顶上已装好的梁 / 'yard' 料场的钢梁
+    touching: false,            // 正贴着已装好的梁（一次接触只记一次）
   };
 }
 
-const axis = (keys, positive, negative) => (keys?.[positive] ? 1 : 0) - (keys?.[negative] ? 1 : 0);
+// (x, z) 处、半宽 hx、半长 hz 的东西正下方最高的支撑面：料场垫木、料场里还没吊走的钢梁、屋面、楼顶上已装好的梁。
+export function supportTop(session, x, z, hx, hz) {
+  let top = CRANE_YARD_FLOOR;
+  if (x + hx > BUILDING.x0 && x - hx < BUILDING.x1 && z + hz > BUILDING.z0 && z - hz < BUILDING.z1) top = CRANE_ROOF;
+  if (Math.abs(z - CRANE_YARD_Z) < HALF_LEN + hz) {
+    for (let j = 0; j < CRANE_BEAMS; j++) if (!session.used.includes(j) && Math.abs(x - LANE_X[j]) < hx + HALF_W) top = Math.max(top, YARD_BEAM_TOP);
+  }
+  if (Math.abs(z) < HALF_LEN + hz) {
+    for (const i of session.placed) if (Math.abs(x - CRANE_SLOT_X[i]) < hx + HALF_W) top = Math.max(top, ROOF_BEAM_TOP);
+  }
+  return top;
+}
 
 // 吊钩正下方的平面位置
-export function hookPos(session) {
-  return polar(session.angle, session.r);
-}
-
+export const hookPos = (session) => ({ x: session.x, z: session.z });
 // 钢梁的位置：吊钩下方 + 摆动偏移
-export function loadPos(session) {
-  const p = hookPos(session);
-  return { x: p.x + session.sway.x, z: p.z + session.sway.z };
+export const loadPos = (session) => ({ x: session.x + session.sway.x, z: session.z + session.sway.z });
+
+// 吊钩在 (x, z) 处最低能到的高度：空钩按吊具算，吊着钢梁按钢梁算
+function floorAt(session, x, z) {
+  const carrying = session.carrying >= 0;
+  return supportTop(session, x, z, carrying ? HALF_W : CRANE_HOOK_HALF, carrying ? HALF_LEN : CRANE_HOOK_REACH)
+    + (carrying ? RISE : CRANE_HOOK_DROP) + CRANE_HOOK_GAP;
 }
 
-// 推进一步。keys 是 { slewLeft, slewRight, trolleyOut, trolleyIn, hoistUp, hoistDown }，dt 是秒。
+// 下一个要去的料位（空钩时）或落点（吊着钢梁时）
+export function craneTarget(session) {
+  if (session.carrying >= 0) {
+    const i = CRANE_SLOT_X.findIndex((_, k) => !session.placed.includes(k));
+    return { kind: 'slot', index: i, x: CRANE_SLOT_X[i], z: 0 };
+  }
+  const j = LANE_X.findIndex((_, k) => !session.used.includes(k));
+  return { kind: 'lane', index: j, x: LANE_X[j], z: CRANE_YARD_Z };
+}
+
+// 钢梁对准了哪个空落点（没有则 -1）
+function slotUnder(session, load) {
+  return CRANE_SLOT_X.findIndex((x, i) => !session.placed.includes(i) && Math.abs(load.x - x) <= CRANE_PLACE_X && Math.abs(load.z) <= CRANE_PLACE_Z);
+}
+// 吊具压在料场哪根还没吊走的钢梁上（没有则 -1）
+function laneUnder(session) {
+  return LANE_X.findIndex((x, k) => !session.used.includes(k) && Math.abs(session.x - x) <= REACH && Math.abs(session.z - CRANE_YARD_Z) < HALF_LEN + CRANE_HOOK_REACH);
+}
+// 线段 from→to 是否穿过矩形 (x0..x1, z0..z1) 的内部
+function segmentHitsRect(from, to, x0, x1, z0, z1) {
+  let t0 = 0, t1 = 1;
+  for (const [a, d, lo, hi] of [[from.x, to.x - from.x, x0, x1], [from.z, to.z - from.z, z0, z1]]) {
+    if (Math.abs(d) < 1e-12) { if (a <= lo || a >= hi) return false; continue; }
+    let ta = (lo - a) / d, tb = (hi - a) / d;
+    if (ta > tb) [ta, tb] = [tb, ta];
+    t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+    if (t0 >= t1) return false;
+  }
+  return true;
+}
+// 从当前位置直线走到 target，按当前高度会不会被挡住；被什么挡住：
+// 'building' 楼 / 'placed' 楼顶上已装好的梁 / 'yard' 料场里还没吊走的钢梁 / null 不挡。
+// 吊着的钢梁经过已装好的梁上方要留出 CRANE_BUMP 的余量（否则算碰撞），其余按支撑面算。
+function pathBlocker(session, target) {
+  const from = hookPos(session);
+  const carrying = session.carrying >= 0;
+  const hx = carrying ? HALF_W : CRANE_HOOK_HALF, hz = carrying ? HALF_LEN : CRANE_HOOK_REACH;
+  const need = (top, margin = CRANE_HOOK_GAP) => top + margin + (carrying ? RISE : CRANE_HOOK_DROP) > session.h + EPS;
+  const hits = (bx, bz) => segmentHitsRect(from, target, bx - hx - HALF_W, bx + hx + HALF_W, bz - hz - HALF_LEN, bz + hz + HALF_LEN);
+  if (need(CRANE_ROOF) && segmentHitsRect(from, target, BUILDING.x0 - hx, BUILDING.x1 + hx, BUILDING.z0 - hz, BUILDING.z1 + hz)) return 'building';
+  for (const i of session.placed) if (need(ROOF_BEAM_TOP, carrying ? CRANE_BUMP : CRANE_HOOK_GAP) && hits(CRANE_SLOT_X[i], 0)) return 'placed';
+  for (let j = 0; j < CRANE_BEAMS; j++) if (!session.used.includes(j) && need(YARD_BEAM_TOP) && hits(LANE_X[j], CRANE_YARD_Z)) return 'yard';
+  return null;
+}
+
+// 推进一步。keys 是 { left, right, forward, back, hoistUp, hoistDown }，dt 是秒。
+// left / right = 沿 x 负 / 正方向，forward / back = 沿 z 负 / 正方向（forward 是"往楼那边"）。
 // 返回这一步发生的事：{ picked, placed, bumped, finished }。
 export function stepTowerCrane(session, keys, dt) {
   const events = { picked: false, placed: false, bumped: false, finished: false };
   if (session.phase === 'done' || !(dt > 0)) return events;
   session.elapsed += dt;
+  const carrying = session.carrying >= 0;
+  const hx = carrying ? HALF_W : CRANE_HOOK_HALF, hz = carrying ? HALF_LEN : CRANE_HOOK_REACH;
+  const prevX = session.x, prevZ = session.z, prevVx = session.vx, prevVz = session.vz;
+  const h0 = session.h;
 
-  // 回转：按住逐渐加速到额定角速度，松开逐渐停下（塔吊的回转有惯性）
-  // slewRight = 角度增大（俯视时顺时针转）；slewLeft = 角度减小
-  const wantW = axis(keys, 'slewRight', 'slewLeft') * CRANE_SLEW_SPEED;
-  const maxDw = CRANE_SLEW_ACCEL * dt;
-  const prevW = session.w, prevV = session.v;
-  const prevAngle = session.angle, prevR = session.r;
-  session.w += Math.max(-maxDw, Math.min(maxDw, wantW - session.w));
-  session.angle += session.w * dt;
-  // 变幅：小车沿大臂前后
-  const wantV = axis(keys, 'trolleyOut', 'trolleyIn') * CRANE_TROLLEY_SPEED;
-  const maxDv = CRANE_TROLLEY_ACCEL * dt;
-  session.v += Math.max(-maxDv, Math.min(maxDv, wantV - session.v));
-  session.r = Math.max(6, Math.min(CRANE_JIB, session.r + session.v * dt));
-  // 起升：吊钩升降
-  session.h = Math.max(2, Math.min(CRANE_HEIGHT, session.h + axis(keys, 'hoistUp', 'hoistDown') * CRANE_HOIST_SPEED * dt));
-
-  // 楼：吊着钢梁时不能低于楼顶进入楼的范围，否则钢梁会穿过楼板和柱子。
-  // 从外面低空闯进来：退回上一步的位置并停住（要先把吊钩升到楼顶以上）；已经在楼上方：不能降到楼顶以下。
-  // 挡住时速度也要清零：只恢复位置的话，角速度还在，下一帧又会往前挪一点，挡住的位置会随帧率漂移。
-  session.blocked = false;
-  if (session.carrying >= 0 && session.h < buildingFootprint().roof && overBuilding(session.angle, session.r)) {
-    session.blocked = true;
-    if (overBuilding(prevAngle, prevR)) {
-      session.h = buildingFootprint().roof;
-    } else {
-      session.angle = prevAngle; session.r = prevR;
-    }
-    session.w = 0; session.v = 0;
+  // 想要的水平速度；快到目标时自动放慢，方便对准
+  let wx = axis(keys, 'right', 'left'), wz = axis(keys, 'back', 'forward');
+  const len = Math.hypot(wx, wz);
+  if (len > 1) { wx /= len; wz /= len; }
+  const target = craneTarget(session);
+  const tx = target.x - session.x, tz = target.z - session.z, dist = Math.hypot(tx, tz);
+  let pace = 1;
+  if (len > 0 && dist > EPS && dist < CRANE_APPROACH_RADIUS) {
+    const toward = Math.max(0, (wx * tx + wz * tz) / (len * dist));
+    pace = 1 - (1 - CRANE_APPROACH_MIN) * (1 - dist / CRANE_APPROACH_RADIUS) * toward;
   }
+  const maxDv = CRANE_HOOK_ACCEL * dt;
+  session.vx += clamp(wx * CRANE_HOOK_SPEED * pace - session.vx, -maxDv, maxDv);
+  session.vz += clamp(wz * CRANE_HOOK_SPEED * pace - session.vz, -maxDv, maxDv);
+  let nx = session.x + session.vx * dt, nz = session.z + session.vz * dt;
+  // 作业范围：平台的范围、大臂够得着的距离、回转角
+  nx = clamp(nx, AREA.x0, AREA.x1); nz = clamp(nz, AREA.z0, AREA.z1);
+  const r = clamp(Math.hypot(nx, nz), CRANE_TROLLEY_MIN, CRANE_JIB);
+  const a = clamp(Math.atan2(nz, nx), CRANE_ANGLE_MIN, CRANE_ANGLE_MAX);
+  nx = Math.cos(a) * r; nz = Math.sin(a) * r;
 
-  // 钢梁的摆动：吊钩的速度突然变化，钢梁因为惯性甩出去；它自己往吊钩正下方回（带阻尼的弹簧）。
-  // 冲量 = 这一步吊钩速度的变化量 × 增益（不乘 dt：速度的变化量本身就是"这一步变了多少"，乘上 dt 会被摊薄到几乎为零）。
-  if (session.carrying >= 0) {
+  // 支撑面：不能低于它。水平移动撞上更高的支撑面 → 挡住（能沿着滑就滑过去）；下降 → 停在支撑面上。
+  session.blocked = false;
+  session.blockedBy = null;
+  // 贴着支撑面（吊具搁在钢梁 / 垫木上，或钢梁搁在屋面 / 已装好的梁上）时不能水平拖动：要先升起来
+  const under0 = supportTop(session, session.x, session.z, hx, hz);
+  const resting = h0 - (carrying ? RISE : CRANE_HOOK_DROP) <= under0 + CRANE_HOOK_GAP + 1e-4;
+  if (resting) {
+    nx = session.x; nz = session.z;
+    session.blocked = len > 0;
+    session.blockedBy = under0 > CRANE_ROOF ? 'placed' : under0 >= CRANE_ROOF ? 'building' : 'yard';
+  }
+  if (floorAt(session, nx, nz) > h0 + EPS) {
+    const support = supportTop(session, nx, nz, hx, hz);
+    session.blockedBy = support > CRANE_ROOF ? 'placed' : support >= CRANE_ROOF ? 'building' : 'yard';
+    session.blocked = true;
+    if (floorAt(session, nx, session.z) <= h0 + EPS) nz = session.z;
+    else if (floorAt(session, session.x, nz) <= h0 + EPS) nx = session.x;
+    else { nx = session.x; nz = session.z; }
+  }
+  // 速度取实际位移：被挡住或沿着滑时，速度自然只剩没被挡住的那一部分
+  session.vx = (nx - prevX) / dt; session.vz = (nz - prevZ) / dt;
+  session.x = nx; session.z = nz;
+  session.angle = Math.atan2(nz, nx); session.r = Math.hypot(nx, nz);
+  session.h = clamp(h0 + axis(keys, 'hoistUp', 'hoistDown') * CRANE_HOIST_SPEED * dt, 0, CRANE_HEIGHT);
+  const floor = floorAt(session, nx, nz);
+  if (session.h < floor) session.h = floor;
+
+  if (carrying) {
+    // 钢梁的摆动：吊钩的速度突然变化，钢梁因为惯性甩出去；它自己往吊钩正下方回（带阻尼的弹簧）。
+    // 冲量 = 这一步吊钩速度的变化量 × 增益（不乘 dt：速度的变化量本身就是"这一步变了多少"）。
     const s = session.sway;
-    const kickX = ((session.w - prevW) * session.r + (session.v - prevV) * Math.cos(session.angle)) * CRANE_SWAY_GAIN;
-    const kickZ = ((session.v - prevV) * Math.sin(session.angle)) * CRANE_SWAY_GAIN;
-    s.vx += kickX;
-    s.vz += kickZ;
-    // 回复力和阻尼按时间积分
+    const gain = CRANE_SWAY_GAIN * (1 + CRANE_WIND_GAIN * session.wind);
+    s.vx += (session.vx - prevVx) * gain;
+    s.vz += (session.vz - prevVz) * gain;
     s.vx += (-s.x * CRANE_SWAY - s.vx * CRANE_SWAY * 0.9) * dt;
     s.vz += (-s.z * CRANE_SWAY - s.vz * CRANE_SWAY * 0.9) * dt;
-    s.x += s.vx * dt;
-    s.z += s.vz * dt;
-    const off = Math.hypot(s.x, s.z);
-    if (off > 4) { s.x *= 4 / off; s.z *= 4 / off; }   // 摆幅封顶：不会甩得没边
+    // 越接近支撑面摆动越小：摆幅收到"离支撑面的高度"以内，搁稳时钢梁正好在吊钩正下方，不会插进旁边的梁里
+    const clear = session.h - RISE - supportTop(session, nx, nz, HALF_W, HALF_LEN) - CRANE_HOOK_GAP;
+    if (clear < CRANE_SWAY_FADE) {
+      // 速度和偏移一起收：只收速度的话摆动变成慢慢爬回吊钩正下方，钢梁看着像被拖在地上
+      const k = Math.min(1, CRANE_SWAY_KILL * (1 - Math.max(0, clear) / CRANE_SWAY_FADE) * dt);
+      s.vx -= s.vx * k; s.vz -= s.vz * k;
+      s.x -= s.x * k; s.z -= s.z * k;
+    }
+    s.x += s.vx * dt; s.z += s.vz * dt;
+    const off = Math.hypot(s.x, s.z), limit = Math.min(CRANE_SWAY_MAX, Math.max(0, clear) * 1.5);
+    if (off > limit) { s.x *= limit / off; s.z *= limit / off; }
+    // 摆出去的钢梁也不能低于它正下方的支撑面：摆到障碍上就被挡回来
+    const sunk = () => session.h - RISE < supportTop(session, nx + s.x, nz + s.z, HALF_W, HALF_LEN) + CRANE_HOOK_GAP - EPS;
+    for (let k = 0; k < 6 && sunk(); k++) { s.x *= 0.5; s.z *= 0.5; s.vx = 0; s.vz = 0; }
+    if (sunk()) { s.x = 0; s.z = 0; }   // 收到底还在障碍里：钢梁回到吊钩正下方（那里的支撑面一定够低）
   }
-
   const swaySpeed = Math.hypot(session.sway.vx, session.sway.vz);
-  const hook = hookPos(session);
 
-  if (session.phase === 'pickup') {
-    // 空钩回到料场并降下去：吊起下一根
-    const yard = polar(CRANE_PICKUP_ANGLE, CRANE_PICKUP_R);
-    const near = Math.hypot(hook.x - yard.x, hook.z - yard.z) < CRANE_SNAP;
-    if (near && session.h <= 6) {
-      session.carrying = session.placed.length;
-      session.phase = 'place';
-      session.sway = { x: 0, z: 0, vx: 0, vz: 0 };
-      events.picked = true;
-    }
-  } else if (session.phase === 'place') {
+  if (carrying) {
     const load = loadPos(session);
-    // 碰撞：吊着钢梁、吊得低、又贴着已装好的梁。同一次接触只记一次，等离开再回来才算下一次。
-    const touching = session.placed.some((i) => {
-      const t = BEAM_TARGETS[i];
-      const tp = polar(t.angle, t.r);
-      return Math.abs(session.h - t.h) < CRANE_CLEAR && Math.hypot(load.x - tp.x, load.z - tp.z) < CRANE_BUMP + 3;
-    });
-    if (touching && !session._touching) {
-      session.bumps++;
-      session._touching = true;
-      events.bumped = true;
-    } else if (!touching) {
-      session._touching = false;
-    }
-
-    // 放到下一个目标：钢梁对准目标、高度到位、摆动够小
-    const t = BEAM_TARGETS[session.placed.length];
-    const tp = polar(t.angle, t.r);
-    const aligned = Math.hypot(load.x - tp.x, load.z - tp.z) < CRANE_SNAP;
-    if (aligned && Math.abs(session.h - t.h) < 0.8 && swaySpeed < CRANE_SLOW) {
-      session.placed.push(session.placed.length);
+    const bottom = session.h - RISE;
+    // 碰撞：钢梁贴着已装好的梁（水平距离够近、底面又没高出它）。同一次接触只记一次，等离开再回来才算下一次。
+    const touching = session.placed.some((i) => Math.abs(load.x - CRANE_SLOT_X[i]) <= TOUCH_X + EPS
+      && Math.abs(load.z) < CRANE_BEAM_LEN && bottom < ROOF_BEAM_TOP + CRANE_BUMP - EPS);
+    if (touching && !session.touching) { session.bumps++; events.bumped = true; }
+    session.touching = touching;
+    // 放稳：钢梁对准某个空落点、落在屋面上、摆动够小
+    const seat = slotUnder(session, hookPos(session));
+    if (seat >= 0 && bottom <= CRANE_ROOF + CRANE_HOOK_GAP + EPS && swaySpeed < CRANE_SLOW) {
+      session.placed.push(seat);
       session.carrying = -1;
+      session.pickedFrom = null;
+      session.sway = still();
+      session.touching = false;
       session.phase = 'pickup';
-      session._touching = false;
       events.placed = true;
       if (session.placed.length >= CRANE_BEAMS) finish(session, events);
+    }
+  } else if (session.phase === 'pickup') {
+    // 吊起：空钩的吊具落在料场里还没吊走的某根钢梁上、并且在钢梁中间一段
+    const j = laneUnder(session);
+    if (j >= 0 && Math.abs(session.z - CRANE_YARD_Z) <= CRANE_PICK_Z && session.h <= YARD_SEAT + EPS) {
+      session.carrying = j;
+      session.used.push(j);
+      session.pickedFrom = { x: LANE_X[j], z: CRANE_YARD_Z };
+      session.sway = still();
+      session.phase = 'place';
+      events.picked = true;
     }
   }
   if (session.phase !== 'done' && session.elapsed >= CRANE_TIME_LIMIT) finish(session, events);
@@ -185,78 +276,96 @@ function finish(session, events) {
 // 现在该做什么（给界面显示当前步骤用）：只读状态。
 export function craneHint(session) {
   if (session.phase === 'done') return null;
-  if (session.phase === 'pickup') {
-    const yard = polar(CRANE_PICKUP_ANGLE, CRANE_PICKUP_R);
-    const hook = hookPos(session);
-    if (Math.hypot(hook.x - yard.x, hook.z - yard.z) >= CRANE_SNAP) return 'toYard';
-    return session.h > 6 ? 'lowerAtYard' : 'waitPickup';
-  }
-  const t = BEAM_TARGETS[session.placed.length];
-  const tp = polar(t.angle, t.r);
-  const hook = hookPos(session);
-  const load = loadPos(session);
-  const dist = Math.hypot(load.x - tp.x, load.z - tp.z);
-  const hookDist = Math.hypot(hook.x - tp.x, hook.z - tp.z);
-  const swaySpeed = Math.hypot(session.sway.vx, session.sway.vz);
-  // 还没对准：直接告诉玩家往哪边转、小车往里还是往外。
-  // 只有当吊钩比目标低很多时（从地面吊上来），才提示先升高——原来只要低于"目标 + 2.5 米"就提示升高，
-  // 玩家照着升到够高，实际早就可以降下去放了，提示却还在让他升，看起来像操作没反应。
-  if (session.blocked) return 'blockedByBuilding';
-  if (dist >= CRANE_SNAP) {
-    // 吊钩已经到位、是钢梁还在晃：不用再转，升降照常；高度也到位了才提示等稳住。
-    // 原来照旧提示"送到落点上方"，而读数写着"回转已对准、小车已对准"，两句互相矛盾。
-    const dir = craneDirection(session);
-    if (hookDist < CRANE_SNAP && !dir.slew && !dir.trolley) {
-      if (Math.abs(session.h - t.h) >= 0.8) return session.h > t.h ? 'lowerWhileSwaying' : 'raiseAtTarget';
-      return 'waitSteady';
+  if (session.carrying < 0) {
+    const resting = session.h - CRANE_HOOK_DROP <= supportTop(session, session.x, session.z, CRANE_HOOK_HALF, CRANE_HOOK_REACH) + CRANE_HOOK_GAP + 1e-4;
+    if (laneUnder(session) >= 0) {
+      if (Math.abs(session.z - CRANE_YARD_Z) > CRANE_PICK_Z) return resting ? 'hookResting' : 'toBeamMiddle';
+      return session.h > YARD_SEAT + EPS ? 'lowerAtYard' : 'waitPickup';
     }
-    if (session.h < t.h) return 'raiseFirst';
-    return 'toTarget';
+    if (resting) return 'hookResting';
+    return session.blocked || pathBlocker(session, craneTarget(session)) ? 'hookBlocked' : 'toYard';
   }
-  if (Math.abs(session.h - t.h) >= 0.8) return session.h > t.h ? 'lowerAtTarget' : 'raiseAtTarget';
-  return swaySpeed >= CRANE_SLOW ? 'waitSteady' : 'waitPickup';
+  const hook = hookPos(session);
+  if (session.touching) return 'onPlacedBeam';
+  const support = supportTop(session, session.x, session.z, HALF_W, HALF_LEN);
+  const resting = session.h - RISE <= support + CRANE_HOOK_GAP + 1e-4;   // 钢梁底贴着支撑面
+  if (resting) {
+    if (support > CRANE_ROOF) return 'onPlacedBeam';
+    if (support < CRANE_ROOF) return support > CRANE_YARD_FLOOR ? 'blockedByYard' : 'raiseFromYard';
+    if (slotUnder(session, hook) < 0) return 'raiseFirst';
+    return Math.hypot(session.sway.vx, session.sway.vz) >= CRANE_SLOW ? 'waitSteady' : 'waitPickup';
+  }
+  if (slotUnder(session, hook) < 0) {
+    if (session.blocked) return session.blockedBy === 'building' ? 'blockedByBuilding' : session.blockedBy === 'yard' ? 'blockedByYard' : 'blockedByBeam';
+    const blocker = pathBlocker(session, craneTarget(session));
+    if (!blocker) return 'toTarget';
+    return blocker === 'building' ? 'blockedByBuilding' : blocker === 'yard' ? 'blockedByYard' : 'raiseOverBeam';
+  }
+  return 'lowerAtTarget';
 }
 
-// 该往哪边操作才能靠近目标（给界面的读数用）：只读状态。
-// 返回 { slew: 'left' | 'right' | null, trolley: 'in' | 'out' | null, dAngle, dR }：
-// dAngle 是还差多少弧度（带符号，负数表示要往左转），dR 是小车还差多少米（正数表示要伸出）。
-// slewLeft（A）让角度减小，slewRight（D）让角度增大；trolleyIn（S）让小车收回，trolleyOut（W）让小车伸出。
-export function craneDirection(session) {
-  // 全部放稳之后没有"下一个落点"了：面板在结束的那一帧还会刷新一次读数，
-  // 不判断的话会去取第 6 个落点（不存在）并抛错，整局被错误面板冻住。
-  if (session.phase === 'done') return { slew: null, trolley: null, dAngle: 0, dR: 0 };
-  const target = session.phase === 'pickup'
-    ? { angle: CRANE_PICKUP_ANGLE, r: CRANE_PICKUP_R }
-    : { angle: BEAM_TARGETS[session.placed.length].angle, r: BEAM_TARGETS[session.placed.length].r };
-  const dAngle = wrap(target.angle - session.angle);
-  const dR = target.r - session.r;
+// 画面方向 → 规则层的方向。view = { right: {x, z}, forward: {x, z} }：画面右方和前方在世界平面上的单位向量。
+// 各自归到最接近的一条世界轴上：按键始终和屏幕方向一致，吊钩又只沿料场和楼顶的格子走，不会斜着漂。
+export function craneViewAxes(view) {
+  const f = view?.forward, r = view?.right;
+  if (!f || !r || !Number.isFinite(f.x + f.z + r.x + r.z) || Math.hypot(f.x, f.z) < 1e-6 || Math.hypot(r.x, r.z) < 1e-6) {
+    return { sideX: 1, sideZ: 0, depthX: 0, depthZ: -1 };   // 镜头正俯视时退回默认方向
+  }
+  const depth = Math.abs(f.z) >= Math.abs(f.x) ? { x: 0, z: Math.sign(f.z) } : { x: Math.sign(f.x), z: 0 };
+  const side = Math.abs(r.x) >= Math.abs(r.z) ? { x: Math.sign(r.x), z: 0 } : { x: 0, z: Math.sign(r.z) };
+  return { sideX: side.x, sideZ: side.z, depthX: depth.x, depthZ: depth.z };
+}
+
+// 屏幕按键（left / right / forward / back）换算成规则层的按键
+export function craneKeysForView(keys, view) {
+  const a = craneViewAxes(view);
+  const side = (keys.right ? 1 : 0) - (keys.left ? 1 : 0), depth = (keys.forward ? 1 : 0) - (keys.back ? 1 : 0);
+  const wx = a.sideX * side + a.depthX * depth, wz = a.sideZ * side + a.depthZ * depth;
+  return { left: wx < 0, right: wx > 0, forward: wz < 0, back: wz > 0, hoistUp: !!keys.hoistUp, hoistDown: !!keys.hoistDown };
+}
+
+// 读数：离目标还差多少、该按哪个屏幕键。只读状态。
+// 返回 { side: 'left' | 'right' | null, sideMeters, sideOk, depth: 'forward' | 'back' | null, depthMeters, depthOk }。
+// 按吊钩的位置算，不按钢梁的中心：钢梁会晃，吊钩是玩家直接控制的东西，读数才稳。
+// 画面左右 / 前后两个方向各自落在一条世界轴上（见 craneViewAxes）：世界轴上的偏差按该轴的容差判断是否对准，
+// 再按画面方向告诉玩家该按哪个键。
+export function craneAim(session, view) {
+  const none = { side: null, sideMeters: 0, sideOk: true, depth: null, depthMeters: 0, depthOk: true };
+  if (session.phase === 'done') return none;
+  const carrying = session.carrying >= 0;
+  const target = craneTarget(session);
+  const dx = target.x - session.x, dz = target.z - session.z;
+  const a = craneViewAxes(view);
+  const side = dx * a.sideX + dz * a.sideZ, depth = dx * a.depthX + dz * a.depthZ;
+  const sideIsX = a.sideX !== 0;
+  const tolX = carrying ? CRANE_PLACE_X : REACH, tolZ = carrying ? CRANE_PLACE_Z : CRANE_PICK_Z;
+  const sideOk = Math.abs(side) <= (sideIsX ? tolX : tolZ), depthOk = Math.abs(depth) <= (sideIsX ? tolZ : tolX);
   return {
-    slew: dAngle < -0.03 ? 'left' : dAngle > 0.03 ? 'right' : null,
-    trolley: dR < -0.6 ? 'in' : dR > 0.6 ? 'out' : null,
-    dAngle,
-    dR,
+    side: sideOk ? null : side > 0 ? 'right' : 'left', sideMeters: Math.abs(side), sideOk,
+    depth: depthOk ? null : depth > 0 ? 'forward' : 'back', depthMeters: Math.abs(depth), depthOk,
   };
-}
-
-function wrap(a) {
-  return Math.atan2(Math.sin(a), Math.cos(a));
 }
 
 // 给界面看的读数。
 export function craneStatus(session) {
-  const hook = hookPos(session);
-  const load = loadPos(session);
-  const t = session.phase === 'place' ? BEAM_TARGETS[session.placed.length] : null;
+  const hook = hookPos(session), load = loadPos(session);
+  const carrying = session.carrying >= 0;
+  const hx = carrying ? HALF_W : CRANE_HOOK_HALF, hz = carrying ? HALF_LEN : CRANE_HOOK_REACH;
+  const under = supportTop(session, session.x, session.z, hx, hz);
+  const target = session.phase === 'done' ? null : craneTarget(session);
+  const aligned = carrying ? slotUnder(session, hook) >= 0 : (laneUnder(session) >= 0 && Math.abs(session.z - CRANE_YARD_Z) <= CRANE_PICK_Z);
   return {
     placed: session.placed.length, total: CRANE_BEAMS, bumps: session.bumps,
     left: Math.max(0, CRANE_TIME_LIMIT - session.elapsed),
-    phase: session.phase, carrying: session.carrying, result: session.result, blocked: !!session.blocked,
-    angle: session.angle, r: session.r, h: session.h,
+    phase: session.phase, carrying: session.carrying, result: session.result, blocked: !!session.blocked, blockedBy: session.blockedBy,
+    x: session.x, z: session.z, angle: session.angle, r: session.r, h: session.h,
     sway: Math.hypot(session.sway.x, session.sway.z),
     swaySpeed: Math.hypot(session.sway.vx, session.sway.vz),
-    // 当前目标：料场或下一个落点（平面坐标）
-    target: t ? { ...polar(t.angle, t.r), h: t.h } : { ...polar(CRANE_PICKUP_ANGLE, CRANE_PICKUP_R), h: 6 },
-    hook, load,
+    hook, load, target, aligned, under,
+    // 吊具底（空钩）或钢梁底（吊着）离正下方支撑面的高度
+    gap: Math.max(0, carrying ? session.h - RISE - under : session.h - CRANE_HOOK_DROP - under),
+    // 吊钩离目标落点 / 料位多远
+    miss: target ? Math.hypot(hook.x - target.x, hook.z - target.z) : 0,
   };
 }
 

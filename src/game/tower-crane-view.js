@@ -1,15 +1,19 @@
 // src/game/tower-crane-view.js — 塔吊吊装的场景层（E27）
 // 只负责把规则层的状态画出来；判定全在规则层（tower-crane.js），这里不读状态、不结算、不碰时钟。
 //
-// 规则层的坐标系：塔吊在原点，回转角 θ，小车距离 r，吊钩高度 h；平面位置 = (r·cosθ, r·sinθ)。
-// 画面上把规则层的 (x, z) 直接当世界坐标的 (x, z)，塔吊立在作业面的原点上。
-// 塔吊按真实结构搭建：塔身（桁架）、回转平台、驾驶室、平衡臂和配重、起重臂（桁架）、变幅小车、钢丝绳、吊钩滑轮组。
+// 规则层的坐标系：塔吊在原点，x 向右、z 朝向默认机位；画面上直接当世界坐标的 (x, z)，塔吊立在作业面的原点上。
+// 塔吊按真实结构搭建：塔身（桁架）、回转平台、驾驶室、平衡臂和配重、起重臂（桁架）、变幅小车、钢丝绳、吊钩滑轮组和吊具。
+// 楼、料场、钢梁的尺寸都取自规则层（config.js 和 tower-crane.js），画面和判定用的是同一组数。
 // 贴图和材质全部用项目里已有的程序化贴图，不引入外部图片。
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { concreteTexture } from '../textures.js';
-import { CRANE_JIB, CRANE_HEIGHT, CRANE_BEAMS } from './data/config.js';
-import { BEAM_TARGETS, polar, buildingFootprint } from './tower-crane.js';
+import {
+  CRANE_JIB, CRANE_HEIGHT, CRANE_BEAMS, CRANE_BEAM_LEN, CRANE_BEAM_H, CRANE_BEAM_W, CRANE_SLOT_X, CRANE_YARD_Z, CRANE_YARD_FLOOR,
+  CRANE_ROOF, CRANE_HOOK_DROP, CRANE_HOOK_HALF, CRANE_HOOK_REACH, CRANE_RIG,
+} from './data/config.js';
+import { LANE_X, BUILDING, YARD, supportTop, craneTarget, craneStatus } from './tower-crane.js';
+import { fitCraneShot } from './tower-crane-shot.js';
 
 const C = Object.freeze({
   crane: 0xe8b31e, craneDark: 0xb97a12, steel: 0xb9c2c8, steelDark: 0x4a5157,
@@ -17,9 +21,10 @@ const C = Object.freeze({
 });
 const MAST_W = 2.2;            // 塔身截面宽度（米）
 // 回转平台的高度：比吊钩的上限高 2 米，小车在平台上方 1.1 米 —— 吊钩只能升到小车下方。
-// 原来写成 CRANE_HEIGHT − 2：吊钩上限永远比小车高 2 米，升到顶时吊钩在臂的桁架里（上一次改上限没有改变这个关系）。
 const SLEW_Y = CRANE_HEIGHT + 2;
-const BEAM = { w: 9, h: 0.9, d: 0.6 };   // 钢梁的尺寸（长、高、宽）
+const COUNTER = 12;            // 平衡臂长度（米）
+const HALF_LEN = CRANE_BEAM_LEN / 2, HALF_W = CRANE_BEAM_W / 2;
+const FLOOR_H = 4;             // 楼的层高（米）
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _one = new THREE.Vector3(1, 1, 1);
 const UP = new THREE.Vector3(0, 1, 0);
@@ -42,8 +47,9 @@ function mesh(parts, material, shadow = true) {
   return m;
 }
 const std = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.2, ...extra });
+const glow = (color, opacity = 1) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, toneMapped: false, depthWrite: false });
 
-// 一段桁架（塔身的一节）：四根弦杆 + 四面的斜腹杆。用于塔身、起重臂和平衡臂。
+// 一段桁架（塔身的一节）：四根弦杆 + 四面的斜腹杆。用于塔身。
 function trussSection(w, h, d, bays) {
   const parts = [];
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) parts.push(strut([sx * w / 2, 0, sz * d / 2], [sx * w / 2, h, sz * d / 2], 0.22));
@@ -58,6 +64,29 @@ function trussSection(w, h, d, bays) {
   return parts;
 }
 
+// 工字钢：上下翼缘 + 腹板，长边沿 z
+let beamGeo = null;
+function beamGeometry() {
+  if (!beamGeo) {
+    const flange = 0.12, web = 0.1;
+    beamGeo = mergeGeometries([
+      new THREE.BoxGeometry(CRANE_BEAM_W, flange, CRANE_BEAM_LEN).translate(0, CRANE_BEAM_H / 2 - flange / 2, 0),
+      new THREE.BoxGeometry(CRANE_BEAM_W, flange, CRANE_BEAM_LEN).translate(0, -CRANE_BEAM_H / 2 + flange / 2, 0),
+      new THREE.BoxGeometry(web, CRANE_BEAM_H - 2 * flange, CRANE_BEAM_LEN),
+    ], false);
+  }
+  return beamGeo;
+}
+
+// 贴在水平面上的空心框（落点标记）：外框 w × d（x × z），边宽 t
+function outline(w, d, t, material) {
+  const g = new THREE.Group();
+  const bar = (bw, bd, x, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(bw, 0.06, bd), material); m.position.set(x, 0, z); g.add(m); };
+  bar(w, t, 0, -d / 2 + t / 2); bar(w, t, 0, d / 2 - t / 2);
+  bar(t, d - 2 * t, -w / 2 + t / 2, 0); bar(t, d - 2 * t, w / 2 - t / 2, 0);
+  return g;
+}
+
 export function createTowerCraneView(scene, center = { x: 0, z: 0 }) {
   const root = new THREE.Group();
   root.name = 'tower-crane-lift';
@@ -65,7 +94,7 @@ export function createTowerCraneView(scene, center = { x: 0, z: 0 }) {
   root.position.set(center.x, 0, center.z);
   scene.add(root);
 
-  // ---------- 地面：一片施工场地，料场和料堆 ----------
+  // ---------- 地面：一片施工场地，上面是一块 0.25 米高的作业平台（规则层的地面高度就是它） ----------
   const groundTex = concreteTexture().clone();
   groundTex.wrapS = groundTex.wrapT = THREE.RepeatWrapping;
   groundTex.repeat.set(30, 30);
@@ -75,33 +104,40 @@ export function createTowerCraneView(scene, center = { x: 0, z: 0 }) {
   ground.position.y = 0.05;
   ground.receiveShadow = true;
   root.add(ground);
+  const pad = new THREE.Mesh(new THREE.CylinderGeometry(34, 34, CRANE_YARD_FLOOR, 48), new THREE.MeshStandardMaterial({ map: groundTex, color: 0xc9c3b4, roughness: 1 }));
+  pad.position.set(12, CRANE_YARD_FLOOR / 2, 4);
+  pad.receiveShadow = true;
+  root.add(pad);
+  // 料场：棕色垫层，钢梁搁在上面
+  const yardMat = std(C.yard, { emissive: 0x6a4416, emissiveIntensity: 0, roughness: 0.9 });
+  root.add(mesh([box(YARD.x1 - YARD.x0, 0.04, YARD.z1 - YARD.z0, (YARD.x0 + YARD.x1) / 2, CRANE_YARD_FLOOR + 0.02, (YARD.z0 + YARD.z1) / 2)], yardMat, false));
 
-  // ---------- 塔身：桁架，从地面立到回转平台 ----------
-  const mast = mesh(trussSection(MAST_W, SLEW_Y, MAST_W, 15), std(C.crane, { roughness: 0.5, metalness: 0.3 }));
+  // ---------- 塔身：桁架，从作业平台立到回转平台 ----------
+  const mast = mesh(trussSection(MAST_W, SLEW_Y - CRANE_YARD_FLOOR, MAST_W, 10), std(C.crane, { roughness: 0.5, metalness: 0.3 }));
+  mast.position.y = CRANE_YARD_FLOOR;
   root.add(mast);
   // 基础承台和压重
-  root.add(mesh([box(7, 1.2, 7, 0, 0.6, 0), box(4.2, 1.6, 4.2, 0, 2.0, 0)], std(0xb9bdb6, { roughness: 0.9 })));
+  root.add(mesh([box(6, 1.0, 6, 0, CRANE_YARD_FLOOR + 0.5, 0), box(3.6, 1.4, 3.6, 0, CRANE_YARD_FLOOR + 1.7, 0)], std(0xb9bdb6, { roughness: 0.9 })));
 
   // ---------- 回转部分：平台、驾驶室、塔帽、平衡臂、起重臂 ----------
   // 整个上车绕塔身转：规则层的回转角 θ = 起重臂的方位角。起重臂沿局部 +x 方向伸出。
   const slew = new THREE.Group();
   slew.position.y = SLEW_Y;
   root.add(slew);
-  slew.add(mesh([new THREE.CylinderGeometry(2.2, 2.2, 1.2, 20).translate(0, 0.6, 0)], std(C.steelDark, { metalness: 0.5 })));
+  slew.add(mesh([new THREE.CylinderGeometry(2.0, 2.0, 1.2, 20).translate(0, 0.6, 0)], std(C.steelDark, { metalness: 0.5 })));
   // 驾驶室：挂在平台一侧
-  slew.add(mesh([box(2.2, 2.2, 2.0, 1.6, 1.6, 2.0), box(2.4, 0.2, 2.2, 1.6, 2.8, 2.0)], std(C.cab, { roughness: 0.6 })));
-  slew.add(mesh([box(1.8, 1.2, 0.1, 1.6, 1.8, 3.01), box(0.1, 1.2, 1.6, 2.71, 1.8, 2.0)], std(C.glass, { roughness: 0.15, metalness: 0.5 })));
+  slew.add(mesh([box(2.0, 2.0, 1.8, 1.5, 1.6, 1.9), box(2.2, 0.2, 2.0, 1.5, 2.7, 1.9)], std(C.cab, { roughness: 0.6 })));
+  slew.add(mesh([box(1.6, 1.1, 0.1, 1.5, 1.8, 2.81), box(0.1, 1.1, 1.4, 2.51, 1.8, 1.9)], std(C.glass, { roughness: 0.15, metalness: 0.5 })));
   // 塔帽：回转平台上方立起来的锥形塔顶，拉杆从塔顶拉到臂端和平衡臂端
-  const TOWER_TOP = 9;
-  slew.add(mesh([strut([0, 1.2, 0], [0, TOWER_TOP, 0], 0.5, true)], std(C.craneDark, { metalness: 0.3 })));
-  // 平衡臂：往 -x 方向伸出 15 米，两根下弦杆加一根上弦杆的三角桁架，末端挂配重
-  const COUNTER = 15;
+  const TOWER_TOP = 8;
+  slew.add(mesh([strut([0, 1.2, 0], [0, TOWER_TOP, 0], 0.45, true)], std(C.craneDark, { metalness: 0.3 })));
+  // 平衡臂：往 -x 方向伸出，两根下弦杆加一根上弦杆的三角桁架，末端挂配重
   const counterParts = [
     strut([-COUNTER, 1.8, -0.8], [0, 1.8, -0.8], 0.26), strut([-COUNTER, 1.8, 0.8], [0, 1.8, 0.8], 0.26),
     strut([-COUNTER, 3.2, 0], [0, 3.2, 0], 0.26),
   ];
-  for (let i = 0; i < 7; i++) {
-    const x0 = (-COUNTER * i) / 7, x1 = (-COUNTER * (i + 1)) / 7;
+  for (let i = 0; i < 6; i++) {
+    const x0 = (-COUNTER * i) / 6, x1 = (-COUNTER * (i + 1)) / 6;
     const flip = i % 2 === 0;
     for (const side of [-1, 1]) {
       counterParts.push(strut([x0, 1.8, side * 0.8], [flip ? x1 : x0, 3.2, 0], 0.1));
@@ -110,16 +146,16 @@ export function createTowerCraneView(scene, center = { x: 0, z: 0 }) {
     counterParts.push(strut([x1, 1.8, -0.8], [x1, 1.8, 0.8], 0.1));
   }
   slew.add(mesh(counterParts, std(C.crane, { roughness: 0.5, metalness: 0.3 })));
-  // 配重块：用四根吊杆挂在平衡臂的下弦下面（原来直接放在半空，看着像飘着）
-  const weightParts = [box(3.2, 2.4, 2.0, -COUNTER + 1.6, 0.4, 0)];
-  for (const dx of [-1.2, 1.2]) for (const dz of [-0.8, 0.8]) weightParts.push(strut([-COUNTER + 1.6 + dx, 1.6, dz], [-COUNTER + 1.6 + dx, 1.75, dz * 0.9], 0.12, true));
+  // 配重块：用四根吊杆挂在平衡臂的下弦下面
+  const weightParts = [box(3.0, 2.2, 2.0, -COUNTER + 1.5, 0.4, 0)];
+  for (const dx of [-1.1, 1.1]) for (const dz of [-0.8, 0.8]) weightParts.push(strut([-COUNTER + 1.5 + dx, 1.5, dz], [-COUNTER + 1.5 + dx, 1.75, dz * 0.9], 0.12, true));
   slew.add(mesh(weightParts, std(0x3a4046, { roughness: 0.85 })));
   // 起重臂：沿 +x 方向伸出 CRANE_JIB 米，三角形截面的桁架
   const jibParts = [
     strut([0, 1.6, -0.9], [CRANE_JIB, 1.6, -0.9], 0.24), strut([0, 1.6, 0.9], [CRANE_JIB, 1.6, 0.9], 0.24),
     strut([0, 3.4, 0], [CRANE_JIB, 3.4, 0], 0.24),
   ];
-  const BAYS = 14;
+  const BAYS = 10;
   for (let i = 0; i < BAYS; i++) {
     const x0 = (CRANE_JIB * i) / BAYS, x1 = (CRANE_JIB * (i + 1)) / BAYS;
     const flip = i % 2 === 0;
@@ -132,7 +168,7 @@ export function createTowerCraneView(scene, center = { x: 0, z: 0 }) {
   slew.add(mesh(jibParts, std(C.crane, { roughness: 0.5, metalness: 0.3 })));
   // 拉杆：塔顶到臂端、到平衡臂端
   slew.add(mesh([
-    strut([0, TOWER_TOP, 0], [CRANE_JIB * 0.55, 3.5, 0], 0.12, true), strut([0, TOWER_TOP, 0], [CRANE_JIB * 0.9, 3.5, 0], 0.12, true),
+    strut([0, TOWER_TOP, 0], [CRANE_JIB * 0.55, 3.5, 0], 0.12, true), strut([0, TOWER_TOP, 0], [CRANE_JIB * 0.92, 3.5, 0], 0.12, true),
     strut([0, TOWER_TOP, 0], [-COUNTER + 1, 1.9, 0], 0.12, true),
   ], std(C.steelDark, { metalness: 0.5 })));
 
@@ -149,148 +185,170 @@ export function createTowerCraneView(scene, center = { x: 0, z: 0 }) {
     slew.add(rope);
     ropes.push(rope);
   }
-  // 吊钩：滑轮组 + 吊钩
+  // 吊钩：滑轮组 + 吊杆 + 吊具（横担，底面在滑轮组中心下方 CRANE_HOOK_DROP 米）
   const hookGroup = new THREE.Group();
   hookGroup.add(mesh([
-    box(1.4, 0.3, 0.8, 0, 0.3, 0), box(1.4, 0.3, 0.8, 0, -0.3, 0), box(0.2, 0.6, 0.8, -0.6, 0, 0), box(0.2, 0.6, 0.8, 0.6, 0, 0),
-    new THREE.CylinderGeometry(0.12, 0.12, 0.9, 8).translate(0, -0.9, 0),
-    new THREE.TorusGeometry(0.35, 0.1, 8, 14, Math.PI * 1.45).rotateZ(Math.PI * 0.72).translate(0, -1.5, 0),
+    box(1.2, 0.3, 0.8, 0, 0.3, 0), box(1.2, 0.3, 0.8, 0, -0.3, 0), box(0.2, 0.6, 0.8, -0.5, 0, 0), box(0.2, 0.6, 0.8, 0.5, 0, 0),
+    new THREE.CylinderGeometry(0.1, 0.1, CRANE_HOOK_DROP - 0.9, 8).translate(0, -(CRANE_HOOK_DROP - 0.3) / 2 - 0.3, 0),
   ], std(C.crane, { metalness: 0.35 })));
   slew.add(hookGroup);
-  // 吊着的钢梁和它的吊索
-  const carried = new THREE.Group();
+  // 吊具和吊着的钢梁：一起跟着摆动偏移走（吊具夹着钢梁，钢梁顶面贴着吊具底）
+  const rig = new THREE.Group();
+  rig.add(mesh([
+    box(CRANE_HOOK_HALF * 2, 0.3, CRANE_HOOK_REACH * 2, 0, -CRANE_HOOK_DROP + 0.15, 0),
+    box(0.5, 0.12, 0.3, 0, -CRANE_HOOK_DROP + 0.36, CRANE_HOOK_REACH - 0.3), box(0.5, 0.12, 0.3, 0, -CRANE_HOOK_DROP + 0.36, -CRANE_HOOK_REACH + 0.3),
+  ], std(C.steelDark, { metalness: 0.5 })));
+  hookGroup.add(rig);
   const beamMat = () => new THREE.MeshStandardMaterial({ color: C.beam, roughness: 0.4, metalness: 0.6 });
-  const carriedBeam = new THREE.Mesh(new THREE.BoxGeometry(BEAM.w, BEAM.h, BEAM.d), beamMat());
+  const carriedBeam = new THREE.Mesh(beamGeometry(), beamMat());
+  carriedBeam.position.y = -CRANE_RIG;
   carriedBeam.castShadow = true;
-  // 钢梁的中心就在规则层的 h 上（规则层的 h 就是钢梁的高度）：吊钩在钢梁上方 2.2 米，用两根吊索连起来。
-  // 原来钢梁挂在吊钩下 2.6 米，而规则层判定放稳用的是 h —— 画面上钢梁比判定的位置低 2.6 米，放稳时插进楼板。
-  const BEAM_BELOW_HOOK = 2.2;
-  carriedBeam.position.y = -BEAM_BELOW_HOOK;
-  // 钢梁横着挂（垂直于大臂方向）：落点框、已放稳的钢梁、料场里的钢梁都是这个朝向。
-  // 原来钢梁沿大臂方向，放稳的那一下会突然转 90°。
-  carriedBeam.rotation.y = Math.PI / 2;
-  carried.add(carriedBeam);
-  carried.add(mesh([
-    strut([0, -1.7, 0], [-BEAM.w * 0.38, -BEAM_BELOW_HOOK + BEAM.h / 2, 0], 0.07, true), strut([0, -1.7, 0], [BEAM.w * 0.38, -BEAM_BELOW_HOOK + BEAM.h / 2, 0], 0.07, true),
-  ], ropeMat, false));
-  carried.visible = false;
-  slew.add(carried);
+  carriedBeam.visible = false;
+  rig.add(carriedBeam);
 
-  // ---------- 料场：规则层里的料场位置（方位 π、距离 30），地上摆着待吊的钢梁 ----------
-  const yard = polar(Math.PI, 30);
-  const yardMat = std(C.yard, { emissive: 0x6a4416, emissiveIntensity: 0 });
-  root.add(mesh([box(BEAM.w + 3, 0.2, 3.4, yard.x, 0.15, yard.z, 0, Math.PI / 2, 0)], yardMat));
+  // ---------- 料场：5 根钢梁沿 z 摆在垫层上，各自对着楼顶的一个落点 ----------
   const stack = [];
-  for (let i = 0; i < CRANE_BEAMS; i++) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(BEAM.w, BEAM.h, BEAM.d), beamMat());
-    m.position.set(yard.x + (i % 2 ? 0.9 : -0.9), 0.7 + Math.floor(i / 2) * 0.55, yard.z);
-    m.rotation.y = Math.PI / 2;
+  for (let j = 0; j < CRANE_BEAMS; j++) {
+    const m = new THREE.Mesh(beamGeometry(), beamMat());
+    m.position.set(LANE_X[j], CRANE_YARD_FLOOR + CRANE_BEAM_H / 2, CRANE_YARD_Z);
     m.castShadow = true;
     root.add(m);
     stack.push(m);
   }
 
-  // ---------- 目标落点：一栋正在施工的楼，5 根钢梁放在楼顶的 5 个位置 ----------
-  // 楼的骨架：柱子从地面通到楼顶，每层铺楼板和边梁。落点都在楼顶那一层。
-  // 规则层的"钢梁不能低于楼顶进入楼的范围"用的就是这里的平面范围和楼顶高度（buildingFootprint）。
-  // 第一版每个落点各立两根从地面到 30–42 米的细柱子，画面里像一片柱子林；第二版柱子伸到楼顶以上，
-  // 钢梁低空飞过去时会穿过柱子。
+  // ---------- 目标落点：一栋在建楼，钢梁放在楼顶 ----------
+  // 楼的骨架：柱子从作业平台通到楼顶，每层铺楼板和边梁。楼顶那一层的板顶面与落点齐平，钢梁就放在板面上。
+  // 规则层的"钢梁不能低于屋面进楼"用的就是这里的平面范围和楼顶高度（BUILDING）。
   const frameParts = [];
-  const FLOOR_T = 3.2;                         // 每层的层高（米）
-  const fp = buildingFootprint();
-  const { x0, x1, z0, z1, roof: topH } = fp;
+  const { x0, x1, z0, z1 } = BUILDING;
   const concrete = std(0xd2cfc6, { roughness: 0.9 });
-  // 角柱和中间的柱子：从地面通到楼顶（施工层敞开）
-  for (const [cx, cz] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1], [(x0 + x1) / 2, z0], [(x0 + x1) / 2, z1]]) {
-    frameParts.push(box(1.0, topH, 1.0, cx, topH / 2, cz));
+  for (const cx of [x0 + 0.4, (x0 + x1) / 2, x1 - 0.4]) for (const cz of [z0 + 0.4, z1 - 0.4]) {
+    frameParts.push(box(0.8, CRANE_ROOF - CRANE_YARD_FLOOR, 0.8, cx, (CRANE_ROOF + CRANE_YARD_FLOOR) / 2, cz));
   }
-  // 每层一圈边梁 + 楼板（楼顶那一层也铺上，钢梁就放在这层楼板上）
-  for (let h = FLOOR_T; h <= topH + 0.5; h += FLOOR_T) {
-    frameParts.push(box(x1 - x0 + 1, 0.7, 1.0, (x0 + x1) / 2, h - 0.35, z0), box(x1 - x0 + 1, 0.7, 1.0, (x0 + x1) / 2, h - 0.35, z1));
-    frameParts.push(box(1.0, 0.7, z1 - z0 + 1, x0, h - 0.35, (z0 + z1) / 2), box(1.0, 0.7, z1 - z0 + 1, x1, h - 0.35, (z0 + z1) / 2));
-    // 楼板：楼顶那一层的板顶面与落点齐平（钢梁放在板面上，不悬空）；下面各层的板在边梁之下
-    const isRoof = Math.abs(h - topH) < 0.5;
-    frameParts.push(box(x1 - x0 - 0.5, 0.3, z1 - z0 - 0.5, (x0 + x1) / 2, isRoof ? h - 0.15 : h - 0.5, (z0 + z1) / 2));
+  for (let h = FLOOR_H; h <= CRANE_ROOF + 0.5; h += FLOOR_H) {
+    frameParts.push(box(x1 - x0, 0.6, 0.5, (x0 + x1) / 2, h - 0.3, z0 + 0.25), box(x1 - x0, 0.6, 0.5, (x0 + x1) / 2, h - 0.3, z1 - 0.25));
+    frameParts.push(box(0.5, 0.6, z1 - z0 - 1, x0 + 0.25, h - 0.3, (z0 + z1) / 2), box(0.5, 0.6, z1 - z0 - 1, x1 - 0.25, h - 0.3, (z0 + z1) / 2));
+    frameParts.push(box(x1 - x0 - 1, 0.3, z1 - z0 - 1, (x0 + x1) / 2, h - 0.15, (z0 + z1) / 2));
   }
   root.add(mesh(frameParts, concrete));
 
   const slots = [];
   for (let i = 0; i < CRANE_BEAMS; i++) {
-    const t = BEAM_TARGETS[i];
-    const p = polar(t.angle, t.r);
-    // 落点标记：一个金色的空心框，标出"梁放这里"；下一个该放的最亮
-    const frameMat = new THREE.MeshBasicMaterial({ color: C.slot, transparent: true, opacity: 0.4, toneMapped: false });
-    const frame = new THREE.Group();
-    const edge = (w, d, x, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.22, d), frameMat); m.position.set(x, 0, z); frame.add(m); };
-    edge(BEAM.w + 1.0, 0.45, 0, -BEAM.d / 2); edge(BEAM.w + 1.0, 0.45, 0, BEAM.d / 2);
-    edge(0.45, BEAM.d + 0.45, -BEAM.w / 2 - 0.5, 0); edge(0.45, BEAM.d + 0.45, BEAM.w / 2 + 0.5, 0);
-    frame.position.set(p.x, t.h, p.z);
-    frame.rotation.y = -t.angle + Math.PI / 2;
+    // 落点标记：贴在屋面上的金色空心框；下一个该放的最亮
+    const frameMat = glow(C.slot, 0.4);
+    const frame = outline(CRANE_BEAM_W + 0.9, CRANE_BEAM_LEN + 0.6, 0.22, frameMat);
+    frame.position.set(CRANE_SLOT_X[i], CRANE_ROOF + 0.04, 0);
     root.add(frame);
-    // 标杆：落点上方一根带旗子的金色立杆。镜头离得远，只靠空心框的话看不出"下一个该放哪"。
-    const BEACON = 6;
-    const beaconMat = new THREE.MeshBasicMaterial({ color: C.slot, toneMapped: false });
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, BEACON, 6), beaconMat);
-    pole.position.set(p.x, t.h + BEACON / 2, p.z);
-    const flag = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.3, 0.08), beaconMat);
-    flag.position.set(p.x + 1.1, t.h + BEACON - 0.9, p.z);
-    root.add(pole, flag);
-    const piece = new THREE.Mesh(new THREE.BoxGeometry(BEAM.w, BEAM.h, BEAM.d), new THREE.MeshStandardMaterial({ color: C.beamOk, roughness: 0.4, metalness: 0.5 }));
-    piece.position.set(p.x, t.h + BEAM.h / 2, p.z);
-    piece.rotation.y = -t.angle + Math.PI / 2;
+    const piece = new THREE.Mesh(beamGeometry(), new THREE.MeshStandardMaterial({ color: C.beamOk, roughness: 0.4, metalness: 0.5 }));
+    piece.position.set(CRANE_SLOT_X[i], CRANE_ROOF + CRANE_BEAM_H / 2, 0);
     piece.visible = false;
     piece.castShadow = true;
     root.add(piece);
-    slots.push({ frame, frameMat, piece, pole, flag, beaconMat });
+    slots.push({ frame, frameMat, piece });
   }
+  // 料场里下一根该吊的钢梁：金色空心框
+  const laneMat = glow(C.slot, 1);
+  const laneFrame = outline(CRANE_BEAM_W + 0.9, CRANE_BEAM_LEN + 0.6, 0.22, laneMat);
+  root.add(laneFrame);
+  // 吊钩正下方的投影：告诉玩家吊钩（或钢梁）落在哪个支撑面上；对准目标时变成金色
+  const shadowMat = glow(0x000000, 0.32);
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), shadowMat);
+  root.add(shadow);
+  const plumbMat = glow(C.slot, 0.4);
+  const plumb = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1, 6), plumbMat);
+  root.add(plumb);
+
+  const placedShift = (s) => new THREE.Vector3(center.x + s.position.x, s.position.y, center.z + s.position.z);
+  const first = fitCraneShot(50, 16 / 9);
+  const settle = new Map();          // 落点序号 → 钢梁从放下位置滑到落点的过渡
+  const lift = { k: 0, x: 0, y: 0, z: 0 }; // 吊起时钢梁从料位滑到吊钩正下方的过渡
+  let lastCarrying = -1, lastPlaced = new Set();
+  const prevLoad = { x: 0, y: 0, z: 0 };   // 上一帧钢梁的位置：刚放稳的那一根从那里滑到落点
 
   return {
     root,
-    // 镜头要看的点：塔吊上半段和作业区的中点
-    // 镜头要看的点：塔身中段和楼的中间
-    center: new THREE.Vector3(center.x + 14, SLEW_Y * 0.42, center.z + 10),
-    // 机位：从正面偏左上方看（料场在左、楼在右，塔吊在中间）
-    cameraFrom: new THREE.Vector3(center.x - 30, SLEW_Y * 1.05, center.z + 98),
-    show() { root.visible = true; },
+    // 镜头要看的点、默认机位（beginHandsOn 和 R 键复位用）
+    center: new THREE.Vector3(center.x + first.target.x, first.target.y, center.z + first.target.z),
+    cameraFrom: placedShift(first),
+    // 按视口求默认机位：整个作业面落在面板、顶栏和对讲栏之外
+    shot(fov, aspect, insets) {
+      const s = fitCraneShot(fov, aspect, insets);
+      return { center: new THREE.Vector3(center.x + s.target.x, s.target.y, center.z + s.target.z), from: placedShift(s) };
+    },
+    show() {
+      root.visible = true;
+      settle.clear();
+      lift.k = 0;
+      lastCarrying = -1; lastPlaced = new Set();
+    },
     hide() { root.visible = false; },
-    // 按规则层的状态刷新画面
-    sync(session) {
+    // 按规则层的状态刷新画面。dt 是这一帧经过的秒数，只用来做两处过渡动画。
+    sync(session, dt = 0) {
       // 上车绕塔身转：起重臂的方位角 = 回转角
       slew.rotation.y = -session.angle;
       trolley.position.x = session.r;
       // 吊钩：挂在小车上，钢丝绳的长度 = 小车高度 − 吊钩高度
-      const hookLocalY = session.h - SLEW_Y;          // 吊钩相对回转平台的高度
-      hookGroup.position.set(session.r, hookLocalY, 0);
-      const ropeLen = Math.max(0.3, 1.0 - hookLocalY);
+      const hookY = session.h - SLEW_Y;               // 吊钩相对回转平台的高度
+      hookGroup.position.set(session.r, hookY, 0);
+      const ropeLen = Math.max(0.3, 1.0 - hookY);
       for (const rope of ropes) {
         const [ox, oz] = rope.userData.offset;
         rope.scale.y = ropeLen;
-        rope.position.set(session.r + ox, hookLocalY + ropeLen / 2, oz);
+        rope.position.set(session.r + ox, hookY + ropeLen / 2, oz);
       }
+
+      // 过渡：吊起时钢梁从料位滑到吊钩正下方；放稳时从放下位置滑到落点（都是 0.3 秒内收完）
+      if (session.carrying !== lastCarrying) {
+        if (session.carrying >= 0 && session.pickedFrom) {
+          lift.k = 1;
+          lift.x = session.pickedFrom.x - session.x; lift.z = session.pickedFrom.z - session.z;
+          lift.y = CRANE_YARD_FLOOR + CRANE_BEAM_H / 2 - (session.h - CRANE_RIG);
+        }
+        lastCarrying = session.carrying;
+      }
+      for (const i of session.placed) if (!settle.has(i) && !lastPlaced.has(i)) settle.set(i, { k: 1, x: prevLoad.x - CRANE_SLOT_X[i], y: prevLoad.y - (CRANE_ROOF + CRANE_BEAM_H / 2), z: prevLoad.z });
+      lastPlaced = new Set(session.placed);
+      const fade = Math.exp(-dt * 10);
+      lift.k *= fade;
+      for (const s of settle.values()) s.k *= fade;
+
+      // 吊具和钢梁跟着摆动偏移走（规则层的摆动是世界坐标里的偏移，这里换到上车的局部坐标）
       const carrying = session.carrying >= 0;
-      carried.visible = carrying;
-      if (carrying) {
-        // 钢梁跟着吊钩，但被摆动偏移带出去（规则层的摆动是世界坐标里的偏移，这里换到上车的局部坐标）
-        const s = session.sway;
-        const cos = Math.cos(session.angle), sin = Math.sin(session.angle);
-        const lx = s.x * cos + s.z * sin, lz = -s.x * sin + s.z * cos;
-        carried.position.set(session.r + lx, hookLocalY, lz);
-        carriedBeam.rotation.z = lz * 0.06;
-      }
-      yardMat.emissiveIntensity = session.phase === 'pickup' ? 1 : 0;
-      const next = session.placed.length;
-      for (let i = 0; i < stack.length; i++) stack[i].visible = i < CRANE_BEAMS - next - (carrying ? 1 : 0);
+      const cos = Math.cos(session.angle), sin = Math.sin(session.angle);
+      const sx = session.sway.x + lift.k * lift.x, sz = session.sway.z + lift.k * lift.z;
+      rig.position.set(sx * cos + sz * sin, 0, -sx * sin + sz * cos);
+      rig.rotation.y = session.angle;   // 抵消上车的回转：吊具和钢梁在世界里始终顺着 z 方向
+      carriedBeam.visible = carrying;
+      carriedBeam.position.y = -CRANE_RIG + lift.k * lift.y;
+
+      const target = session.phase === 'done' ? null : craneTarget(session);
+      const st = craneStatus(session);
+      yardMat.emissiveIntensity = carrying ? 0 : 0.35;
+      for (let j = 0; j < stack.length; j++) stack[j].visible = !session.used.includes(j);
+      laneFrame.visible = !carrying && !!target;
+      if (target && !carrying) laneFrame.position.set(target.x, CRANE_YARD_FLOOR + 0.06, target.z);
       for (let i = 0; i < slots.length; i++) {
-        const placed = i < next;
+        const placed = session.placed.includes(i);
+        const s = settle.get(i);
         slots[i].piece.visible = placed;
+        slots[i].piece.position.set(CRANE_SLOT_X[i] + (s ? s.k * s.x : 0), CRANE_ROOF + CRANE_BEAM_H / 2 + (s ? s.k * s.y : 0), s ? s.k * s.z : 0);
         slots[i].frame.visible = !placed;
-        slots[i].frameMat.opacity = i === next ? 1 : 0.3;
-        // 已放稳的落点收起标杆和旗子；下一个该放的标杆最亮
-        slots[i].pole.visible = !placed;
-        slots[i].flag.visible = !placed;
-        slots[i].beaconMat.opacity = i === next ? 1 : 0.45;
-        slots[i].beaconMat.transparent = true;
+        slots[i].frameMat.opacity = target && target.kind === 'slot' && target.index === i ? 1 : 0.3;
       }
+
+      // 投影：贴在吊钩（或钢梁）正下方的支撑面上
+      const hx = carrying ? HALF_W : CRANE_HOOK_HALF, hz = carrying ? HALF_LEN : CRANE_HOOK_REACH;
+      const top = supportTop(session, session.x, session.z, hx, hz);
+      const px = session.x + (carrying ? session.sway.x : 0), pz = session.z + (carrying ? session.sway.z : 0);
+      shadow.position.set(px, top + 0.05, pz);
+      shadow.scale.set(hx * 2 + 0.1, 1, hz * 2 + 0.1);
+      shadowMat.color.set(st.aligned ? C.slot : 0x000000);
+      shadowMat.opacity = st.aligned ? 0.6 : 0.32;
+      const drop = session.h - (carrying ? CRANE_RIG + CRANE_BEAM_H / 2 : CRANE_HOOK_DROP) - top;
+      plumb.visible = drop > 0.4;
+      plumb.scale.y = Math.max(0.01, drop);
+      plumb.position.set(session.x, top + drop / 2, session.z);
+      prevLoad.x = session.x + session.sway.x; prevLoad.y = session.h - CRANE_RIG; prevLoad.z = session.z + session.sway.z;
     },
     get visible() { return root.visible; },
   };

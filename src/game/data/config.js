@@ -113,29 +113,54 @@ export const POUR_PARTIAL_CELLS = 5;       // 合格这么多格及以上算中�
 // 否则会和校园里的楼、塔吊重叠。空地的位置按 layout.js 里各楼的分布查过：楼群南侧（z < -200）和东南角是空地。
 export const POUR_SITE = Object.freeze({ x: -120, z: -260 });   // 混凝土浇筑：楼群正南侧，镜头从南往北看，背后就是校园
 export const PUMP_SITE = Object.freeze({ x: 150, z: -240 });    // 基坑抽水：东南角的空地，和浇筑面分开
-// 塔吊吊装（E27）：操控塔吊把 5 根钢梁从地面吊到楼顶的指定位置。规则在 src/game/tower-crane.js（纯函数，不读时钟、不用随机数）。
-// 三个动作同时由玩家控制：回转（A/D）、变幅（W/S，小车沿大臂前后）、起升（Q/E，吊钩升降）。
-// 吊着的钢梁有摆动：回转和变幅停得太急，钢梁会甩出去，要等它稳住才能放。
+// 塔吊吊装（E27）：操控塔吊把 5 根钢梁从料场吊到楼顶的指定位置。规则在 src/game/tower-crane.js（纯函数，不读时钟、不用随机数）。
+// 作业面收拢成一小块：楼在塔吊的 +x 一侧，料场紧挨着楼的南侧（+z），回转只在 0–57° 之间，
+// 不用再绕大臂转大半圈（用户试玩后说"绕一大圈有点头晕"）。
+// 操作改成"往哪边走就按哪边"：A / D 左右、W / S 前后（都按当前画面方向）、Q / E 升降；大臂和小车自己在后面跟着动。
+// 吊着的钢梁有摆动：吊钩的速度突然变化，钢梁会甩出去，要等它稳住才能放。
 export const CRANE_BEAMS = 5;               // 要吊的钢梁数
-export const CRANE_BEAM_LEN = 9;             // 钢梁长度（米）：判"钢梁进楼"时按半长 4.5 米算
-export const CRANE_TIME_LIMIT = 120;        // 限时（秒）
-export const CRANE_SLEW_SPEED = 0.75;        // 回转角速度（弧度/秒）
-export const CRANE_TROLLEY_SPEED = 9;       // 小车变幅速度（米/秒）
-export const CRANE_HOIST_SPEED = 7;         // 吊钩升降速度（米/秒）
-export const CRANE_SLEW_ACCEL = 2.2;        // 回转的加减速（弧度/秒²）
-export const CRANE_TROLLEY_ACCEL = 22;      // 变幅的加减速（米/秒²）
-export const CRANE_SWAY = 1.6;              // 钢梁摆动的回复系数：越大稳得越快
-export const CRANE_SWAY_GAIN = 0.28;        // 吊钩的速度突然变化时，钢梁甩出去的程度。0.28 时全速急停的摆幅约 2 米（0.55 时甩到 4 米的封顶，太难控制）
-export const CRANE_SNAP = 1.8;              // 落位容差（米）：吊钩离目标这么近才算对准
-export const CRANE_SLOW = 0.9;              // 放稳要求：钢梁摆动速度低于这个值（米/秒）
-export const CRANE_CLEAR = 2.5;             // 吊着钢梁经过已装好的梁时，吊钩要高出这么多米才不会碰
-export const CRANE_BUMP = 1.2;              // 离已装好的梁这么近（米）且吊得低，就算碰撞
-export const CRANE_PICKUP_R = 30;           // 料场在塔吊大臂上的距离（米）
-export const CRANE_PICKUP_ANGLE = Math.PI;  // 料场所在的方位角（弧度）
-export const CRANE_JIB = 42;                // 大臂长度（米）
-export const CRANE_HEIGHT = 43;             // 吊钩最高能升到这里（米）。回转平台在 45 米、小车在 46.1 米，
-// 吊钩只能升到小车下方。画面层的回转平台高度按这个值加 2 米来定（见 tower-crane-view.js）。
-// 楼顶和落点都在 30 米，43 米够用
+export const CRANE_BEAM_LEN = 9;             // 钢梁长度（米）：沿 z 方向，横跨楼的宽度
+export const CRANE_BEAM_H = 0.9;             // 钢梁高度（米）
+export const CRANE_BEAM_W = 0.6;             // 钢梁宽度（米）：沿 x 方向
+export const CRANE_SLOT_X = Object.freeze([11, 14, 17, 20, 23]);   // 5 个落点在楼顶上的 x（z = 0），相邻 3 米
+export const CRANE_YARD_Z = 11;              // 料场在楼的南侧（默认机位这一侧）11 米处
+export const CRANE_YARD_SHIFT = 4;           // 料位比对应的落点靠近塔身 4 米：每趟都要横移，不能只前后走
+export const CRANE_YARD_HALF = 5.2;          // 料场垫层的半宽（米，沿 z）
+export const CRANE_YARD_MARGIN = 1.2;        // 垫层边线离最外侧料位中心多远（米，沿 x）
+export const CRANE_ROOF = 16;                // 楼顶高度（米）：4 层框架，每层 4 米
+export const CRANE_BUILDING_HALF = 5;        // 楼宽的一半（米）：z 从 -5 到 5
+export const CRANE_BUILDING_MARGIN = 2;      // 楼的边线离最外侧落点中心多远（米，沿 x）
+export const CRANE_YARD_FLOOR = 0.25;        // 料场垫木的高度（米）：钢梁搁在垫木上
+export const CRANE_HOOK_DROP = 2.95;         // 吊钩滑轮组中心到吊具（横担）底的高度（米）
+export const CRANE_HOOK_HALF = 0.25;         // 吊具的半宽（米，沿 x）
+export const CRANE_HOOK_REACH = 1.3;         // 吊具的半长（米，沿 z）
+export const CRANE_HOOK_GAP = 0.1;           // 吊具底 / 钢梁底与下方支撑面之间留的空隙（米）
+export const CRANE_RIG = CRANE_HOOK_DROP + CRANE_BEAM_H / 2;   // 滑轮组中心到钢梁中心的距离（米）：吊着时钢梁顶面贴着吊具底
+export const CRANE_START_HEIGHT = 8;         // 开局吊钩高度（米）：悬在 1 号钢梁上方
+export const CRANE_TIME_LIMIT = 90;          // 限时（秒）。作业面收拢后，照着读数操作的自动驾驶约 28 秒（占 31%）
+export const CRANE_HOOK_SPEED = 7;           // 吊钩水平移动速度（米/秒）
+export const CRANE_HOOK_ACCEL = 40;          // 吊钩水平移动的加减速（米/秒²）：全速松手后还会滑 0.6 米
+export const CRANE_APPROACH_RADIUS = 2.5;    // 离目标这么近（米）开始自动减速
+export const CRANE_APPROACH_MIN = 0.35;      // 靠近目标时速度最低降到全速的几成
+export const CRANE_HOIST_SPEED = 10;         // 吊钩升降速度（米/秒）
+export const CRANE_ANGLE_MIN = -0.3;         // 回转的作业范围（弧度）：比平台范围略宽，实际由平台范围说了算
+export const CRANE_ANGLE_MAX = 1.2;          // 同上
+export const CRANE_SWAY = 1.6;               // 钢梁摆动的回复系数：越大稳得越快
+export const CRANE_SWAY_GAIN = 0.16;         // 吊钩的速度突然变化时，钢梁甩出去的程度。实测全速急停摆幅：晴天约 0.5 米，暴雨约 0.6 米
+export const CRANE_WIND_GAIN = 0.3;          // 风力对摆动增益的加成：晴天 0.2 → +6%，暴雨 0.9 → +27%
+export const CRANE_SWAY_MAX = 4;             // 摆幅封顶（米）
+export const CRANE_SWAY_FADE = 1.2;          // 钢梁底离支撑面不足这么高（米）时摆动逐渐停住：搁到支撑面上就停在原地
+export const CRANE_SWAY_KILL = 6;            // 贴近支撑面时摆动的衰减速率（1/秒）：落座后约 0.2 秒稳住
+export const CRANE_PICK_Z = 0.8;             // 吊起：吊具沿 z 离钢梁中心这么近（米）；x 方向以"压在钢梁上"为准
+export const CRANE_PLACE_X = 0.5;            // 放稳：钢梁沿 x 离落点这么近（米）
+export const CRANE_PLACE_Z = 0.9;            // 放稳：沿 z 这么近（米）
+export const CRANE_SLOW = 0.9;               // 放稳要求：钢梁摆动速度低于这个值（米/秒）
+export const CRANE_BUMP = 0.4;               // 钢梁离已装好的梁这么近（米）算碰到（水平余量和高度余量共用）
+export const CRANE_ZOOM_MIN = 16;            // 塔吊期间镜头离支点最近能到几米（平时是 40）：拉近了才看得清吊具和钢梁
+export const CRANE_TROLLEY_MIN = 8;          // 小车离塔身最近能到几米：再近钢梁会碰到塔吊基础
+export const CRANE_JIB = 25;                 // 大臂长度（米）：最远的落点离塔身 23 米，料位最远 22 米
+export const CRANE_HEIGHT = 22;              // 吊钩最高能升到这里（米）。回转平台在 24 米、小车在 25.1 米，
+// 吊钩只能升到小车下方。行进高度（钢梁底越过楼顶和已装好的梁）21.15 米，22 米够用
 // 结果换算：5 根全部放稳且没有碰撞 → 吊装班组得力（原选项 A）；全部放稳但有碰撞 → 加派信号工（B）；没放满 → 改用汽车吊（C）
 export const CRANE_RESULT = Object.freeze({ clean: 'A', bumped: 'B', incomplete: 'C' });
 // 挖掘机出土（E28）：操控挖掘机把基坑里的土装到卡车上。规则在 src/game/excavator.js（纯函数，不读时钟、不用随机数）。

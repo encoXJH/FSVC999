@@ -50,12 +50,12 @@ import { createExcavatorView } from './excavator-view.js';
 import { createPitPumpView } from './pit-pump-view.js';
 import { startConcretePour, stepConcretePour, pourHint, pourStatus, cellOk, cellAt } from './concrete-pour.js';
 import { startPitPump, stepPitPump, pumpHint, pumpStatus } from './pit-pump.js';
-import { startTowerCrane, stepTowerCrane, craneHint, craneStatus, craneDirection } from './tower-crane.js';
+import { startTowerCrane, stepTowerCrane, craneHint, craneStatus, craneAim, craneKeysForView } from './tower-crane.js';
 import { startExcavator, stepExcavator, excavatorHint, excavatorStatus } from './excavator.js';
 import { createHandsOnPanel } from './ui/hands-on.js';
 import { installClickFeedback } from './ui/click-feedback.js';
 import { POUR_TEXT, PUMP_TEXT, CRANE_TEXT, EXC_TEXT } from './data/hands-on-text.js';
-import { POUR_MIN, POUR_MAX, POUR_MAX_FILL, POUR_COLD_SECONDS, PUMP_TIME_LIMIT, PUMP_SAFE_LEVEL, POUR_SITE, PUMP_SITE, CRANE_SNAP, CRANE_SLOW, CRANE_TIME_LIMIT, EXC_TIME_LIMIT } from './data/config.js';
+import { POUR_MIN, POUR_MAX, POUR_MAX_FILL, POUR_COLD_SECONDS, PUMP_TIME_LIMIT, PUMP_SAFE_LEVEL, POUR_SITE, PUMP_SITE, CRANE_SLOW, CRANE_TIME_LIMIT, CRANE_ZOOM_MIN, EXC_TIME_LIMIT } from './data/config.js';
 import { createInspectionView } from './inspection-view.js';
 import { createInspectionPanel } from './ui/inspection.js';
 import { startInspection, findHazard, inspectionResult } from './inspection.js';
@@ -981,7 +981,8 @@ async function startGame() {
     // 飞行会直接写相机位置，之前加在相机上的跟随偏移随之作废：从这里重新记账，结束时才不会多退一段
     followCam.k = followCam.x * 0.18;
     followCam.applied = 0;
-    camFly.flyTo(view.center, 46, 0.5, view.cameraFrom);
+    const shot = view === craneView ? craneShot() : { center: view.center, from: view.cameraFrom };
+    camFly.flyTo(shot.center, 46, 0.5, shot.from);
     return true;
   }
 
@@ -1205,24 +1206,56 @@ async function startGame() {
     onFinish: (key) => finishMachine('E28', key),
   });
   let craneSession = null, excSession = null;
-  // 塔吊和挖掘机的按键：回转 A/D、大臂或小车 W/S、起升或铲斗 Q/E
+  let craneZoomWas = null;   // 塔吊开始前的镜头最近距离，结束时还回去
+  // 挖掘机的按键：回转 A/D、大臂 W/S、铲斗 Q/E
   const MACHINE_KEYS = Object.freeze({
     KeyA: 'slewLeft', KeyD: 'slewRight', KeyW: 'up', KeyS: 'down', KeyQ: 'close', KeyE: 'open',
   });
   const machineKeys = { slewLeft: false, slewRight: false, up: false, down: false, close: false, open: false };
+  // 塔吊的按键：按画面方向走（A / D 左右、W / S 前后）、Q / E 升降。大臂的回转和小车的前后由规则层自己分解
+  const CRANE_KEYS = Object.freeze({ KeyA: 'left', KeyD: 'right', KeyW: 'forward', KeyS: 'back', KeyQ: 'hoistUp', KeyE: 'hoistDown' });
+  const craneKeys = { left: false, right: false, forward: false, back: false, hoistUp: false, hoistDown: false };
+  // 画面方向（世界平面上的单位向量）：按键和读数都按它换算，转了视角之后"左"还是画面左边
+  const craneAxes = { right: { x: 1, z: 0 }, forward: { x: 0, z: -1 } };
+  const craneFwd = new THREE.Vector3();
+  function updateCraneAxes() {
+    core.camera.getWorldDirection(craneFwd);
+    craneFwd.y = 0;
+    if (craneFwd.lengthSq() < 1e-6) return;   // 正俯视：保持上一次的方向
+    craneFwd.normalize();
+    craneAxes.forward.x = craneFwd.x; craneAxes.forward.z = craneFwd.z;
+    craneAxes.right.x = -craneFwd.z; craneAxes.right.z = craneFwd.x;
+  }
+  // 塔吊的默认机位：按当前视口和界面占位求，让整个作业面落在面板、顶栏和对讲栏之外
+  function craneShot() {
+    const w = window.innerWidth, h = window.innerHeight;
+    const panel = document.querySelector('#tower-crane')?.getBoundingClientRect();
+    const radio = document.querySelector('#hud-radio')?.getBoundingClientRect();
+    const onLeft = !!panel && panel.width > 0 && panel.left + panel.width / 2 < w / 2;
+    return craneView.shot(core.camera.fov, w / h, {
+      left: (onLeft ? panel.right + 10 : 12) / w,
+      right: (onLeft || !panel || !panel.width ? 12 : w - panel.left + 10) / w,
+      top: 58 / h,
+      bottom: (radio && radio.height > 0 ? h - radio.top + 8 : 70) / h,
+    });
+  }
   function startCraneFor() {
     if (craneSession) return;
     // 风力取当天天气：晴天 0.2，阴天 0.4，雨天 0.8（和网架吊装同一套）
     const windByWeather = { sunny: 0.2, cloudy: 0.3, overcast: 0.4, fog: 0.3, light_rain: 0.7, heavy_rain: 0.9, storm: 1, typhoon: 1, heat: 0.2, cold: 0.5, humid: 0.3 };
     craneSession = startTowerCrane(windByWeather[state.weather.today.type] ?? 0.4);
     handsOnGame = 'crane';
+    craneZoomWas = cameraRig.controls.minDistance;
+    cameraRig.controls.minDistance = CRANE_ZOOM_MIN;   // 平时最近 40 米，塔吊期间放开到 16 米
+    cameraRig.controls.enableDamping = false;          // 拖完就停：松手后的阻尼滑行在找落点时让人头晕
     craneView.show();
     craneView.sync(craneSession);
     cranePanel.start(craneSession, craneReadout);
     blurFieldFocus();
+    gameUi.classList.add('crane-play');   // 对讲记录收起来，作业面占满画面
     // 塔吊和挖掘机不用"镜头跟随"：那套跟随每帧把相机写回固定机位，鼠标拖不动视角（实测拖 300 像素后被拉回原位）。
     // 玩家可以自由转动视角找落点；按 R 回到默认机位（相机的 R / T 由 beginHandsOn 停用）。
-    beginHandsOn(craneView, 'chen', CRANE_TEXT.brief);
+    beginHandsOn(craneView, 'chen', CRANE_TEXT.brief, craneShot());
   }
   function startExcFor() {
     if (excSession) return;
@@ -1239,9 +1272,12 @@ async function startGame() {
     if (!session) return;
     resumeAfterHandsOn();
     const active = state.events.active;
-    if (eventId === 'E27') { craneSession = null; craneView.hide(); } else { excSession = null; excView.hide(); }
+    if (eventId === 'E27') { craneSession = null; craneView.hide(); cameraRig.controls.enableDamping = true; } else { excSession = null; excView.hide(); }
     handsOnGame = null;
+    cameraRig.controls.minDistance = craneZoomWas ?? 40;
     for (const key of Object.keys(machineKeys)) machineKeys[key] = false;
+    for (const key of Object.keys(craneKeys)) craneKeys[key] = false;
+    gameUi.classList.remove('crane-play');
     cameraRig.pan?.setKeyboardEnabled(true);
     cameraRig.setViewShortcutsEnabled?.(true);
     cameraRig.controls.enabled = true;
@@ -1259,25 +1295,18 @@ async function startGame() {
   // 面板读数：塔吊
   function craneReadout(session) {
     const st = craneStatus(session);
-    const t = st.target;
-    const dist = Math.hypot(st.load.x - t.x, st.load.z - t.z);
-    const dh = session.h - t.h;
-    const aimText = dist < CRANE_SNAP ? (Math.abs(dh) < 0.8 ? CRANE_TEXT.aim.level : dh > 0 ? fill(CRANE_TEXT.aim.high, { d: dh.toFixed(1) }) : fill(CRANE_TEXT.aim.low, { d: (-dh).toFixed(1) })) : fill(CRANE_TEXT.aim.far, { d: dist.toFixed(1) });
     const steady = st.swaySpeed < CRANE_SLOW;
-    // 该按哪个键：回转和小车各一句。玩家照着按就行，不用自己判断方位（原来只显示"离目标多远"）。
-    const dir = craneDirection(session);
-    // 带上剩余量：还差多少度、多少米。转了视角之后玩家不知道该转多少，这个数照着按就行
-    const slewText = dir.slew ? fill(CRANE_TEXT.aim[dir.slew === 'left' ? 'slewLeft' : 'slewRight'], { d: (Math.abs(dir.dAngle) * 180 / Math.PI).toFixed(0) }) : CRANE_TEXT.aim.turnOk;
-    const trolleyText = dir.trolley ? fill(CRANE_TEXT.aim[dir.trolley === 'in' ? 'trolleyIn' : 'trolleyOut'], { d: Math.abs(dir.dR).toFixed(1) }) : CRANE_TEXT.aim.trolleyOk;
+    // 该按哪个键：左右、前后各一句，带上剩余量。方向按当前画面算（转了视角，"左"还是画面左边），玩家照着按就行
+    const aim = craneAim(session, craneAxes);
+    const A = CRANE_TEXT.aim;
     return {
       left: st.left, step: craneHint(session),
       stats: `${fill(CRANE_TEXT.progress, { placed: st.placed, total: st.total })} · ${fill(CRANE_TEXT.bumps, { n: st.bumps })}`,
       gauge: [
-        { text: slewText, ok: !dir.slew },
-        { text: trolleyText, ok: !dir.trolley },
-        { text: fill(CRANE_TEXT.readout.height, { h: session.h.toFixed(1) }) },
-        { text: fill(CRANE_TEXT.readout.sway, { s: st.sway.toFixed(1) }), ok: steady, warn: !steady && session.carrying >= 0 },
-        { text: `${CRANE_TEXT.aim.title}：${aimText}`, ok: dist < CRANE_SNAP },
+        { text: aim.side ? fill(A[aim.side], { d: aim.sideMeters.toFixed(1) }) : A.sideOk, ok: aim.sideOk },
+        { text: aim.depth ? fill(A[aim.depth], { d: aim.depthMeters.toFixed(1) }) : A.depthOk, ok: aim.depthOk },
+        { text: fill(CRANE_TEXT.readout.gap, { h: st.gap.toFixed(1) }) },
+        { text: fill(CRANE_TEXT.readout.sway, { s: st.sway.toFixed(1) }), ok: steady, warn: !steady && st.carrying >= 0 },
       ],
     };
   }
@@ -1298,17 +1327,21 @@ async function startGame() {
     const panel = handsOnGame === 'crane' ? cranePanel : excPanel;
     if (panel.finished) return;
     if (e.code === 'KeyR') { if (!otherPanelOpen()) { e.preventDefault(); resetHandsOnView(); } return; }
-    const key = MACHINE_KEYS[e.code];
+    const key = handsOnGame === 'crane' ? CRANE_KEYS[e.code] : MACHINE_KEYS[e.code];
     if (!key) return;
     if (otherPanelOpen()) return;
     claimHandsOnKey(e);
-    machineKeys[key] = true;
+    (handsOnGame === 'crane' ? craneKeys : machineKeys)[key] = true;
   });
   window.addEventListener('keyup', (e) => {
-    const key = MACHINE_KEYS[e.code];
-    if (key) machineKeys[key] = false;
+    const craneKey = CRANE_KEYS[e.code], machineKey = MACHINE_KEYS[e.code];
+    if (craneKey) craneKeys[craneKey] = false;
+    if (machineKey) machineKeys[machineKey] = false;
   });
-  window.addEventListener('blur', () => { for (const key of Object.keys(machineKeys)) machineKeys[key] = false; });
+  window.addEventListener('blur', () => {
+    for (const key of Object.keys(machineKeys)) machineKeys[key] = false;
+    for (const key of Object.keys(craneKeys)) craneKeys[key] = false;
+  });
   // 镜头跟随：布料机 / 抽水管左右移动时，镜头的注视点和位置跟着小幅平移，画面有"跟着机器走"的感觉。
   // 偏移量是机器位移的 18%，所以玩家仍然看得全整个作业面。镜头飞到位之后才开始跟随（飞行途中不动）。
   // 跟随量按"这一步比上一步多走了多少"加到相机上，不把相机写回固定机位：
@@ -1342,12 +1375,13 @@ async function startGame() {
     followCam.active = false;
   }
   // 两个玩法开始时共用的收尾：收起会挡画面的界面、锁住相机方向键、飞到机位、暂停时间
-  function beginHandsOn(view, speaker, brief) {
+  function beginHandsOn(view, speaker, brief, shot = null) {
+    const cam = shot || { center: view.center, from: view.cameraFrom };
     dispatchPanel.setVisible(false);
     document.querySelector('#debug-panel')?.style.setProperty('display', 'none');
     cameraRig.pan?.setKeyboardEnabled(false);   // 方向键归布料杆 / 抽水管
     cameraRig.setViewShortcutsEnabled?.(false);   // 相机的 R / T 停用，R 改为回到默认机位
-    camFly.flyTo(view.center, 46, 0.9, view.cameraFrom);
+    camFly.flyTo(cam.center, 46, 0.9, cam.from);
     radio.addLine(speaker, brief, { typewriter: true });
     pauseForHandsOn();
   }
@@ -2143,6 +2177,7 @@ async function startGame() {
     state,
     audio,
     demo,
+    cameraRig,
     get speed() { return speed; },
     get modalVisible() { return modal.visible; },
     setQuality,
@@ -2412,11 +2447,11 @@ async function startGame() {
     }
     // 塔吊吊装 / 挖掘机出土：按键按玩法换算成规则层认识的名字
     if (craneSession && !cranePanel.finished) {
-      const keys = { slewLeft: machineKeys.slewLeft, slewRight: machineKeys.slewRight, trolleyOut: machineKeys.up, trolleyIn: machineKeys.down, hoistUp: machineKeys.close, hoistDown: machineKeys.open };
-      const events = stepTowerCrane(craneSession, keys, Math.min(dt, 0.1));
-      craneView.sync(craneSession);
+      updateCraneAxes();
+      const events = stepTowerCrane(craneSession, craneKeysForView(craneKeys, craneAxes), Math.min(dt, 0.1));
+      craneView.sync(craneSession, dt);
       cranePanel.update();
-      audio.motor('amb_truss_motor.mp3', machineKeys.slewLeft || machineKeys.slewRight || machineKeys.up || machineKeys.down || machineKeys.close || machineKeys.open ? 0.4 : 0);
+      audio.motor('amb_truss_motor.mp3', craneKeys.left || craneKeys.right || craneKeys.forward || craneKeys.back || craneKeys.hoistUp || craneKeys.hoistDown ? 0.4 : 0);
       if (events.picked) audio.play('sfx_truss_hoist.mp3', 'sfx', 0.9);
       if (events.placed) audio.play('sfx_truss_place.mp3', 'sfx', 0.9);
       if (events.bumped) audio.play('sfx_truss_clang.mp3', 'sfx', 0.9);
@@ -2609,7 +2644,8 @@ async function startGame() {
 
     // 抖动只作用于当前渲染帧，不能反馈进 OrbitControls 造成永久漂移。
     shakeBase.copy(core.camera.position);
-    if (env.wind > 0) {
+    // 塔吊期间镜头不跟着风抖：玩家在对着落点微调，画面晃会看不准，也容易晕（其它玩法不动）
+    if (env.wind > 0 && !craneSession) {
       core.camera.position.x += Math.sin(now * 0.021) * 0.18;
       core.camera.position.y += Math.cos(now * 0.027) * 0.12;
     }
