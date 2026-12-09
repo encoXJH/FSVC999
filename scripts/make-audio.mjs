@@ -211,7 +211,7 @@ function ambience(kind) {
 }
 
 function sfx(kind) {
-  const seconds = { click: 0.16, static: 0.45, type: 0.06, event: 0.8, done: 1.8, milestone: 3, alarm: 1.3, hoist: 0.7, place: 0.9, clang: 0.8, motor: 2.0 }[kind];
+  const seconds = { click: 0.16, static: 0.45, type: 0.06, event: 0.8, done: 1.8, milestone: 3, alarm: 1.3, hoist: 0.7, place: 0.9, clang: 0.8, motor: 2.0, pourFlow: 2.4, pourOk: 0.7, pourOver: 0.8, pumpRun: 2.4, pumpSafe: 0.9 }[kind];
   const track = new Track(seconds, false);
   if (kind === 'click') {
     noise(track, { at: 0, dur: 0.05, vol: 0.4, seed: 71 });
@@ -260,6 +260,41 @@ function sfx(kind) {
       push(track, i, hum * gear * env * 0.35, 0);
     }
     noise(track, { at: 0, dur: seconds, vol: 0.05, seed: 84, cutoff: 0.12 });
+  } else if (kind === 'pourFlow') {
+    // 混凝土出料：黏稠的湿料从出料口落下的"哗哗"声。低频的流动声加上偶尔的颗粒感，首尾淡入淡出，可循环
+    for (let i = 0; i < seconds * SR; i++) {
+      const t = i / SR, env = Math.min(1, t / 0.12) * Math.min(1, (seconds - t) / 0.12);
+      // 用低频正弦给噪声做幅度起伏，听起来像黏稠的液体一股一股地流
+      const thick = 0.55 + 0.45 * Math.sin(2 * Math.PI * 3.1 * t) * Math.sin(2 * Math.PI * 1.7 * t + 1.2);
+      push(track, i, (Math.sin(2 * Math.PI * 58 * t) * 0.22 + Math.sin(2 * Math.PI * 116 * t) * 0.08) * thick * env * 0.4, 0);
+    }
+    noise(track, { at: 0, dur: seconds, vol: 0.2, seed: 91, cutoff: 0.16 });
+    for (let k = 0; k < 14; k++) noise(track, { at: 0.1 + k * 0.16, dur: 0.05, vol: 0.07, seed: 910 + k, cutoff: 0.4 });
+  } else if (kind === 'pourOk') {
+    // 一格浇到合格：两声上行的确认音（和"放稳"同一类，但更轻更快）
+    tone(track, { at: 0, dur: 0.18, freq: midi(79), type: 'marimba', vol: 0.22 });
+    tone(track, { at: 0.1, dur: 0.5, freq: midi(84), type: 'bell', vol: 0.16 });
+  } else if (kind === 'pourOver') {
+    // 溢出：一声下行的警示音加一记闷响
+    noise(track, { at: 0, dur: 0.16, vol: 0.22, seed: 92, cutoff: 0.3 });
+    tone(track, { at: 0, dur: 0.22, freq: 520, type: 'square', vol: 0.1 });
+    tone(track, { at: 0.16, dur: 0.4, freq: 370, type: 'square', vol: 0.09 });
+    tone(track, { at: 0.05, dur: 0.5, freq: 110, type: 'bass', vol: 0.22 });
+  } else if (kind === 'pumpRun') {
+    // 水泵运转：电机的嗡声 + 抽上来的水在管子里流动的声音，首尾淡入淡出，可循环
+    for (let i = 0; i < seconds * SR; i++) {
+      const t = i / SR, env = Math.min(1, t / 0.15) * Math.min(1, (seconds - t) / 0.15);
+      const hum = Math.sin(2 * Math.PI * 104 * t) * 0.4 + Math.sin(2 * Math.PI * 208 * t) * 0.18 + Math.sin(2 * Math.PI * 416 * t) * 0.05;
+      const surge = 0.75 + 0.25 * Math.sin(2 * Math.PI * 0.9 * t);
+      push(track, i, hum * surge * env * 0.3, 0);
+    }
+    noise(track, { at: 0, dur: seconds, vol: 0.16, seed: 93, cutoff: 0.5 });
+    noise(track, { at: 0, dur: seconds, vol: 0.06, seed: 94, cutoff: 0.04 });
+  } else if (kind === 'pumpSafe') {
+    // 一处积水降到安全线：一记水滴声 + 一声确认音
+    noise(track, { at: 0, dur: 0.05, vol: 0.16, seed: 95, cutoff: 0.9 });
+    tone(track, { at: 0.02, dur: 0.3, freq: midi(76), type: 'bell', vol: 0.14 });
+    tone(track, { at: 0.14, dur: 0.6, freq: midi(83), type: 'bell', vol: 0.12 });
   }
   normalize(track, 0.75);
   return track;
@@ -321,6 +356,12 @@ emit('sfx_truss_hoist.mp3', sfx('hoist'), 96);
 emit('sfx_truss_place.mp3', sfx('place'), 96);
 emit('sfx_truss_clang.mp3', sfx('clang'), 96);
 emit('amb_truss_motor.mp3', sfx('motor'), 96);
+// 混凝土浇筑和基坑抽水：出料声、浇够、溢出、水泵运转、到安全线。原创合成，登记在 07 第 7 节。
+emit('amb_pour_flow.mp3', sfx('pourFlow'), 96);
+emit('sfx_pour_ok.mp3', sfx('pourOk'), 96);
+emit('sfx_pour_over.mp3', sfx('pourOver'), 96);
+emit('amb_pump_run.mp3', sfx('pumpRun'), 96);
+emit('sfx_pump_safe.mp3', sfx('pumpSafe'), 96);
 
 const manifestPath = join(ROOT, 'assets/game/manifest.json');
 const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));

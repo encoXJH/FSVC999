@@ -2,15 +2,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  POUR_CELLS, POUR_TIME_LIMIT, POUR_COLD_SECONDS, POUR_FIELD, POUR_CART_SPEED, POUR_FILL_RATE,
-  POUR_MIN, POUR_MAX, POUR_RESULT, POUR_PARTIAL_CELLS,
+  POUR_CELLS, POUR_TIME_LIMIT, POUR_COLD_SECONDS, POUR_FIELD, POUR_CART_SPEED, POUR_CART_DAMP, POUR_FILL_RATE,
+  POUR_MIN, POUR_MAX, POUR_RESULT, POUR_PARTIAL_CELLS, POUR_SPREAD_NEAR,
 } from '../src/game/data/config.js';
 import {
-  startConcretePour, stepConcretePour, cellSpan, cellAt, cellOk, pourHint, pourStatus, pourResult,
+  startConcretePour, stepConcretePour, cellSpan, cellAt, cellOk, pourHint, pourStatus, pourResult, pourShares,
 } from '../src/game/concrete-pour.js';
 
 const idle = { left: false, right: false, pour: false };
 const DT = 1 / 60;
+const CELL_W = (POUR_FIELD.x * 2) / POUR_CELLS;   // 每格的宽度（米）
 
 // 自动驾驶：从最左格开始，逐格移动到格子中心，按住出料直到浇到 0.9（合格区间中段），再去下一格。
 // aim 是每格浇到多高停手（默认 0.9）；stopInMiddle 表示浇到第几格后就不浇了。
@@ -51,21 +52,79 @@ test('格子从左到右等宽排列，铺满整块楼板', () => {
   assert.equal(cellAt(-POUR_FIELD.x - 1), -1);
 });
 
-test('左右移动：按 → 往右，按 ← 往左，不会移出楼板', () => {
+test('左右移动有加减速：按住逐渐提速到全速，松手后滑行一小段停下；不会移出楼板', () => {
   const s = startConcretePour();
+  // 刚按下时还没有全速：0.1 秒后速度在 0 和全速之间
+  for (let i = 0; i < 6; i++) stepConcretePour(s, { ...idle, right: true }, DT);
+  assert.ok(s.vx > 0 && s.vx < POUR_CART_SPEED, `0.1 秒后速度 ${s.vx.toFixed(2)}（全速 ${POUR_CART_SPEED}）`);
+  // 持续按住：约 0.5 秒后接近全速
   for (let i = 0; i < 30; i++) stepConcretePour(s, { ...idle, right: true }, DT);
-  assert.ok(s.x > 4 && s.x < 5, `半秒后向右移动约 ${POUR_CART_SPEED / 2} 米（实际 ${s.x.toFixed(2)}）`);
+  assert.ok(s.vx > POUR_CART_SPEED * 0.9, `按住 0.6 秒后速度 ${s.vx.toFixed(2)}，接近全速`);
+  // 松手：滑行一小段后停下（滑行距离 = 速度 / 阻尼，约 1 米）
+  const x0 = s.x;
+  for (let i = 0; i < 120; i++) stepConcretePour(s, idle, DT);
+  const slid = s.x - x0;
+  assert.ok(Math.abs(s.vx) < 0.01, '松手 2 秒后停下');
+  assert.ok(slid > 0.5 && slid < 2, `松手后滑行 ${slid.toFixed(2)} 米（全速松手约 ${POUR_CART_SPEED / POUR_CART_DAMP} 米）`);
+  // 不会移出楼板
   for (let i = 0; i < 600; i++) stepConcretePour(s, { ...idle, right: true }, DT);
   assert.ok(Math.abs(s.x - POUR_FIELD.x) < 1e-9, '停在楼板右端');
+  assert.equal(s.vx, 0, '到了端头速度归零');
   for (let i = 0; i < 1200; i++) stepConcretePour(s, { ...idle, left: true }, DT);
   assert.ok(Math.abs(s.x + POUR_FIELD.x) < 1e-9, '停在楼板左端');
 });
 
+test('摊料：对着格子中间浇全部进本格；压着格线浇会摊给旁边那一格，在格线上时两格对半', () => {
+  const shares = (x) => Object.fromEntries(pourShares(x).map(([i, k]) => [i, k]));
+  // 格子中间：100% 进本格
+  assert.deepEqual(shares(cellSpan(3).center), { 3: 1 });
+  // 离格线够远：仍然全部进本格
+  assert.deepEqual(shares(cellSpan(3).left + CELL_W * (POUR_SPREAD_NEAR + 0.05)), { 3: 1 }, '离格线超过 POUR_SPREAD_NEAR 的格宽时不摊');
+  // 靠近格线：摊给旁边那一格，越近摊得越多
+  const near = (d) => shares(cellSpan(3).left + CELL_W * d)[3];
+  assert.ok(near(0.25) > near(0.1) && near(0.1) > near(0.02), `本格拿到的比例随靠近格线递减：${near(0.25).toFixed(2)} → ${near(0.1).toFixed(2)} → ${near(0.02).toFixed(2)}`);
+  // 在格线上：两格对半
+  const onLine = shares(cellSpan(3).left);
+  assert.ok(Math.abs(onLine[3] - 0.5) < 1e-9 && Math.abs(onLine[2] - 0.5) < 1e-9, `在格线上：${JSON.stringify(onLine)}`);
+  // 最边上的格外侧没有格子：摊不出去的部分留在本格
+  assert.deepEqual(shares(-POUR_FIELD.x), { 0: 1 }, '最左端');
+  assert.deepEqual(shares(POUR_FIELD.x), { [POUR_CELLS - 1]: 1 }, '最右端');
+  // 任何位置分到的比例之和都是 1
+  for (let x = -POUR_FIELD.x; x <= POUR_FIELD.x; x += 0.13) {
+    const sum = pourShares(x).reduce((a, [, k]) => a + k, 0);
+    assert.ok(Math.abs(sum - 1) < 1e-9, `x=${x.toFixed(2)} 时比例之和 ${sum}`);
+  }
+  assert.deepEqual(pourShares(POUR_FIELD.x + 1), [], '楼板外不出料');
+  // 实际出料：在格线上按 1 秒，两格各涨一半
+  const s = startConcretePour();
+  s.x = cellSpan(3).left;
+  stepConcretePour(s, { ...idle, pour: true }, 1);
+  assert.ok(Math.abs(s.cells[3] - POUR_FILL_RATE * 0.5) < 0.02 && Math.abs(s.cells[2] - POUR_FILL_RATE * 0.5) < 0.02, `两格各 ${s.cells[3].toFixed(3)} / ${s.cells[2].toFixed(3)}`);
+});
+
+test('提示事件：某一格刚好浇到合格时报 filled，刚好溢出时报 overflowed', () => {
+  const s = startConcretePour();
+  s.x = cellSpan(3).center;
+  let filledAt = null, overflowAt = null;
+  for (let i = 0; i < 200; i++) {
+    const ev = stepConcretePour(s, { ...idle, pour: true }, DT);
+    if (ev.filled && filledAt === null) filledAt = s.cells[3];
+    if (ev.overflowed && overflowAt === null) overflowAt = s.cells[3];
+  }
+  assert.ok(filledAt !== null && Math.abs(filledAt - POUR_MIN) < 0.02, `刚浇够时报 filled（当时 ${filledAt?.toFixed(3)}）`);
+  assert.ok(overflowAt !== null && overflowAt > POUR_MAX, `刚溢出时报 overflowed（当时 ${overflowAt?.toFixed(3)}）`);
+  // 只报一次：继续浇不再报
+  const again = stepConcretePour(s, { ...idle, pour: true }, DT);
+  assert.equal(again.filled, false);
+});
+
 test('出料：正下方那一格升高；不按空格就不升；浇过头会溢出并记下溢出量', () => {
   const s = startConcretePour();
-  const x0 = s.x;
+  const x0 = cellSpan(3).center;   // 对准第 4 格的中心（不是格线）
+  s.x = x0;
   stepConcretePour(s, { ...idle, pour: true }, 0.5);
   assert.ok(Math.abs(s.cells[cellAt(x0)] - POUR_FILL_RATE * 0.5) < 1e-9, '半秒升高 = 速度 × 时间');
+  assert.equal(s.cells.filter((c) => c > 0).length, 1, '对准格子中心时只有这一格升高');
   const filled = s.cells[cellAt(x0)];
   stepConcretePour(s, idle, 0.5);
   assert.equal(s.cells[cellAt(x0)], filled, '松开空格就不再升高');
@@ -89,9 +148,15 @@ test('8 格全部浇到合格区间、没有溢出：保温养护（A）', () =>
   assert.equal(s.result, POUR_RESULT.clean);
   assert.equal(pourResult(s), 'A');
   assert.equal(pourStatus(s).good, POUR_CELLS);
-  // 限时要够用：连完美操作都超时的话，最好的结果就没人拿得到
-  assert.ok(s.elapsed < POUR_COLD_SECONDS, `全自动用了 ${s.elapsed.toFixed(1)} 秒，应在寒潮天的限时 ${POUR_COLD_SECONDS} 秒内`);
-  assert.ok(s.elapsed > POUR_COLD_SECONDS * 0.4, `全自动也要花些功夫（${s.elapsed.toFixed(1)} 秒），不能太轻松`);
+});
+
+test('寒潮天的限时要合适：完美操作能在限时内完成，并且要占限时的一半左右（不能太轻松，也不能来不及）', () => {
+  // 实际玩法用的是寒潮天的会话。限时的依据就是这里量出来的用时（见 config.js 的 POUR_COLD_SECONDS）。
+  const { s } = pourAll({ cold: true });
+  assert.equal(s.result, POUR_RESULT.clean, '完美操作拿到最好的结果');
+  const ratio = s.elapsed / POUR_COLD_SECONDS;
+  assert.ok(ratio < 0.75, `完美操作用了 ${s.elapsed.toFixed(1)} 秒，占限时 ${POUR_COLD_SECONDS} 秒的 ${(ratio * 100).toFixed(0)}%：要给真人留出余量`);
+  assert.ok(ratio > 0.3, `完美操作用了 ${s.elapsed.toFixed(1)} 秒，占限时的 ${(ratio * 100).toFixed(0)}%：不能太轻松`);
 });
 
 test('浇完所有格子但停手后要等片刻才收面', () => {

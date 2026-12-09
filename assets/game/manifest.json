@@ -22,6 +22,11 @@
     "sfx_truss_hoist.mp3",
     "sfx_truss_place.mp3",
     "sfx_truss_clang.mp3",
-    "amb_truss_motor.mp3"
+    "amb_truss_motor.mp3",
+    "amb_pour_flow.mp3",
+    "sfx_pour_ok.mp3",
+    "sfx_pour_over.mp3",
+    "amb_pump_run.mp3",
+    "sfx_pump_safe.mp3"
   ]
 }

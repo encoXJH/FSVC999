@@ -6,7 +6,7 @@
 // 混凝土有初凝时间：限时内没浇完，剩下的格子作废。
 // 结果换算成原来 E24 的三个选项键，结算完全沿用原事件（费用、记忆、台词都不变）。
 import {
-  POUR_CELLS, POUR_TIME_LIMIT, POUR_COLD_SECONDS, POUR_FIELD, POUR_CART_SPEED, POUR_FILL_RATE,
+  POUR_CELLS, POUR_TIME_LIMIT, POUR_COLD_SECONDS, POUR_FIELD, POUR_CART_SPEED, POUR_CART_DAMP, POUR_SPREAD_NEAR, POUR_FILL_RATE,
   POUR_MIN, POUR_MAX, POUR_MAX_FILL, POUR_SETTLE_SECONDS, POUR_RESULT, POUR_PARTIAL_CELLS,
 } from './data/config.js';
 
@@ -16,6 +16,7 @@ const CELL_WIDTH = (POUR_FIELD.x * 2) / POUR_CELLS;
 export function startConcretePour(cold = false) {
   return {
     x: 0,                                    // 布料杆的水平位置（米，范围 -POUR_FIELD.x .. POUR_FIELD.x）
+    vx: 0,                                   // 布料杆的水平速度（米/秒）：有加减速，松手后会滑行一小段
     cells: new Array(POUR_CELLS).fill(0),    // 每一格已浇的高度：0 = 空，POUR_MIN = 合格下限，POUR_MAX = 合格上限
     pouring: false,                          // 这一帧是否在出料
     elapsed: 0,
@@ -38,31 +39,64 @@ export function cellAt(x) {
   return Math.min(POUR_CELLS - 1, Math.max(0, Math.floor((x + POUR_FIELD.x) / CELL_WIDTH)));
 }
 
+// 出料时料怎么分给各格：返回 [[格的序号, 这一步分到的比例], ...]，比例之和为 1。不在楼板上时返回 []。
+// 出料口对着格子中间时全部进这一格；越靠近格线，分给旁边那一格的越多，正好在格线上时两格对半。
+// 最边上那一格外侧没有格子，摊不出去的部分留在本格。
+export function pourShares(x) {
+  const index = cellAt(x);
+  if (index < 0) return [];
+  const span = cellSpan(index);
+  const edge = Math.min(x - span.left, span.right - x) / CELL_WIDTH;   // 离最近那条格线的距离（0..0.5）
+  const side = x - span.left < CELL_WIDTH / 2 ? -1 : 1;                 // 往左边（-1）还是右边（1）的格摊
+  const neighbour = index + side;
+  const outer = neighbour < 0 || neighbour >= POUR_CELLS;
+  // 摊料的范围：出料口离最近的格线不到 POUR_SPREAD_NEAR 时才开始往旁边摊，越靠近格线摊得越多，在格线上时两格对半。
+  // 格子中间的大部分范围是全部进本格的——这样"对着格子中间浇"明确有效，只有压着格线浇才会两格各涨一半。
+  const near = POUR_SPREAD_NEAR * CELL_WIDTH;
+  const out = outer || edge * CELL_WIDTH >= near ? 0 : 0.5 * (1 - edge * CELL_WIDTH / near);
+  return [[index, 1 - out], ...(out > 0 ? [[neighbour, out]] : [])];
+}
+
 const axis = (keys, positive, negative) => (keys?.[positive] ? 1 : 0) - (keys?.[negative] ? 1 : 0);
 
 // 推进一步。keys 是按键状态 { left, right, pour }，dt 是经过的秒数（调用方限制在 0.1 以内）。
-// 返回这一步发生的事：{ spilled, finished }。
+// 返回这一步发生的事：{ spilled, finished, filled, overflowed }。
+//   filled：这一步有某一格刚好浇到合格（从不合格变成合格）
+//   overflowed：这一步有某一格刚好溢出（从合格或不合格变成超过上限）
 export function stepConcretePour(session, keys, dt) {
-  const events = { spilled: false, finished: false };
+  const events = { spilled: false, finished: false, filled: false, overflowed: false };
   if (session.phase === 'done' || !(dt > 0)) return events;
   session.elapsed += dt;
 
-  // 布料杆左右移动，不超出楼板
-  session.x = Math.max(-POUR_FIELD.x, Math.min(POUR_FIELD.x, session.x + axis(keys, 'right', 'left') * POUR_CART_SPEED * dt));
+  // 布料杆左右移动：有加减速（和吊钩同一个做法）。加速度 = (目标速度 − 当前速度) × 阻尼，
+  // 按住时很快提到全速，松手后滑行一小段才停——布料机是带轮子的机械，不能像滑块一样说停就停。
+  const wasOk = session.cells.map(cellOk);
+  session.vx += (axis(keys, 'right', 'left') * POUR_CART_SPEED - session.vx) * POUR_CART_DAMP * dt;
+  session.x += session.vx * dt;
+  if (Math.abs(session.x) > POUR_FIELD.x) {   // 到了两端：停下
+    session.x = Math.sign(session.x) * POUR_FIELD.x;
+    session.vx = 0;
+  }
 
-  // 出料：按住空格时，正下方那一格升高；高出合格上限的部分都算溢出
+  // 出料：按住空格时出料。混凝土会往两边摊开：正下方那一格拿大头，出料口越靠近格线，分给旁边那一格的越多。
+  // 高出合格上限的部分都算溢出。
   session.pouring = !!keys?.pour;
   if (session.pouring) {
-    const index = cellAt(session.x);
-    if (index >= 0) {
-      const before = session.cells[index];
-      const after = Math.min(POUR_MAX_FILL, before + POUR_FILL_RATE * dt);
-      session.cells[index] = after;
+    for (const [i, share] of pourShares(session.x)) {
+      const before = session.cells[i];
+      const after = Math.min(POUR_MAX_FILL, before + POUR_FILL_RATE * share * dt);
+      session.cells[i] = after;
       if (after > POUR_MAX) {
         const over = after - Math.max(before, POUR_MAX);
         if (over > 0) { session.spilled += over; events.spilled = true; }
       }
     }
+  }
+  // 刚发生的变化：哪一格刚浇够、哪一格刚溢出（界面据此给提示音）
+  for (let i = 0; i < POUR_CELLS; i++) {
+    const nowOk = cellOk(session.cells[i]);
+    if (nowOk && !wasOk[i]) events.filled = true;
+    if (!nowOk && session.cells[i] > POUR_MAX && wasOk[i]) events.overflowed = true;
   }
 
   // 结束：所有格子都浇到下限后，停手片刻自动收面；或者限时到了（混凝土初凝，剩下的格子作废）

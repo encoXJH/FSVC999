@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  PUMP_TIME_LIMIT, PUMP_FIELD, PUMP_PIPE_SPEED, PUMP_RATE, PUMP_RADIUS, PUMP_RAIN_RATE,
+  PUMP_TIME_LIMIT, PUMP_FIELD, PUMP_PIPE_SPEED, PUMP_PIPE_DAMP, PUMP_RATE, PUMP_RADIUS, PUMP_RAIN_RATE,
   PUMP_SAFE_LEVEL, PUMP_START_LEVEL, PUMP_SPOTS, PUMP_RESULT,
 } from '../src/game/data/config.js';
 import {
@@ -101,14 +101,41 @@ test('抽水：正下方降得最快，两侧按距离衰减，影响半径之�
   assert.equal(s.pumping, true);
 });
 
-test('左右移动：按 → 往右，按 ← 往左，不会移出基坑', () => {
+test('左右移动有加减速：按住逐渐提速到全速，松手后滑行一小段停下；不会移出基坑', () => {
   const s = startPitPump(0);
+  for (let i = 0; i < 6; i++) stepPitPump(s, { ...idle, right: true }, DT);
+  assert.ok(s.vx > 0 && s.vx < PUMP_PIPE_SPEED, `0.1 秒后速度 ${s.vx.toFixed(2)}（全速 ${PUMP_PIPE_SPEED}）`);
   for (let i = 0; i < 30; i++) stepPitPump(s, { ...idle, right: true }, DT);
-  assert.ok(Math.abs(s.x - PUMP_PIPE_SPEED / 2) < 0.01);
+  assert.ok(s.vx > PUMP_PIPE_SPEED * 0.9, `按住 0.6 秒后速度 ${s.vx.toFixed(2)}，接近全速`);
+  const x0 = s.x;
+  for (let i = 0; i < 120; i++) stepPitPump(s, idle, DT);
+  const slid = s.x - x0;
+  assert.ok(Math.abs(s.vx) < 0.01, '松手 2 秒后停下');
+  assert.ok(slid > 0.5 && slid < 2.5, `松手后滑行 ${slid.toFixed(2)} 米（全速松手约 ${(PUMP_PIPE_SPEED / PUMP_PIPE_DAMP).toFixed(1)} 米）`);
   for (let i = 0; i < 600; i++) stepPitPump(s, { ...idle, right: true }, DT);
-  assert.ok(Math.abs(s.x - PUMP_FIELD.x) < 1e-9);
+  assert.ok(Math.abs(s.x - PUMP_FIELD.x) < 1e-9, '停在基坑右端');
   for (let i = 0; i < 1200; i++) stepPitPump(s, { ...idle, left: true }, DT);
-  assert.ok(Math.abs(s.x + PUMP_FIELD.x) < 1e-9);
+  assert.ok(Math.abs(s.x + PUMP_FIELD.x) < 1e-9, '停在基坑左端');
+});
+
+test('提示事件：某处积水刚好降到安全线以下时报 cleared，最后一处也降到时报 allSafe 并结束', () => {
+  const s = startPitPump(0);
+  s.x = spotCenter(0);
+  let clearedAt = null;
+  for (let i = 0; i < 600; i++) {
+    const ev = stepPitPump(s, { ...idle, pour: true }, DT);
+    if (ev.cleared) { clearedAt = s.levels[0]; break; }
+  }
+  assert.ok(clearedAt !== null && clearedAt <= PUMP_SAFE_LEVEL, `刚降到安全线以下时报 cleared（当时 ${clearedAt?.toFixed(3)}）`);
+  // 最后一处也降下去：报 allSafe，同时结束
+  const last = startPitPump(0);
+  last.levels = last.levels.map((l, i) => (i < PUMP_SPOTS - 1 ? 0 : PUMP_SAFE_LEVEL + 0.01));
+  last.x = spotCenter(PUMP_SPOTS - 1);
+  let ev;
+  for (let i = 0; i < 600 && last.phase !== 'done'; i++) ev = stepPitPump(last, { ...idle, pour: true }, DT);
+  assert.equal(last.phase, 'done');
+  assert.equal(ev.allSafe, true);
+  assert.equal(ev.finished, true);
 });
 
 test('雨不大时，逐处抽水能在限时内把所有积水抽到安全线以下：抽排加固（A）', () => {

@@ -5,7 +5,7 @@
 // "雨势"用带固定周期的确定性函数给出（不用随机数）：一阵大一阵小，同一局可复现。
 // 结果换算成原来 E07 的三个选项键，结算完全沿用原事件。
 import {
-  PUMP_TIME_LIMIT, PUMP_FIELD, PUMP_PIPE_SPEED, PUMP_RATE, PUMP_RADIUS, PUMP_RAIN_RATE,
+  PUMP_TIME_LIMIT, PUMP_FIELD, PUMP_PIPE_SPEED, PUMP_PIPE_DAMP, PUMP_RATE, PUMP_RADIUS, PUMP_RAIN_RATE,
   PUMP_SAFE_LEVEL, PUMP_START_LEVEL, PUMP_SPOTS, PUMP_RESULT, PUMP_PARTIAL,
 } from './data/config.js';
 
@@ -15,6 +15,7 @@ const SPAN = (PUMP_FIELD.x * 2) / PUMP_SPOTS;
 export function startPitPump(rain = 1) {
   return {
     x: 0,                                    // 抽水管的水平位置（米，范围 -PUMP_FIELD.x .. PUMP_FIELD.x）
+    vx: 0,                                   // 抽水管的水平速度（米/秒）：有加减速，松手后会滑行一小段
     levels: new Array(PUMP_SPOTS).fill(PUMP_START_LEVEL),   // 每处积水的水位（0..1）
     pumping: false,                          // 这一帧是否在抽水
     elapsed: 0,
@@ -37,15 +38,19 @@ export function rainNow(session) {
 const axis = (keys, positive, negative) => (keys?.[positive] ? 1 : 0) - (keys?.[negative] ? 1 : 0);
 
 // 推进一步。keys 是按键状态 { left, right, pour }（pour = 按住出料 / 抽水，和混凝土浇筑共用键位），dt 是经过的秒数（调用方限制在 0.1 以内）。
-// 返回这一步发生的事：{ finished }。
+// 返回这一步发生的事：{ finished, cleared, allSafe }。
+//   cleared：某一处积水刚好降到安全线以下；allSafe：最后一处也降到了安全线以下（全部抽完）
 export function stepPitPump(session, keys, dt) {
-  const events = { finished: false };
+  const events = { finished: false, cleared: false, allSafe: false };
   if (session.phase === 'done' || !(dt > 0)) return events;
   session.elapsed += dt;
 
-  // 抽水管左右移动，不超出基坑
-  session.x = Math.max(-PUMP_FIELD.x, Math.min(PUMP_FIELD.x, session.x + axis(keys, 'right', 'left') * PUMP_PIPE_SPEED * dt));
+  // 抽水管左右移动：有加减速（做法和布料杆一样），松手后滑行一小段才停，不会超出基坑
+  session.vx += (axis(keys, 'right', 'left') * PUMP_PIPE_SPEED - session.vx) * PUMP_PIPE_DAMP * dt;
+  session.x += session.vx * dt;
+  if (Math.abs(session.x) > PUMP_FIELD.x) { session.x = Math.sign(session.x) * PUMP_FIELD.x; session.vx = 0; }
   session.pumping = !!keys?.pour;   // 和混凝土浇筑共用"按住出料（抽水）"这个键位
+  const wasSafe = session.levels.map((l) => l <= PUMP_SAFE_LEVEL);
 
   // 每处积水：下雨回升；抽水时按离抽水管的距离衰减下降（已经抽干的不会再低）
   const gain = PUMP_RAIN_RATE * rainNow(session) * dt;
@@ -58,9 +63,15 @@ export function stepPitPump(session, keys, dt) {
     session.levels[i] = Math.max(0, Math.min(1, level));
   }
 
+  // 刚降到安全线以下的处数（界面据此给提示音和标记）
+  const nowSafe = session.levels.map((l) => l <= PUMP_SAFE_LEVEL);
+  events.cleared = nowSafe.some((safe, i) => safe && !wasSafe[i]);
+
   // 结束：所有积水都抽到安全线以下；或者限时到了
-  if (session.levels.every((l) => l <= PUMP_SAFE_LEVEL)) finish(session, events);
-  else if (session.elapsed >= PUMP_TIME_LIMIT) finish(session, events);
+  if (nowSafe.every(Boolean)) {
+    events.allSafe = wasSafe.some((safe) => !safe);
+    finish(session, events);
+  } else if (session.elapsed >= PUMP_TIME_LIMIT) finish(session, events);
   return events;
 }
 

@@ -46,11 +46,11 @@ import { startTrussLift, stepTrussLift, trussStatus, slotOf } from './truss-lift
 import { TRUSS_LIFT_TEXT } from './data/truss-lift-text.js';
 import { createConcretePourView } from './concrete-pour-view.js';
 import { createPitPumpView } from './pit-pump-view.js';
-import { startConcretePour, stepConcretePour, pourHint, pourStatus, cellOk } from './concrete-pour.js';
+import { startConcretePour, stepConcretePour, pourHint, pourStatus, cellOk, cellAt } from './concrete-pour.js';
 import { startPitPump, stepPitPump, pumpHint, pumpStatus } from './pit-pump.js';
 import { createHandsOnPanel } from './ui/hands-on.js';
 import { POUR_TEXT, PUMP_TEXT } from './data/hands-on-text.js';
-import { POUR_MIN, POUR_MAX, POUR_COLD_SECONDS, PUMP_TIME_LIMIT, PUMP_SAFE_LEVEL, POUR_SITE, PUMP_SITE } from './data/config.js';
+import { POUR_MIN, POUR_MAX, POUR_MAX_FILL, POUR_FIELD, POUR_COLD_SECONDS, PUMP_TIME_LIMIT, PUMP_FIELD, PUMP_SAFE_LEVEL, POUR_SITE, PUMP_SITE } from './data/config.js';
 import { createInspectionView } from './inspection-view.js';
 import { createInspectionPanel } from './ui/inspection.js';
 import { startInspection, findHazard, inspectionResult } from './inspection.js';
@@ -1122,18 +1122,53 @@ async function startGame() {
     pourView.show();
     pourView.sync(pourSession);
     pourPanel.start(pourSession, pourReadout);
+    startCameraFollow(POUR_FIELD.x);
     beginHandsOn(pourView, 'li', POUR_TEXT.brief);
   }
   function startPumpFor() {
     if (pumpSession) return;
-    // 雨势按当天天气：小雨 0.6，大雨 1.2，暴雨 2
+    // 雨势按当天天气：小雨 0.6，大雨 1.2，暴雨 2。
+    // 这个事件是"梅雨泡坑"，玩法期间画面上一定要在下雨。正常对局里它由"连续 3 天下雨"触发，当天就是雨天；
+    // 但调试、读档或者别的入口触发时当天可能不是雨天（实测出现过雾天），这时按大雨处理，并把当天的天气设成大雨，
+    // 游戏自己的雨丝和阴沉的天色才会出来。只改当天的天气，不改种子和之后的天气预报。
     const rainByWeather = { light_rain: 0.6, heavy_rain: 1.2, storm: 2, typhoon: 2 };
-    pumpSession = startPitPump(rainByWeather[state.weather.today.type] ?? 1);
+    const rain = rainByWeather[state.weather.today.type];
+    if (rain === undefined) {
+      state.weather.today = { ...state.weather.today, type: 'heavy_rain' };
+    }
+    pumpSession = startPitPump(rain ?? 1.2);
     handsOnGame = 'pump';
     pumpView.show();
-    pumpView.sync(pumpSession);
+    pumpView.sync(pumpSession, performance.now() / 1000, core.camera);
     pumpPanel.start(pumpSession, pumpReadout);
+    startCameraFollow(PUMP_FIELD.x);
     beginHandsOn(pumpView, 'li', PUMP_TEXT.brief);
+  }
+  // 镜头跟随：布料机 / 抽水管左右移动时，镜头的注视点和位置跟着小幅平移，画面有"跟着机器走"的感觉。
+  // 偏移量最多是作业面半宽的 18%，所以玩家仍然看得全整个作业面。镜头飞到位之后才开始跟随（飞行途中不动）。
+  const followCam = { base: null, target: null, x: 0, halfWidth: 1 };
+  function startCameraFollow(halfWidth) {
+    followCam.halfWidth = halfWidth || 1;
+    followCam.base = null;
+    followCam.x = 0;
+  }
+  function updateCameraFollow(x) {
+    if (camFly.flying) return;
+    if (!followCam.base) {
+      followCam.base = core.camera.position.clone();
+      followCam.target = cameraRig.controls.target.clone();
+    }
+    followCam.x += (x - followCam.x) * 0.08;   // 平滑地跟上机器
+    // 镜头平移机器位移的 18%：机器从中间走到最边上（halfWidth），镜头跟着走 halfWidth × 0.18
+    const k = followCam.x * 0.18;
+    core.camera.position.set(followCam.base.x + k, followCam.base.y, followCam.base.z);
+    cameraRig.controls.target.set(followCam.target.x + k, followCam.target.y, followCam.target.z);
+  }
+  function stopCameraFollow() {
+    if (!followCam.base) return;
+    core.camera.position.copy(followCam.base);
+    cameraRig.controls.target.copy(followCam.target);
+    followCam.base = null;
   }
   // 两个玩法开始时共用的收尾：收起会挡画面的界面、锁住相机方向键、飞到机位、暂停时间
   function beginHandsOn(view, speaker, brief) {
@@ -1151,6 +1186,10 @@ async function startGame() {
     const active = state.events.active;
     if (eventId === 'E24') { pourSession = null; pourView.hide(); } else { pumpSession = null; pumpView.hide(); }
     handsOnGame = null;
+    stopCameraFollow();   // 镜头回到玩法开始前的位置（后面还有别的镜头飞行）
+    // 现场的循环声（出料声、水泵声）停掉：两份都归零，不管是哪个玩法
+    audio.motor('amb_pour_flow.mp3', 0);
+    audio.motor('amb_pump_run.mp3', 0);
     for (const key of Object.keys(handsOnKeys)) handsOnKeys[key] = false;
     cameraRig.pan?.setKeyboardEnabled(true);   // 方向键还给相机
     cameraRig.controls.enabled = true;
@@ -1977,6 +2016,14 @@ async function startGame() {
       if (handsOnGame === 'pump' && pumpSession) { pumpSession.elapsed = PUMP_TIME_LIMIT - 1; return true; }
       return false;
     },
+    // 把出料口正下方那一格的混凝土设到指定高度（调试和自动化测试用）：验证"刚浇够""刚溢出"的提示音时不用靠按键时长凑
+    handsOnSetCell(fill) {
+      if (handsOnGame !== 'pour' || !pourSession || !(typeof fill === 'number')) return false;
+      const index = cellAt(pourSession.x);
+      if (index < 0) return false;
+      pourSession.cells[index] = Math.max(0, Math.min(POUR_MAX_FILL, fill));
+      return true;
+    },
     // 本局延时片：读记录和时长（调试和自动化测试用）；播放中可跳过
     timelapseState() {
       return { frames: state.timelapse?.frames?.length || 0, marks: state.timelapse?.marks || [], duration: timelapseDuration(state), playing: !!timelapseAbort };
@@ -2160,12 +2207,21 @@ async function startGame() {
       const events = stepConcretePour(pourSession, handsOnKeys, Math.min(dt, 0.1));
       pourView.sync(pourSession);
       pourPanel.update();
+      updateCameraFollow(pourSession.x);
+      // 现场声：按住空格出料时响出料声，松开就停；一格刚浇到合格、刚溢出各有一声提示
+      audio.motor('amb_pour_flow.mp3', pourSession.pouring ? 0.55 : 0);
+      if (events.filled) audio.play('sfx_pour_ok.mp3', 'sfx', 0.9);
+      if (events.overflowed) audio.play('sfx_pour_over.mp3', 'sfx', 0.9);
       if (events.finished) pourPanel.finish();
     }
     if (pumpSession && !pumpPanel.finished) {
       const events = stepPitPump(pumpSession, handsOnKeys, Math.min(dt, 0.1));
-      pumpView.sync(pumpSession);
+      pumpView.sync(pumpSession, performance.now() / 1000, core.camera);
       pumpPanel.update();
+      updateCameraFollow(pumpSession.x);
+      // 现场声：按住空格抽水时响水泵声，松开就停；一处积水刚降到安全线以下有一声提示
+      audio.motor('amb_pump_run.mp3', pumpSession.pumping ? 0.5 : 0);
+      if (events.cleared) audio.play('sfx_pump_safe.mp3', 'sfx', 0.9);
       if (events.finished) pumpPanel.finish();
     }
 

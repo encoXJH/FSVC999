@@ -32,7 +32,7 @@
 | `assets/game/img/readme-campus.png` | 本作 `?demo=1` 实际运行截图 | 游戏画面含原项目模型与航拍背景，随上述原素材授权范围使用 |
 | `assets/game/demo-saves/*.json` | balanced 规则机器人生成 | 项目状态数据，无外部素材 |
 | `assets/game/manifest.json` | 项目素材清单 | 记录游戏实际加载的音频与图片文件 |
-| `assets/game/audio/*.mp3`（21 个） | 18 个由 `scripts/make-audio.mjs` 原创合成；`sfx_event.mp3`、`sfx_alarm.mp3`、`sfx_type.mp3` 来自 Freesound | 原创合成的背景音乐、工地环境声、界面音效与网架吊装现场声不含外部采样或 AI 演唱。三个通知音是 2026-12-04 从 Freesound 下载的 CC0 素材（作者 Qvantor、MichaelAtOz、Jummit，链接与处理方式见 `docs/game/07-ASSETS.md` 第 7 节）；页面标注 CC0，发布前由项目方复核 |
+| `assets/game/audio/*.mp3`（26 个） | 23 个由 `scripts/make-audio.mjs` 原创合成；`sfx_event.mp3`、`sfx_alarm.mp3`、`sfx_type.mp3` 来自 Freesound | 原创合成的背景音乐、工地环境声、界面音效、网架吊装现场声、混凝土浇筑与基坑抽水现场声不含外部采样或 AI 演唱。三个通知音是 2026-12-04 从 Freesound 下载的 CC0 素材（作者 Qvantor、MichaelAtOz、Jummit，链接与处理方式见 `docs/game/07-ASSETS.md` 第 7 节）；页面标注 CC0，发布前由项目方复核 |
 | `assets/game/video/home.mp4` | 用户提供的原施工影片，项目内压缩 | 127 秒主页视频；作者和再分发许可随原项目素材待确认 |
 | `assets/game/tts/` 中的 Piper 语音模型与配置 | Piper / rhasspy 官方模型库 | huayan 中文语音模型；用于本机离线合成，原始许可见随附文件与模型来源，发布前需复核 |
 | `src/game/data/solar-terms.js`、`src/game/data/trail.js` | 项目内编写 | 节气历法、物候、民俗与公共历史知识的游戏化改写；不是地方志原文或官方校史资料 |
@@ -49,7 +49,7 @@
 
 - **游戏内**：没有在线大模型接入。文字对讲、工友记忆、事件导演和纪念册在本机运行；可选角色朗读只用本机资源。
 - **开发过程**：代码、测试与文档由 AI 编程助手辅助完成，包括 Kimi（Trae）与 Claude Code；按任务卡执行并保留测试、截图和提交记录。玩法、角色、故事、数值与素材取舍由项目方审定。
-- **美术与音频**：当前没有正式 AI 生成头像或事件插画入库，缺失插画使用人物首字。17 个游戏音频里 14 个由项目脚本原创合成；3 个通知音是 Freesound 的 CC0 素材（见上表），不来自即梦或 Suno；主页影片和 Piper 模型按上表单独标注。
+- **美术与音频**：当前没有正式 AI 生成头像或事件插画入库，缺失插画使用人物首字。26 个游戏音频里 23 个由项目脚本原创合成；3 个通知音是 Freesound 的 CC0 素材（见上表），不来自即梦或 Suno；主页影片和 Piper 模型按上表单独标注。
 - **虚构声明**：工友、口述、古井和压舱石等情节为虚构，与真实领导、教职工和建设单位人员无关。两场台风名称与日期参考真实年份，其余天气由气候规则生成；节气与地方文化内容按公共知识作科普性改写，历史人物与文化遗产的引用不属于角色原型。
 
 完整合规声明见 [README.md](README.md#合规与致谢)。
