@@ -274,6 +274,55 @@ test('只看面板读数就能通关：照着 craneDirection 和 craneHint 按�
   assert.ok(s.elapsed < CRANE_TIME_LIMIT * 0.7, `照着读数用时 ${s.elapsed.toFixed(1)} 秒，要给真人留余量`);
 });
 
+test('读数带剩余量：craneDirection 给出还差多少弧度、多少米', () => {
+  const s = startTowerCrane(0);
+  s.phase = 'place'; s.carrying = 0;
+  const t = BEAM_TARGETS[0];
+  s.angle = t.angle - 0.5; s.r = t.r + 4;
+  const d = craneDirection(s);
+  assert.equal(d.slew, 'right', '角度比目标小：往右转');
+  assert.equal(d.trolley, 'in', '小车比目标远：收回');
+  assert.ok(Math.abs(d.dAngle - 0.5) < 1e-9, `还差 ${d.dAngle} 弧度`);
+  assert.ok(Math.abs(d.dR + 4) < 1e-9, `小车还差 ${d.dR} 米（负数表示要收回）`);
+  // 转过目标：方向反过来，剩余量带符号
+  s.angle = t.angle + 0.3; s.r = t.r - 2;
+  const back = craneDirection(s);
+  assert.deepEqual([back.slew, back.trolley, back.dAngle < 0, back.dR > 0], ['left', 'out', true, true]);
+  // 料场：目标是料场的位置
+  const yard = startTowerCrane(0);
+  yard.angle = 0.5;
+  const y = craneDirection(yard);
+  assert.equal(y.slew, 'right');
+  assert.ok(Math.abs(y.dAngle - wrap(CRANE_PICKUP_ANGLE - 0.5)) < 1e-9);
+});
+
+test('吊钩已经对准、钢梁还在晃：不再让玩家继续转；高度没到位照常提示升降', () => {
+  const s = startTowerCrane(0);
+  s.h = 5; stepTowerCrane(s, idle, DT);     // 吊起
+  const t = BEAM_TARGETS[0];
+  s.angle = t.angle; s.r = t.r; s.h = t.h + 6;
+  s.sway = { x: 2.5, z: 0, vx: 0, vz: 0 };   // 钢梁被甩出去 2.5 米：离落点超过 1.8 米，但吊钩在落点正上方
+  assert.deepEqual([craneDirection(s).slew, craneDirection(s).trolley], [null, null], '回转和小车都不用再动');
+  assert.equal(craneHint(s), 'lowerWhileSwaying', '吊在半空：提示降下来（原来提示"送到落点上方"，读数却写着已对准）');
+  s.h = t.h;
+  assert.equal(craneHint(s), 'waitSteady', '高度也到位了：等稳住');
+  // 吊钩自己没对上：照旧提示转过去
+  s.angle = t.angle - 0.4;
+  assert.equal(craneHint(s), 'toTarget');
+});
+
+test('5 根全部放稳之后，提示和读数都不抛错（面板在结束的那一帧还会刷新一次）', () => {
+  // 用户反馈"游戏似乎无法正常操作"。原因之一：吊完第 5 根的那一帧，面板刷新读数时 craneDirection
+  // 去取第 6 个落点（不存在）并抛错，整局被错误面板冻住。之前的浏览器验证只测了超时和放稳第 1 根，没撞上。
+  const s = liftAll();
+  assert.equal(s.phase, 'done');
+  assert.equal(s.placed.length, CRANE_BEAMS);
+  let error = null;
+  try { craneStatus(s); craneHint(s); craneDirection(s); } catch (e) { error = e; }
+  assert.equal(error, null, `结束后读数抛错：${error?.message}`);
+  assert.deepEqual(craneDirection(s), { slew: null, trolley: null, dAngle: 0, dR: 0 });
+});
+
 test('钢梁不能低空进楼：低于楼顶进入楼的范围会被挡回或抬到楼顶，不会穿过楼板和柱子', () => {
   const fp = buildingFootprint();
   assert.ok(fp.roof === Math.min(...BEAM_TARGETS.map((t) => t.h)), '楼顶 = 最低那个落点的高度');

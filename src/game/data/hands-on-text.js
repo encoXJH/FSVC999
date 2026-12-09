@@ -7,7 +7,7 @@ export const POUR_TEXT = Object.freeze({
   title: '混凝土浇筑',
   // 开场对讲只一句：玩法说明在面板上，玩家此刻要动手操作
   brief: '这一板混凝土交给你来浇。',
-  keys: '← → 移动布料杆 · 按住空格出料',
+  keys: '← → 移动布料杆 · 按住空格出料 · 鼠标拖动转视角 · R 视角复位',
   timeLeft: '剩 {s} 秒',
   progress: '合格 {good} / {total} 格',
   overflow: '溢出 {n} 格',
@@ -42,7 +42,7 @@ export const POUR_TEXT = Object.freeze({
 export const PUMP_TEXT = Object.freeze({
   title: '基坑抽水',
   brief: '泵交给你了，先把坑里的水抽下去。',
-  keys: '← → 移动抽水管 · 按住空格抽水',
+  keys: '← → 移动抽水管 · 按住空格抽水 · 鼠标拖动转视角 · R 视角复位',
   timeLeft: '剩 {s} 秒',
   progress: '已抽到安全线 {safe} / {total} 处',
   rain: Object.freeze({ light: '雨小了', normal: '雨还在下', heavy: '雨下大了' }),
@@ -66,7 +66,7 @@ export const PUMP_TEXT = Object.freeze({
 export const CRANE_TEXT = Object.freeze({
   title: '塔吊吊装',
   brief: '五根钢梁交给你吊了。',
-  keys: 'A / D 回转 · W / S 小车前后 · Q / E 吊钩升降',
+  keys: 'A / D 回转（逆 / 顺时针）· W / S 小车前后 · Q / E 吊钩升降 · 鼠标拖动转视角 · R 视角复位',
   timeLeft: '剩 {s} 秒',
   progress: '已放稳 {placed} / {total} 根',
   bumps: '碰撞 {n} 次',
@@ -83,11 +83,12 @@ export const CRANE_TEXT = Object.freeze({
     low: '比目标低 {d} 米',
     high: '比目标高 {d} 米',
     level: '高度正好',
-    // 该按哪个键：回转和小车各一句
-    slewLeft: '按 A 往左转',
-    slewRight: '按 D 往右转',
-    trolleyIn: '按 S 小车收回',
-    trolleyOut: '按 W 小车伸出',
+    // 该按哪个键：回转和小车各一句，带上剩余量（还差多少度、多少米）。
+    // 回转写"顺时针 / 逆时针"（俯视时的转向）：视角转了之后"往左 / 往右"会随镜头变，看不出该按哪个
+    slewLeft: '按 A 逆时针转（还差 {d}°）',
+    slewRight: '按 D 顺时针转（还差 {d}°）',
+    trolleyIn: '按 S 小车收回（还差 {d} 米）',
+    trolleyOut: '按 W 小车伸出（还差 {d} 米）',
     turnOk: '回转已对准',
     trolleyOk: '小车已对准',
   }),
@@ -100,6 +101,7 @@ export const CRANE_TEXT = Object.freeze({
     toTarget: '按下面的读数把钢梁送到金色落点上方',
     lowerAtTarget: '对准了：按 E 降下来',
     raiseAtTarget: '太低了：按 Q 升一点',
+    lowerWhileSwaying: '吊钩到位了，钢梁还在晃：按 E 降下来，等它稳住',
     waitSteady: '别动，等钢梁稳住',
   }),
   result: Object.freeze({
@@ -114,7 +116,7 @@ export const CRANE_TEXT = Object.freeze({
 export const EXC_TEXT = Object.freeze({
   title: '挖掘机出土',
   brief: '这几车土你来装。',
-  keys: 'A / D 回转 · W / S 大臂升降 · Q / E 铲斗收放',
+  keys: 'A / D 回转（逆 / 顺时针）· W / S 大臂升降 · Q / E 铲斗收放 · 鼠标拖动转视角 · R 视角复位',
   timeLeft: '剩 {s} 秒',
   progress: '已装满 {trucks} / {total} 车',
   truckFill: '这辆车 {pct}%',

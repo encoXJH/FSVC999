@@ -193,14 +193,23 @@ export function craneHint(session) {
   }
   const t = BEAM_TARGETS[session.placed.length];
   const tp = polar(t.angle, t.r);
+  const hook = hookPos(session);
   const load = loadPos(session);
   const dist = Math.hypot(load.x - tp.x, load.z - tp.z);
+  const hookDist = Math.hypot(hook.x - tp.x, hook.z - tp.z);
   const swaySpeed = Math.hypot(session.sway.vx, session.sway.vz);
   // 还没对准：直接告诉玩家往哪边转、小车往里还是往外。
   // 只有当吊钩比目标低很多时（从地面吊上来），才提示先升高——原来只要低于"目标 + 2.5 米"就提示升高，
   // 玩家照着升到够高，实际早就可以降下去放了，提示却还在让他升，看起来像操作没反应。
   if (session.blocked) return 'blockedByBuilding';
   if (dist >= CRANE_SNAP) {
+    // 吊钩已经到位、是钢梁还在晃：不用再转，升降照常；高度也到位了才提示等稳住。
+    // 原来照旧提示"送到落点上方"，而读数写着"回转已对准、小车已对准"，两句互相矛盾。
+    const dir = craneDirection(session);
+    if (hookDist < CRANE_SNAP && !dir.slew && !dir.trolley) {
+      if (Math.abs(session.h - t.h) >= 0.8) return session.h > t.h ? 'lowerWhileSwaying' : 'raiseAtTarget';
+      return 'waitSteady';
+    }
     if (session.h < t.h) return 'raiseFirst';
     return 'toTarget';
   }
@@ -209,9 +218,13 @@ export function craneHint(session) {
 }
 
 // 该往哪边操作才能靠近目标（给界面的读数用）：只读状态。
-// 返回 { slew: 'left' | 'right' | null, trolley: 'in' | 'out' | null }。
+// 返回 { slew: 'left' | 'right' | null, trolley: 'in' | 'out' | null, dAngle, dR }：
+// dAngle 是还差多少弧度（带符号，负数表示要往左转），dR 是小车还差多少米（正数表示要伸出）。
 // slewLeft（A）让角度减小，slewRight（D）让角度增大；trolleyIn（S）让小车收回，trolleyOut（W）让小车伸出。
 export function craneDirection(session) {
+  // 全部放稳之后没有"下一个落点"了：面板在结束的那一帧还会刷新一次读数，
+  // 不判断的话会去取第 6 个落点（不存在）并抛错，整局被错误面板冻住。
+  if (session.phase === 'done') return { slew: null, trolley: null, dAngle: 0, dR: 0 };
   const target = session.phase === 'pickup'
     ? { angle: CRANE_PICKUP_ANGLE, r: CRANE_PICKUP_R }
     : { angle: BEAM_TARGETS[session.placed.length].angle, r: BEAM_TARGETS[session.placed.length].r };
@@ -220,6 +233,8 @@ export function craneDirection(session) {
   return {
     slew: dAngle < -0.03 ? 'left' : dAngle > 0.03 ? 'right' : null,
     trolley: dR < -0.6 ? 'in' : dR > 0.6 ? 'out' : null,
+    dAngle,
+    dR,
   };
 }
 

@@ -4,7 +4,7 @@ export const TRUSS_LIFT_TEXT = Object.freeze({
   title: '网架吊装',
   // 开场对讲只一句：玩法说明在面板上，玩家此刻要动手操作。
   brief: '网架交给你吊了。',
-  keys: '← → ↑ ↓ 移动吊钩 · Q 升 · E 降',
+  keys: '← → ↑ ↓ 移动吊钩 · Q 升 · E 降 · 鼠标拖动转视角 · R 视角复位',
   timeLeft: '剩 {s} 秒',
   progress: '已放稳 {placed}/{total}',
   bumps: '碰撞 {n} 次',

@@ -152,6 +152,9 @@ export function setupControls(camera, dom) {
 
   const pan = createPanControls(camera, controls);
   let topMode = false;
+  // R / T 的开关：动手玩法期间停用。R 会把镜头甩回校园全景，玩家就看不到作业面了
+  // （玩法内按 R 是"视角复位"，由游戏层自己处理）。
+  let viewShortcutsEnabled = true;
 
   const applyView = (position, target) => {
     camera.position.fromArray(position);
@@ -170,7 +173,7 @@ export function setupControls(camera, dom) {
   };
 
   const onShortcut = (event) => {
-    if (isFormInput(event.target) || event.repeat) return;
+    if (!viewShortcutsEnabled || isFormInput(event.target) || event.repeat) return;
     if (event.code === 'KeyR') {
       event.preventDefault();
       reset();
@@ -188,6 +191,7 @@ export function setupControls(camera, dom) {
     reset,
     toggleTop,
     get topMode() { return topMode; },
+    setViewShortcutsEnabled(enabled) { viewShortcutsEnabled = !!enabled; },
     // 平移先于 OrbitControls 更新，二者可在同一帧生效；俯视时禁用平移。
     update(dt) {
       const delta = clampDelta(dt);

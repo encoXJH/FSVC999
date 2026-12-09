@@ -55,7 +55,7 @@ import { startExcavator, stepExcavator, excavatorHint, excavatorStatus } from '.
 import { createHandsOnPanel } from './ui/hands-on.js';
 import { installClickFeedback } from './ui/click-feedback.js';
 import { POUR_TEXT, PUMP_TEXT, CRANE_TEXT, EXC_TEXT } from './data/hands-on-text.js';
-import { POUR_MIN, POUR_MAX, POUR_MAX_FILL, POUR_FIELD, POUR_COLD_SECONDS, PUMP_TIME_LIMIT, PUMP_FIELD, PUMP_SAFE_LEVEL, POUR_SITE, PUMP_SITE, CRANE_JIB, CRANE_SNAP, CRANE_SLOW, CRANE_TIME_LIMIT, EXC_REACH, EXC_TIME_LIMIT } from './data/config.js';
+import { POUR_MIN, POUR_MAX, POUR_MAX_FILL, POUR_COLD_SECONDS, PUMP_TIME_LIMIT, PUMP_SAFE_LEVEL, POUR_SITE, PUMP_SITE, CRANE_SNAP, CRANE_SLOW, CRANE_TIME_LIMIT, EXC_TIME_LIMIT } from './data/config.js';
 import { createInspectionView } from './inspection-view.js';
 import { createInspectionPanel } from './ui/inspection.js';
 import { startInspection, findHazard, inspectionResult } from './inspection.js';
@@ -956,6 +956,34 @@ async function startGame() {
     if (handsOnResume && manualSpeedRevision === handsOnResume.revision) changeSpeed(handsOnResume.speed);
     handsOnResume = null;
   }
+  // 键盘类动手玩法的按键归玩法所有：焦点停在输入框里也生效。
+  // 原来"焦点在输入框里就不抢键"——玩家点过一次对讲输入框之后，A/D/W/S/Q/E 全被输入框吃掉，
+  // 画面上看起来就是塔吊完全没反应（实测：点输入框后按 Q，吊钩高度 2 米纹丝不动）。
+  // 玩法进行中把焦点从任何控件上拿掉：输入框会吃掉字母，按钮会被空格 / 回车再点一次
+  // （空格在浇筑和抽水里是"出料"）。按键照样拦截，字母不会进输入框。
+  function blurFieldFocus() {
+    const el = document.activeElement;
+    if (el && el !== document.body && el !== canvas && typeof el.blur === 'function') el.blur();
+  }
+  function claimHandsOnKey(e) {
+    blurFieldFocus();
+    e.preventDefault();
+  }
+  // 玩法进行中又打开了别的面板（设置、事件卡、节气册）时不动机器。
+  // 不用 modal.visible：它把节气册、回响队列也算进去，吊装进行中事件本身是激活的，会把按键全拦掉。
+  function otherPanelOpen() {
+    return settingsPanel.visible || eventModal.visible || termCard.visible || almanac.visible;
+  }
+  // R：回到当前玩法的默认机位（转了视角找不到方向时用）。相机的 R / T 在玩法期间已停用（见 controls.js）。
+  function resetHandsOnView() {
+    const view = craneSession ? craneView : excSession ? excView : trussSession ? trussView : pourSession ? pourView : pumpSession ? pumpView : null;
+    if (!view || camFly.flying) return false;   // 镜头正在飞：按住 R 的重复按键不再打断它
+    // 飞行会直接写相机位置，之前加在相机上的跟随偏移随之作废：从这里重新记账，结束时才不会多退一段
+    followCam.k = followCam.x * 0.18;
+    followCam.applied = 0;
+    camFly.flyTo(view.center, 46, 0.5, view.cameraFrom);
+    return true;
+  }
 
   // 台风限时抢险（T24）：E04 / E17 不再弹三选一，玩家在限时内处理场景里的塔吊、工棚和撤人。
   // 无人演示和调试快进仍按选项键作答。
@@ -1058,7 +1086,9 @@ async function startGame() {
     trussPanel.start(trussSession, { last: isRetry ? lastTrussAttempt : null });
     dispatchPanel.setVisible(false);
     document.querySelector('#debug-panel')?.style.setProperty('display', 'none');
+    blurFieldFocus();
     cameraRig.pan?.setKeyboardEnabled(false);   // 方向键归吊钩
+    cameraRig.setViewShortcutsEnabled?.(false);   // 相机的 R / T 停用，R 改为回到吊装默认机位
     // 镜头先飞到屋顶南侧上方俯视（规则层的 ↑ = 画面远处）。之后玩家可以自由转动镜头：
     // 方向键按当前画面朝向换算（见 frameBody 里的 trussKeysForCamera），转了视角也不会按反。
     camFly.flyTo(trussView.center, 60, 0.9, trussView.cameraFrom);
@@ -1080,6 +1110,7 @@ async function startGame() {
     if (original) original.visible = true;
     cameraRig.pan?.setKeyboardEnabled(true);   // 方向键还给相机
     cameraRig.controls.enabled = true;          // 镜头飞行中会被禁用，结束后放开
+    cameraRig.setViewShortcutsEnabled?.(true);
     dispatchPanel.setVisible(true);
     document.querySelector('#debug-panel')?.style.removeProperty('display');
     // 调试接口可能已经结算过（事件不再是 E18）：不重复结算
@@ -1092,14 +1123,14 @@ async function startGame() {
     saveNow();
   }
   window.addEventListener('keydown', (e) => {
+    if (!trussSession || trussPanel.finished) return;
+    if (e.code === 'KeyR') { if (!otherPanelOpen()) { e.preventDefault(); resetHandsOnView(); } return; }
     const key = TRUSS_KEYMAP[e.code];
-    if (!key || !trussSession || trussPanel.finished) return;
-    // 焦点在输入框里（对讲、设置）时不抢按键；打开了设置或事件卡时也不动吊钩。
-    // 不用 modal.visible：它把节气册、回响队列也算进去，吊装进行中事件本身是激活的，会把吊钩键全拦掉。
-    if (e.target.closest?.('input,textarea,select,[contenteditable="true"]')) return;
-    if (settingsPanel.visible || eventModal.visible || termCard.visible || almanac.visible) return;
+    if (!key) return;
+    // 打开了设置、事件卡或节气册时不动吊钩。
+    if (otherPanelOpen()) return;
+    claimHandsOnKey(e);   // 按键归吊钩：焦点停在输入框里也生效（输入框失焦）
     trussKeys[key] = true;
-    e.preventDefault();
   });
   window.addEventListener('keyup', (e) => {
     const key = TRUSS_KEYMAP[e.code];
@@ -1132,7 +1163,8 @@ async function startGame() {
     pourView.show();
     pourView.sync(pourSession);
     pourPanel.start(pourSession, pourReadout);
-    startCameraFollow(POUR_FIELD.x);
+    blurFieldFocus();
+    startCameraFollow();
     beginHandsOn(pourView, 'li', POUR_TEXT.brief);
   }
   function startPumpFor() {
@@ -1151,7 +1183,8 @@ async function startGame() {
     pumpView.show();
     pumpView.sync(pumpSession, performance.now() / 1000, core.camera);
     pumpPanel.start(pumpSession, pumpReadout);
-    startCameraFollow(PUMP_FIELD.x);
+    blurFieldFocus();
+    startCameraFollow();
     beginHandsOn(pumpView, 'li', PUMP_TEXT.brief);
   }
 
@@ -1186,7 +1219,9 @@ async function startGame() {
     craneView.show();
     craneView.sync(craneSession);
     cranePanel.start(craneSession, craneReadout);
-    startCameraFollow(CRANE_JIB);
+    blurFieldFocus();
+    // 塔吊和挖掘机不用"镜头跟随"：那套跟随每帧把相机写回固定机位，鼠标拖不动视角（实测拖 300 像素后被拉回原位）。
+    // 玩家可以自由转动视角找落点；按 R 回到默认机位（相机的 R / T 由 beginHandsOn 停用）。
     beginHandsOn(craneView, 'chen', CRANE_TEXT.brief);
   }
   function startExcFor() {
@@ -1196,7 +1231,7 @@ async function startGame() {
     excView.show();
     excView.sync(excSession);
     excPanel.start(excSession, excReadout);
-    startCameraFollow(EXC_REACH);
+    blurFieldFocus();
     beginHandsOn(excView, 'liu', EXC_TEXT.brief);
   }
   function finishMachine(eventId, optionKey) {
@@ -1207,8 +1242,8 @@ async function startGame() {
     if (eventId === 'E27') { craneSession = null; craneView.hide(); } else { excSession = null; excView.hide(); }
     handsOnGame = null;
     for (const key of Object.keys(machineKeys)) machineKeys[key] = false;
-    stopCameraFollow();
     cameraRig.pan?.setKeyboardEnabled(true);
+    cameraRig.setViewShortcutsEnabled?.(true);
     cameraRig.controls.enabled = true;
     dispatchPanel.setVisible(true);
     document.querySelector('#debug-panel')?.style.removeProperty('display');
@@ -1231,8 +1266,9 @@ async function startGame() {
     const steady = st.swaySpeed < CRANE_SLOW;
     // 该按哪个键：回转和小车各一句。玩家照着按就行，不用自己判断方位（原来只显示"离目标多远"）。
     const dir = craneDirection(session);
-    const slewText = dir.slew ? CRANE_TEXT.aim[dir.slew === 'left' ? 'slewLeft' : 'slewRight'] : CRANE_TEXT.aim.turnOk;
-    const trolleyText = dir.trolley ? CRANE_TEXT.aim[dir.trolley === 'in' ? 'trolleyIn' : 'trolleyOut'] : CRANE_TEXT.aim.trolleyOk;
+    // 带上剩余量：还差多少度、多少米。转了视角之后玩家不知道该转多少，这个数照着按就行
+    const slewText = dir.slew ? fill(CRANE_TEXT.aim[dir.slew === 'left' ? 'slewLeft' : 'slewRight'], { d: (Math.abs(dir.dAngle) * 180 / Math.PI).toFixed(0) }) : CRANE_TEXT.aim.turnOk;
+    const trolleyText = dir.trolley ? fill(CRANE_TEXT.aim[dir.trolley === 'in' ? 'trolleyIn' : 'trolleyOut'], { d: Math.abs(dir.dR).toFixed(1) }) : CRANE_TEXT.aim.trolleyOk;
     return {
       left: st.left, step: craneHint(session),
       stats: `${fill(CRANE_TEXT.progress, { placed: st.placed, total: st.total })} · ${fill(CRANE_TEXT.bumps, { n: st.bumps })}`,
@@ -1258,14 +1294,15 @@ async function startGame() {
     };
   }
   window.addEventListener('keydown', (e) => {
-    const key = MACHINE_KEYS[e.code];
-    if (!key || !handsOnGame || (handsOnGame !== 'crane' && handsOnGame !== 'exc')) return;
+    if (!handsOnGame || (handsOnGame !== 'crane' && handsOnGame !== 'exc')) return;
     const panel = handsOnGame === 'crane' ? cranePanel : excPanel;
     if (panel.finished) return;
-    if (e.target.closest?.('input,textarea,select,[contenteditable="true"]')) return;
-    if (settingsPanel.visible || eventModal.visible || termCard.visible || almanac.visible) return;
+    if (e.code === 'KeyR') { if (!otherPanelOpen()) { e.preventDefault(); resetHandsOnView(); } return; }
+    const key = MACHINE_KEYS[e.code];
+    if (!key) return;
+    if (otherPanelOpen()) return;
+    claimHandsOnKey(e);
     machineKeys[key] = true;
-    e.preventDefault();
   });
   window.addEventListener('keyup', (e) => {
     const key = MACHINE_KEYS[e.code];
@@ -1273,36 +1310,43 @@ async function startGame() {
   });
   window.addEventListener('blur', () => { for (const key of Object.keys(machineKeys)) machineKeys[key] = false; });
   // 镜头跟随：布料机 / 抽水管左右移动时，镜头的注视点和位置跟着小幅平移，画面有"跟着机器走"的感觉。
-  // 偏移量最多是作业面半宽的 18%，所以玩家仍然看得全整个作业面。镜头飞到位之后才开始跟随（飞行途中不动）。
-  const followCam = { base: null, target: null, x: 0, halfWidth: 1 };
-  function startCameraFollow(halfWidth) {
-    followCam.halfWidth = halfWidth || 1;
-    followCam.base = null;
+  // 偏移量是机器位移的 18%，所以玩家仍然看得全整个作业面。镜头飞到位之后才开始跟随（飞行途中不动）。
+  // 跟随量按"这一步比上一步多走了多少"加到相机上，不把相机写回固定机位：
+  // 原来每帧都把相机位置设成"基准位置 + 偏移"，玩家拖动视角的成果下一帧就被抹掉，视角转不动。
+  // applied 记的是"此刻实际加在相机上的偏移"：玩法中途按 R 复位过视角后，镜头飞行会把之前的偏移抹掉，
+  // 结束时只减掉实际还在的那一部分，镜头不会多退一段。
+  const followCam = { active: false, x: 0, k: 0, applied: 0, wasFlying: false };
+  function startCameraFollow() {
+    followCam.active = false;
     followCam.x = 0;
+    followCam.k = 0;
+    followCam.applied = 0;
+    followCam.wasFlying = false;
   }
   function updateCameraFollow(x) {
-    if (camFly.flying) return;
-    if (!followCam.base) {
-      followCam.base = core.camera.position.clone();
-      followCam.target = cameraRig.controls.target.clone();
-    }
+    if (camFly.flying) { followCam.wasFlying = true; return; }
+    if (followCam.wasFlying) { followCam.wasFlying = false; followCam.applied = 0; }
+    followCam.active = true;
     followCam.x += (x - followCam.x) * 0.08;   // 平滑地跟上机器
-    // 镜头平移机器位移的 18%：机器从中间走到最边上（halfWidth），镜头跟着走 halfWidth × 0.18
     const k = followCam.x * 0.18;
-    core.camera.position.set(followCam.base.x + k, followCam.base.y, followCam.base.z);
-    cameraRig.controls.target.set(followCam.target.x + k, followCam.target.y, followCam.target.z);
+    const dk = k - followCam.k;
+    followCam.k = k;
+    followCam.applied += dk;
+    core.camera.position.x += dk;
+    cameraRig.controls.target.x += dk;
   }
   function stopCameraFollow() {
-    if (!followCam.base) return;
-    core.camera.position.copy(followCam.base);
-    cameraRig.controls.target.copy(followCam.target);
-    followCam.base = null;
+    if (!followCam.active) return;
+    core.camera.position.x -= followCam.applied;
+    cameraRig.controls.target.x -= followCam.applied;
+    followCam.active = false;
   }
   // 两个玩法开始时共用的收尾：收起会挡画面的界面、锁住相机方向键、飞到机位、暂停时间
   function beginHandsOn(view, speaker, brief) {
     dispatchPanel.setVisible(false);
     document.querySelector('#debug-panel')?.style.setProperty('display', 'none');
     cameraRig.pan?.setKeyboardEnabled(false);   // 方向键归布料杆 / 抽水管
+    cameraRig.setViewShortcutsEnabled?.(false);   // 相机的 R / T 停用，R 改为回到默认机位
     camFly.flyTo(view.center, 46, 0.9, view.cameraFrom);
     radio.addLine(speaker, brief, { typewriter: true });
     pauseForHandsOn();
@@ -1320,6 +1364,7 @@ async function startGame() {
     audio.motor('amb_pump_run.mp3', 0);
     for (const key of Object.keys(handsOnKeys)) handsOnKeys[key] = false;
     cameraRig.pan?.setKeyboardEnabled(true);   // 方向键还给相机
+    cameraRig.setViewShortcutsEnabled?.(true);
     cameraRig.controls.enabled = true;
     dispatchPanel.setVisible(true);
     document.querySelector('#debug-panel')?.style.removeProperty('display');
@@ -1368,15 +1413,16 @@ async function startGame() {
     };
   }
   window.addEventListener('keydown', (e) => {
-    const key = HANDSON_KEYS[e.code];
-    if (!key || !handsOnGame) return;
+    if (handsOnGame !== 'pour' && handsOnGame !== 'pump') return;
     const panel = handsOnGame === 'pour' ? pourPanel : pumpPanel;
     if (panel.finished) return;
-    // 焦点在输入框里时不抢按键；打开了设置或事件卡时也不动
-    if (e.target.closest?.('input,textarea,select,[contenteditable="true"]')) return;
-    if (settingsPanel.visible || eventModal.visible || termCard.visible || almanac.visible) return;
+    if (e.code === 'KeyR') { if (!otherPanelOpen()) { e.preventDefault(); resetHandsOnView(); } return; }
+    const key = HANDSON_KEYS[e.code];
+    if (!key) return;
+    // 打开了设置、事件卡或节气册时不动
+    if (otherPanelOpen()) return;
+    claimHandsOnKey(e);   // 空格是"暂停"的快捷键，玩法期间归出料（抽水）；焦点在输入框里也归玩法
     handsOnKeys[key] = true;
-    e.preventDefault();   // 空格是"暂停"的快捷键，玩法期间归出料（抽水）
   });
   window.addEventListener('keyup', (e) => {
     const key = HANDSON_KEYS[e.code];
@@ -2370,7 +2416,6 @@ async function startGame() {
       const events = stepTowerCrane(craneSession, keys, Math.min(dt, 0.1));
       craneView.sync(craneSession);
       cranePanel.update();
-      updateCameraFollow(craneSession.r * Math.cos(craneSession.angle));
       audio.motor('amb_truss_motor.mp3', machineKeys.slewLeft || machineKeys.slewRight || machineKeys.up || machineKeys.down || machineKeys.close || machineKeys.open ? 0.4 : 0);
       if (events.picked) audio.play('sfx_truss_hoist.mp3', 'sfx', 0.9);
       if (events.placed) audio.play('sfx_truss_place.mp3', 'sfx', 0.9);
@@ -2382,7 +2427,6 @@ async function startGame() {
       const events = stepExcavator(excSession, keys, Math.min(dt, 0.1));
       excView.sync(excSession);
       excPanel.update();
-      updateCameraFollow(excSession.angle * 2);
       audio.motor('amb_excavator.mp3', machineKeys.slewLeft || machineKeys.slewRight || machineKeys.up || machineKeys.down || machineKeys.close || machineKeys.open ? 0.45 : 0);
       if (events.dug) audio.play('sfx_pour_ok.mp3', 'sfx', 0.6);
       if (events.dumped) audio.play('sfx_pump_safe.mp3', 'sfx', 0.6);
