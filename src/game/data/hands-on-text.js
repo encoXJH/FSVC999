@@ -61,3 +61,82 @@ export const PUMP_TEXT = Object.freeze({
   }),
   next: '继续',
 });
+
+// 塔吊吊装（E27）
+export const CRANE_TEXT = Object.freeze({
+  title: '塔吊吊装',
+  brief: '五根钢梁交给你吊了。',
+  keys: 'A / D 回转 · W / S 小车前后 · Q / E 吊钩升降',
+  timeLeft: '剩 {s} 秒',
+  progress: '已放稳 {placed} / {total} 根',
+  bumps: '碰撞 {n} 次',
+  readout: Object.freeze({
+    height: '吊钩离地 {h} 米',
+    sway: '钢梁摆动 {s} 米',
+    steady: '稳住了',
+    swaying: '还在晃',
+  }),
+  aim: Object.freeze({
+    title: '对准',
+    far: '离目标 {d} 米',
+    near: '已对准',
+    low: '比目标低 {d} 米',
+    high: '比目标高 {d} 米',
+    level: '高度正好',
+    // 该按哪个键：回转和小车各一句
+    slewLeft: '按 A 往左转',
+    slewRight: '按 D 往右转',
+    trolleyIn: '按 S 小车收回',
+    trolleyOut: '按 W 小车伸出',
+    turnOk: '回转已对准',
+    trolleyOk: '小车已对准',
+  }),
+  step: Object.freeze({
+    toYard: '空钩回料场：按 A / D 转到料场（棕色垫板）上方，按 S / W 把小车退到 30 米',
+    lowerAtYard: '在料场上方：按 E 把吊钩降下去，吊起下一根',
+    waitPickup: '吊起中……',
+    raiseFirst: '吊钩比目标低：先按 Q 升到目标高度以上',
+    toTarget: '按下面的读数把钢梁送到金色落点上方',
+    lowerAtTarget: '对准了：按 E 降下来',
+    raiseAtTarget: '太低了：按 Q 升一点',
+    waitSteady: '别动，等钢梁稳住',
+  }),
+  result: Object.freeze({
+    A: '五根梁稳稳放好，一次没碰。吊装班组得力。',
+    B: '五根梁都上去了，碰了几次。加派信号工。',
+    C: '时间到了，没吊完。改用汽车吊。',
+  }),
+  next: '继续',
+});
+
+// 挖掘机出土（E28）
+export const EXC_TEXT = Object.freeze({
+  title: '挖掘机出土',
+  brief: '这几车土你来装。',
+  keys: 'A / D 回转 · W / S 大臂升降 · Q / E 铲斗收放',
+  timeLeft: '剩 {s} 秒',
+  progress: '已装满 {trucks} / {total} 车',
+  truckFill: '这辆车 {pct}%',
+  spilled: '洒掉 {n} 斗',
+  readout: Object.freeze({
+    bucket: '铲斗',
+    full: '满斗',
+    empty: '空斗',
+    boom: '大臂 {pct}%',
+  }),
+  step: Object.freeze({
+    slewToPile: '按 A / D 把铲斗转到土堆（金色圆圈）上方',
+    boomDownAtPile: '按 S 把大臂放下去，铲斗碰到土就挖满',
+    closeBucket: '按 Q 把铲斗收回来',
+    waitDig: '挖到了，转去卡车',
+    slewToTruck: '按 A / D 把铲斗转到卡车车斗（金色圆圈）上方',
+    openBucket: '对准车斗：按 E 把铲斗翻过来倒土',
+    waitDump: '倒土中……',
+  }),
+  result: Object.freeze({
+    A: '两车全部装满，一斗没洒。进度提前。',
+    B: '装了几车，洒了一些。按原计划。',
+    C: '没装完。雇外运车队。',
+  }),
+  next: '继续',
+});

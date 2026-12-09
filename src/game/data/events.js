@@ -546,6 +546,43 @@ export const EVENTS = Object.freeze({
     ],
   },
 
+  // ========== 新增的两个动手玩法（E27、E28） ==========
+  // 不再是三选一：玩家亲手开塔吊、开挖掘机，操作结果换算成下面的三个选项结算（规则层和数值在
+  // src/game/tower-crane.js、src/game/excavator.js 和 data/config.js）。费用、记忆、台词都按下面的原效果结算。
+  // 效果给得很克制：这两个事件对资金和工期的影响都在几百万以内，不改变各打法的整体格局（见 PROGRESS 的平衡报告）。
+  E27: {
+    id: 'E27', title: '塔吊吊装', speaker: 'chen', art: 'truss', once: true,
+    trigger: { day: 185 },   // 主体施工高峰；第 200 天已有 E15（巡检），错开
+    text: '教学主楼的主体正往上长，钢梁和楼板都要塔吊一钩一钩吊上去。老陈在驾驶室里朝下喊："经理，今天这五根梁你亲自来吊。我在上面给你看着。"',
+    options: [
+      { key: 'A', label: '吊装班组得力', hint: '资金↓ 工期略提前 老陈好感↑', tag: 'safe',
+        effects: ['cash -60', 'aff.chen +6', 'mem chen "那五根梁，是经理亲自吊上去的" w3'],
+        reply: { npc: 'chen', text: '稳！五根梁一根没碰。经理，你这手比我还准！' } },
+      { key: 'B', label: '加派信号工', hint: '资金↓↓', tag: 'cheap',
+        effects: ['cash -100'],
+        reply: { npc: 'chen', text: '碰了两下不要紧，信号工盯着，下回我给你多喊两嗓子。' } },
+      { key: 'C', label: '改用汽车吊', hint: '资金↓↓↓ 工期略拖', tag: 'fast',
+        effects: ['cash -260', 'delay P02 3'],
+        reply: { npc: 'li', text: '汽车吊进场了。贵是贵，总比吊不上去强。' } },
+    ],
+  },
+  E28: {
+    id: 'E28', title: '出土高峰', speaker: 'liu', art: 'flooded_pit', once: true,
+    trigger: { day: 110 },   // 基坑开挖的高峰
+    text: '基坑越挖越深，坑里的土要一车一车拉走。刘大海开着挖机，朝你挥了挥手："经理，今天这几车你来装。我在旁边给你看着斗。"',
+    options: [
+      { key: 'A', label: '进度提前', hint: '资金↓ 阿芳好感↑', tag: 'safe',
+        effects: ['cash -40', 'aff.fang +5', 'mem fang "老刘说，那天是经理亲自装的土" w3'],
+        reply: { npc: 'liu', text: '两车都装满了，一斗没洒。经理，你可以来我们队上班了。' } },
+      { key: 'B', label: '按原计划', hint: '资金↓↓', tag: 'cheap',
+        effects: ['cash -90'],
+        reply: { npc: 'liu', text: '洒了点不要紧，工地上的活哪有不洒的。' } },
+      { key: 'C', label: '雇外运车队', hint: '资金↓↓↓', tag: 'fast',
+        effects: ['cash -220'],
+        reply: { npc: 'li', text: '外运车队来了。钱是多花，基坑总算没耽误。' } },
+    ],
+  },
+
   // ========== 随机事件池 R01–R12 ==========
   R01: { id: 'R01', title: '连晴', auto: 'A', speaker: 'li', category: 'R', once: false, cooldown: 120,
     trigger: { random: true, notMonths: [5, 6] },

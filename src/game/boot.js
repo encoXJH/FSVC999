@@ -45,13 +45,17 @@ import { createTrussLiftPanel } from './ui/truss-lift.js';
 import { startTrussLift, stepTrussLift, trussStatus, slotOf } from './truss-lift.js';
 import { TRUSS_LIFT_TEXT } from './data/truss-lift-text.js';
 import { createConcretePourView } from './concrete-pour-view.js';
+import { createTowerCraneView } from './tower-crane-view.js';
+import { createExcavatorView } from './excavator-view.js';
 import { createPitPumpView } from './pit-pump-view.js';
 import { startConcretePour, stepConcretePour, pourHint, pourStatus, cellOk, cellAt } from './concrete-pour.js';
 import { startPitPump, stepPitPump, pumpHint, pumpStatus } from './pit-pump.js';
+import { startTowerCrane, stepTowerCrane, craneHint, craneStatus, craneDirection } from './tower-crane.js';
+import { startExcavator, stepExcavator, excavatorHint, excavatorStatus } from './excavator.js';
 import { createHandsOnPanel } from './ui/hands-on.js';
 import { installClickFeedback } from './ui/click-feedback.js';
-import { POUR_TEXT, PUMP_TEXT } from './data/hands-on-text.js';
-import { POUR_MIN, POUR_MAX, POUR_MAX_FILL, POUR_FIELD, POUR_COLD_SECONDS, PUMP_TIME_LIMIT, PUMP_FIELD, PUMP_SAFE_LEVEL, POUR_SITE, PUMP_SITE } from './data/config.js';
+import { POUR_TEXT, PUMP_TEXT, CRANE_TEXT, EXC_TEXT } from './data/hands-on-text.js';
+import { POUR_MIN, POUR_MAX, POUR_MAX_FILL, POUR_FIELD, POUR_COLD_SECONDS, PUMP_TIME_LIMIT, PUMP_FIELD, PUMP_SAFE_LEVEL, POUR_SITE, PUMP_SITE, CRANE_JIB, CRANE_SNAP, CRANE_SLOW, CRANE_TIME_LIMIT, EXC_REACH, EXC_TIME_LIMIT } from './data/config.js';
 import { createInspectionView } from './inspection-view.js';
 import { createInspectionPanel } from './ui/inspection.js';
 import { startInspection, findHazard, inspectionResult } from './inspection.js';
@@ -787,7 +791,7 @@ async function startGame() {
   }
   let manualSpeedRevision = 0;
   // 动手玩法进行中：玩家的速度快捷键不生效（玩法结束后要恢复开始前的速度）
-  const handsOnActive = () => !!(prepSession || trussSession || inspectionSession || pourSession || pumpSession);
+  const handsOnActive = () => !!(prepSession || trussSession || inspectionSession || pourSession || pumpSession || craneSession || excSession);
 
   const packagesPanel = createPackagesPanel(hudMain, state, (pkgId) => {
     focusPackage(pkgId);
@@ -826,7 +830,7 @@ async function startGame() {
       'st-guidance': siteGuidance.classList.contains('show'),
       'st-metrics': hudMain.dataset.metrics === 'open',
       'st-packages': hudMain.dataset.packages === 'open',
-      'st-handson': !!document.querySelector('#typhoon-prep:not([hidden]), #truss-lift:not([hidden]), #inspection:not([hidden]), #concrete-pour:not([hidden]), #pit-pump:not([hidden])'),
+      'st-handson': !!document.querySelector('#typhoon-prep:not([hidden]), #truss-lift:not([hidden]), #inspection:not([hidden]), #concrete-pour:not([hidden]), #pit-pump:not([hidden]), #tower-crane:not([hidden]), #excavator:not([hidden])'),
       'st-todo': (() => { const n = document.querySelector('#dispatch-todo'); return !!n && !n.hidden; })(),
       'st-reminder': !!dispatchReminder && !dispatchReminder.el.hidden,
     };
@@ -1150,6 +1154,124 @@ async function startGame() {
     startCameraFollow(PUMP_FIELD.x);
     beginHandsOn(pumpView, 'li', PUMP_TEXT.brief);
   }
+
+  // 塔吊吊装（E27）和挖掘机出土（E28）：同样是亲手操作，但操控维度更多——
+  // 塔吊要同时管回转、变幅、起升三个动作，挖掘机要管回转、大臂、铲斗。
+  // 作业面是游戏层自建的临时摆件（塔吊、挖掘机、土堆、卡车），玩法结束后收起。
+  // 作业面放在校园南侧的空地上（半径 45 米内没有校园物件的位置，按场景里的物件包围盒查过）。
+  // 第一版放在 (60, 180) 和 (-260, 120)，画面里混进了校园里原有的灯杆和围挡。
+  const CRANE_SITE = { x: 250, z: -250 }, EXC_SITE = { x: 550, z: -350 };
+  const craneView = createTowerCraneView(core.scene, CRANE_SITE);
+  const excView = createExcavatorView(core.scene, EXC_SITE);
+  const cranePanel = createHandsOnPanel(gameUi, {
+    id: 'tower-crane', text: CRANE_TEXT,
+    onFinish: (key) => finishMachine('E27', key),
+  });
+  const excPanel = createHandsOnPanel(gameUi, {
+    id: 'excavator', text: EXC_TEXT,
+    onFinish: (key) => finishMachine('E28', key),
+  });
+  let craneSession = null, excSession = null;
+  // 塔吊和挖掘机的按键：回转 A/D、大臂或小车 W/S、起升或铲斗 Q/E
+  const MACHINE_KEYS = Object.freeze({
+    KeyA: 'slewLeft', KeyD: 'slewRight', KeyW: 'up', KeyS: 'down', KeyQ: 'close', KeyE: 'open',
+  });
+  const machineKeys = { slewLeft: false, slewRight: false, up: false, down: false, close: false, open: false };
+  function startCraneFor() {
+    if (craneSession) return;
+    // 风力取当天天气：晴天 0.2，阴天 0.4，雨天 0.8（和网架吊装同一套）
+    const windByWeather = { sunny: 0.2, cloudy: 0.3, overcast: 0.4, fog: 0.3, light_rain: 0.7, heavy_rain: 0.9, storm: 1, typhoon: 1, heat: 0.2, cold: 0.5, humid: 0.3 };
+    craneSession = startTowerCrane(windByWeather[state.weather.today.type] ?? 0.4);
+    handsOnGame = 'crane';
+    craneView.show();
+    craneView.sync(craneSession);
+    cranePanel.start(craneSession, craneReadout);
+    startCameraFollow(CRANE_JIB);
+    beginHandsOn(craneView, 'chen', CRANE_TEXT.brief);
+  }
+  function startExcFor() {
+    if (excSession) return;
+    excSession = startExcavator();
+    handsOnGame = 'exc';
+    excView.show();
+    excView.sync(excSession);
+    excPanel.start(excSession, excReadout);
+    startCameraFollow(EXC_REACH);
+    beginHandsOn(excView, 'liu', EXC_TEXT.brief);
+  }
+  function finishMachine(eventId, optionKey) {
+    const session = eventId === 'E27' ? craneSession : excSession;
+    if (!session) return;
+    resumeAfterHandsOn();
+    const active = state.events.active;
+    if (eventId === 'E27') { craneSession = null; craneView.hide(); } else { excSession = null; excView.hide(); }
+    handsOnGame = null;
+    for (const key of Object.keys(machineKeys)) machineKeys[key] = false;
+    stopCameraFollow();
+    cameraRig.pan?.setKeyboardEnabled(true);
+    cameraRig.controls.enabled = true;
+    dispatchPanel.setVisible(true);
+    document.querySelector('#debug-panel')?.style.removeProperty('display');
+    if (active !== eventId || !optionKey) return;
+    const settled = settleHandsOn(state, eventId, optionKey);
+    if (!settled) return;
+    const text = eventId === 'E27' ? CRANE_TEXT : EXC_TEXT;
+    radio.addLine('system', text.result[settled.key]);
+    if (settled.result.reply) radio.addLine(settled.result.reply.npc, settled.result.reply.text, { typewriter: true });
+    audio.stopSpeech('event');
+    saveNow();
+  }
+  // 面板读数：塔吊
+  function craneReadout(session) {
+    const st = craneStatus(session);
+    const t = st.target;
+    const dist = Math.hypot(st.load.x - t.x, st.load.z - t.z);
+    const dh = session.h - t.h;
+    const aimText = dist < CRANE_SNAP ? (Math.abs(dh) < 0.8 ? CRANE_TEXT.aim.level : dh > 0 ? fill(CRANE_TEXT.aim.high, { d: dh.toFixed(1) }) : fill(CRANE_TEXT.aim.low, { d: (-dh).toFixed(1) })) : fill(CRANE_TEXT.aim.far, { d: dist.toFixed(1) });
+    const steady = st.swaySpeed < CRANE_SLOW;
+    // 该按哪个键：回转和小车各一句。玩家照着按就行，不用自己判断方位（原来只显示"离目标多远"）。
+    const dir = craneDirection(session);
+    const slewText = dir.slew ? CRANE_TEXT.aim[dir.slew === 'left' ? 'slewLeft' : 'slewRight'] : CRANE_TEXT.aim.turnOk;
+    const trolleyText = dir.trolley ? CRANE_TEXT.aim[dir.trolley === 'in' ? 'trolleyIn' : 'trolleyOut'] : CRANE_TEXT.aim.trolleyOk;
+    return {
+      left: st.left, step: craneHint(session),
+      stats: `${fill(CRANE_TEXT.progress, { placed: st.placed, total: st.total })} · ${fill(CRANE_TEXT.bumps, { n: st.bumps })}`,
+      gauge: [
+        { text: slewText, ok: !dir.slew },
+        { text: trolleyText, ok: !dir.trolley },
+        { text: fill(CRANE_TEXT.readout.height, { h: session.h.toFixed(1) }) },
+        { text: fill(CRANE_TEXT.readout.sway, { s: st.sway.toFixed(1) }), ok: steady, warn: !steady && session.carrying >= 0 },
+        { text: `${CRANE_TEXT.aim.title}：${aimText}`, ok: dist < CRANE_SNAP },
+      ],
+    };
+  }
+  // 面板读数：挖掘机
+  function excReadout(session) {
+    const st = excavatorStatus(session);
+    return {
+      left: st.left, step: excavatorHint(session),
+      stats: `${fill(EXC_TEXT.progress, { trucks: st.trucks, total: st.total })} · ${fill(EXC_TEXT.truckFill, { pct: Math.round(st.truckFill * 100) })} · ${fill(EXC_TEXT.spilled, { n: Math.round(st.spilled * 3) })}`,
+      gauge: [
+        { text: `${EXC_TEXT.readout.bucket}：${st.load > 0.5 ? EXC_TEXT.readout.full : EXC_TEXT.readout.empty}`, ok: st.load > 0.5 },
+        { text: fill(EXC_TEXT.readout.boom, { pct: Math.round((1 - st.boom) * 100) }) },
+      ],
+    };
+  }
+  window.addEventListener('keydown', (e) => {
+    const key = MACHINE_KEYS[e.code];
+    if (!key || !handsOnGame || (handsOnGame !== 'crane' && handsOnGame !== 'exc')) return;
+    const panel = handsOnGame === 'crane' ? cranePanel : excPanel;
+    if (panel.finished) return;
+    if (e.target.closest?.('input,textarea,select,[contenteditable="true"]')) return;
+    if (settingsPanel.visible || eventModal.visible || termCard.visible || almanac.visible) return;
+    machineKeys[key] = true;
+    e.preventDefault();
+  });
+  window.addEventListener('keyup', (e) => {
+    const key = MACHINE_KEYS[e.code];
+    if (key) machineKeys[key] = false;
+  });
+  window.addEventListener('blur', () => { for (const key of Object.keys(machineKeys)) machineKeys[key] = false; });
   // 镜头跟随：布料机 / 抽水管左右移动时，镜头的注视点和位置跟着小幅平移，画面有"跟着机器走"的感觉。
   // 偏移量最多是作业面半宽的 18%，所以玩家仍然看得全整个作业面。镜头飞到位之后才开始跟随（飞行途中不动）。
   const followCam = { base: null, target: null, x: 0, halfWidth: 1 };
@@ -2023,6 +2145,17 @@ async function startGame() {
       if (handsOnGame === 'pump' && pumpSession) { pumpSession.elapsed = PUMP_TIME_LIMIT - 1; return true; }
       return false;
     },
+    // 塔吊 / 挖掘机（调试和自动化测试用）：读当前状态
+    machineState() {
+      if (handsOnGame === 'crane' && craneSession) return { game: 'crane', ...craneStatus(craneSession) };
+      if (handsOnGame === 'exc' && excSession) return { game: 'exc', ...excavatorStatus(excSession) };
+      return null;
+    },
+    machineExpireSoon() {
+      if (handsOnGame === 'crane' && craneSession) { craneSession.elapsed = CRANE_TIME_LIMIT - 1; return true; }
+      if (handsOnGame === 'exc' && excSession) { excSession.elapsed = EXC_TIME_LIMIT - 1; return true; }
+      return false;
+    },
     // 把出料口正下方那一格的混凝土设到指定高度（调试和自动化测试用）：验证"刚浇够""刚溢出"的提示音时不用靠按键时长凑
     handsOnSetCell(fill) {
       if (handsOnGame !== 'pour' || !pourSession || !(typeof fill === 'number')) return false;
@@ -2066,8 +2199,8 @@ async function startGame() {
         if (result.ok && result.reply) radio.addLine(result.reply.npc, result.reply.text, { typewriter: true });
         return { ok: result.ok };
       }
-      // 混凝土浇筑 / 基坑抽水进行中：直接按最好的结果收尾（先结算事件，再让面板显示结果）
-      for (const [id, session, view, panel, label] of [['E24', pourSession, pourView, pourPanel, 'pour'], ['E07', pumpSession, pumpView, pumpPanel, 'pump']]) {
+      // 混凝土浇筑 / 基坑抽水 / 塔吊 / 挖掘机进行中：直接按最好的结果收尾（先结算事件，再让面板显示结果）
+      for (const [id, session, view, panel] of [['E24', pourSession, pourView, pourPanel], ['E07', pumpSession, pumpView, pumpPanel], ['E27', craneSession, craneView, cranePanel], ['E28', excSession, excView, excPanel]]) {
         if (session && state.events.active === id) {
           session.phase = 'done'; session.result = 'A'; session.pumping = false;
           view.sync(session);
@@ -2231,6 +2364,31 @@ async function startGame() {
       if (events.cleared) audio.play('sfx_pump_safe.mp3', 'sfx', 0.9);
       if (events.finished) pumpPanel.finish();
     }
+    // 塔吊吊装 / 挖掘机出土：按键按玩法换算成规则层认识的名字
+    if (craneSession && !cranePanel.finished) {
+      const keys = { slewLeft: machineKeys.slewLeft, slewRight: machineKeys.slewRight, trolleyOut: machineKeys.up, trolleyIn: machineKeys.down, hoistUp: machineKeys.close, hoistDown: machineKeys.open };
+      const events = stepTowerCrane(craneSession, keys, Math.min(dt, 0.1));
+      craneView.sync(craneSession);
+      cranePanel.update();
+      updateCameraFollow(craneSession.r * Math.cos(craneSession.angle));
+      audio.motor('amb_truss_motor.mp3', machineKeys.slewLeft || machineKeys.slewRight || machineKeys.up || machineKeys.down || machineKeys.close || machineKeys.open ? 0.4 : 0);
+      if (events.picked) audio.play('sfx_truss_hoist.mp3', 'sfx', 0.9);
+      if (events.placed) audio.play('sfx_truss_place.mp3', 'sfx', 0.9);
+      if (events.bumped) audio.play('sfx_truss_clang.mp3', 'sfx', 0.9);
+      if (events.finished) { audio.motor('amb_truss_motor.mp3', 0); cranePanel.finish(); }
+    }
+    if (excSession && !excPanel.finished) {
+      const keys = { slewLeft: machineKeys.slewLeft, slewRight: machineKeys.slewRight, boomUp: machineKeys.up, boomDown: machineKeys.down, bucketClose: machineKeys.close, bucketOpen: machineKeys.open };
+      const events = stepExcavator(excSession, keys, Math.min(dt, 0.1));
+      excView.sync(excSession);
+      excPanel.update();
+      updateCameraFollow(excSession.angle * 2);
+      audio.motor('amb_excavator.mp3', machineKeys.slewLeft || machineKeys.slewRight || machineKeys.up || machineKeys.down || machineKeys.close || machineKeys.open ? 0.45 : 0);
+      if (events.dug) audio.play('sfx_pour_ok.mp3', 'sfx', 0.6);
+      if (events.dumped) audio.play('sfx_pump_safe.mp3', 'sfx', 0.6);
+      if (events.spilled) audio.play('sfx_pour_over.mp3', 'sfx', 0.7);
+      if (events.finished) { audio.motor('amb_excavator.mp3', 0); excPanel.finish(); }
+    }
 
     // 先展示待处理事件，再决定是否推进；活跃事件本身比弹窗可见性更权威。
     // 玩家选了"稍后选择"的节气卡已经缩成小窗，不再重复弹出。
@@ -2255,14 +2413,18 @@ async function startGame() {
         const isInspection = ev.id === 'E15' && !demoMode;
         const isPour = ev.id === 'E24' && !demoMode;
         const isPump = ev.id === 'E07' && !demoMode;
-        if (prepSession || trussSession || inspectionSession || pourSession || pumpSession) {
+        const isCrane = ev.id === 'E27' && !demoMode;
+        const isExc = ev.id === 'E28' && !demoMode;
+        if (prepSession || trussSession || inspectionSession || pourSession || pumpSession || craneSession || excSession) {
           // 动手玩法进行中：什么都不做
-        } else if (isTyphoon || isTruss || isInspection || isPour || isPump) {
+        } else if (isTyphoon || isTruss || isInspection || isPour || isPump || isCrane || isExc) {
           if (isTyphoon) startTyphoonPrepFor(ev.id);
           else if (isTruss) startTrussLiftFor();
           else if (isInspection) startInspectionFor();
           else if (isPour) startPourFor();
           else if (isPump) startPumpFor();
+          else if (isCrane) startCraneFor();
+          else if (isExc) startExcFor();
           // 动手玩法期间不朗读事件正文：玩家此刻在操作，正文是一大段剧情独白，念出来只会干扰。
           // 玩法本身的开场提示由各自的开始函数发一条短句（见 start*For）。
           audio.play('sfx_event.mp3');

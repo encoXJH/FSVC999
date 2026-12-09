@@ -113,6 +113,48 @@ export const POUR_PARTIAL_CELLS = 5;       // 合格这么多格及以上算中�
 // 否则会和校园里的楼、塔吊重叠。空地的位置按 layout.js 里各楼的分布查过：楼群南侧（z < -200）和东南角是空地。
 export const POUR_SITE = Object.freeze({ x: -120, z: -260 });   // 混凝土浇筑：楼群正南侧，镜头从南往北看，背后就是校园
 export const PUMP_SITE = Object.freeze({ x: 150, z: -240 });    // 基坑抽水：东南角的空地，和浇筑面分开
+// 塔吊吊装（E27）：操控塔吊把 5 根钢梁从地面吊到楼顶的指定位置。规则在 src/game/tower-crane.js（纯函数，不读时钟、不用随机数）。
+// 三个动作同时由玩家控制：回转（A/D）、变幅（W/S，小车沿大臂前后）、起升（Q/E，吊钩升降）。
+// 吊着的钢梁有摆动：回转和变幅停得太急，钢梁会甩出去，要等它稳住才能放。
+export const CRANE_BEAMS = 5;               // 要吊的钢梁数
+export const CRANE_TIME_LIMIT = 120;        // 限时（秒）
+export const CRANE_SLEW_SPEED = 0.75;        // 回转角速度（弧度/秒）
+export const CRANE_TROLLEY_SPEED = 9;       // 小车变幅速度（米/秒）
+export const CRANE_HOIST_SPEED = 7;         // 吊钩升降速度（米/秒）
+export const CRANE_SLEW_ACCEL = 2.2;        // 回转的加减速（弧度/秒²）
+export const CRANE_TROLLEY_ACCEL = 22;      // 变幅的加减速（米/秒²）
+export const CRANE_SWAY = 1.6;              // 钢梁摆动的回复系数：越大稳得越快
+export const CRANE_SWAY_GAIN = 0.28;        // 吊钩的速度突然变化时，钢梁甩出去的程度。0.28 时全速急停的摆幅约 2 米（0.55 时甩到 4 米的封顶，太难控制）
+export const CRANE_SNAP = 1.8;              // 落位容差（米）：吊钩离目标这么近才算对准
+export const CRANE_SLOW = 0.9;              // 放稳要求：钢梁摆动速度低于这个值（米/秒）
+export const CRANE_CLEAR = 2.5;             // 吊着钢梁经过已装好的梁时，吊钩要高出这么多米才不会碰
+export const CRANE_BUMP = 1.2;              // 离已装好的梁这么近（米）且吊得低，就算碰撞
+export const CRANE_PICKUP_R = 30;           // 料场在塔吊大臂上的距离（米）
+export const CRANE_PICKUP_ANGLE = Math.PI;  // 料场所在的方位角（弧度）
+export const CRANE_JIB = 42;                // 大臂长度（米）
+export const CRANE_HEIGHT = 46;             // 塔吊高度（米）：吊钩最高能升到这里
+// 结果换算：5 根全部放稳且没有碰撞 → 吊装班组得力（原选项 A）；全部放稳但有碰撞 → 加派信号工（B）；没放满 → 改用汽车吊（C）
+export const CRANE_RESULT = Object.freeze({ clean: 'A', bumped: 'B', incomplete: 'C' });
+// 挖掘机出土（E28）：操控挖掘机把基坑里的土装到卡车上。规则在 src/game/excavator.js（纯函数，不读时钟、不用随机数）。
+// 四个动作：回转（A/D）、大臂升降（W/S）、铲斗翻转（Q/E）、卸料（空格）。
+export const EXC_TRUCKS = 2;                // 要装满的车数（用户试玩后要求降难度：时间不变，装两车就行。原来是 4 车）
+export const EXC_TIME_LIMIT = 150;          // 限时（秒）。完美操作约 95 秒（回转不是瓶颈：实测把回转速度提到 1.5 用时几乎不变，时间花在大臂升降和铲斗翻转上），真人按 1.3–1.6 倍算约 124–152 秒
+export const EXC_SLEW_SPEED = 0.9;          // 回转角速度（弧度/秒）
+export const EXC_SLEW_ACCEL = 2.6;          // 回转的加减速（弧度/秒²）
+export const EXC_BOOM_SPEED = 1.1;          // 大臂俯仰角速度（弧度/秒）
+export const EXC_BUCKET_SPEED = 1.8;        // 铲斗翻转角速度（弧度/秒）
+export const EXC_LOAD = 1 / 3;               // 一斗土能装满卡车的比例：每车正好 3 斗（原来写的 0.34 是 2.94 斗，不整齐）
+export const EXC_DIG_REACH = 8.4;           // 土堆离挖掘机多远（米）：大臂放下去才够得着
+export const EXC_DUMP_REACH = 5.5;          // 卡车车斗离挖掘机多远（米）：大臂抬起来时正好在车斗上方
+export const EXC_DIG_R = 2.2;                 // 铲斗离土堆中心这么近（米）才挖得到土
+export const EXC_DUMP_R = 2.2;              // 铲斗离卡车车斗中心这么近（米）才倒得进去
+export const EXC_SPILL = 0.15;              // 没对准就卸料：洒掉的比例
+export const EXC_DIG_ANGLE = Math.PI * 0.5; // 土堆所在的方位角（弧度）
+export const EXC_TRUCK_ANGLE = -Math.PI * 0.5; // 卡车所在的方位角（弧度）
+export const EXC_REACH = 9;                 // 挖掘机工作半径（米）：大臂和斗杆伸出去的距离
+// 结果换算：装满全部车 → 进度提前（原选项 A）；装满一半（EXC_PARTIAL_TRUCKS）及以上 → 按原计划（B）；更少 → 雇外运车队（C）
+export const EXC_RESULT = Object.freeze({ full: 'A', partial: 'B', poor: 'C' });
+export const EXC_PARTIAL_TRUCKS = 1;        // 装满这么多车及以上算中等：总车数的一半（装 2 车时就是 1 车）
 // 基坑抽水（E07 梅雨泡坑）：雨还在下，操作抽水管把基坑里的积水抽到安全线以下。
 // 规则在 src/game/pit-pump.js（纯函数，不读时钟；水位的变化由带种子的确定性函数给出，不用随机数）。
 export const PUMP_TIME_LIMIT = 40;         // 限时（秒）。完美操作约 15 秒，真人约 20–25 秒
