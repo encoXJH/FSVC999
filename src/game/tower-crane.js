@@ -8,16 +8,38 @@
 import {
   CRANE_BEAMS, CRANE_TIME_LIMIT, CRANE_SLEW_SPEED, CRANE_TROLLEY_SPEED, CRANE_HOIST_SPEED,
   CRANE_SLEW_ACCEL, CRANE_TROLLEY_ACCEL, CRANE_SWAY, CRANE_SWAY_GAIN, CRANE_SNAP, CRANE_SLOW,
-  CRANE_CLEAR, CRANE_BUMP, CRANE_PICKUP_R, CRANE_PICKUP_ANGLE, CRANE_JIB, CRANE_HEIGHT, CRANE_RESULT,
+  CRANE_CLEAR, CRANE_BUMP, CRANE_PICKUP_R, CRANE_PICKUP_ANGLE, CRANE_JIB, CRANE_HEIGHT, CRANE_RESULT, CRANE_BEAM_LEN,
 } from './data/config.js';
 
-// 5 根钢梁在楼顶的目标位置（极坐标：角度、距离、离地高度）。从近到远排开，先吊近的。
+// 楼的平面范围：5 个落点的包围范围外扩 5 米（外扩 3 米时最边上那根梁的一端会伸出屋面）；楼顶 = 落点的高度。
+// 画面层的楼骨架按同一个范围搭（见 tower-crane-view.js）。
+export function buildingFootprint() {
+  const xs = BEAM_TARGETS.map((t) => polar(t.angle, t.r).x), zs = BEAM_TARGETS.map((t) => polar(t.angle, t.r).z);
+  return {
+    x0: Math.min(...xs) - 5, x1: Math.max(...xs) + 5,
+    z0: Math.min(...zs) - 5, z1: Math.max(...zs) + 5,
+    roof: BEAM_TARGETS[0].h,
+  };
+}
+
+// 吊钩（连同钢梁的半长）是否在楼的平面范围内
+function overBuilding(angle, r) {
+  const f = buildingFootprint(), m = CRANE_BEAM_LEN / 2;
+  const p = polar(angle, r);
+  return p.x > f.x0 - m && p.x < f.x1 + m && p.z > f.z0 - m && p.z < f.z1 + m;
+}
+
+// 5 根钢梁在楼顶的目标位置（极坐标：角度、距离、离地高度）。高度都等于楼顶的高度。
+// 原来分散在 30–42 米不同的层：但规则层"钢梁不能低于楼顶进楼"以最低的落点为楼顶，高于楼顶的落点下面没有楼板，
+// 梁放上去是悬在半空的。统一到楼顶后，每根梁都放在屋面板上，钢梁也永远不会进到楼里。
+// 方位和距离各不相同：先吊近的。
+export const ROOF_HEIGHT = 30;
 export const BEAM_TARGETS = Object.freeze([
-  Object.freeze({ angle: 0.25, r: 20, h: 30 }),
-  Object.freeze({ angle: 0.75, r: 26, h: 33 }),
-  Object.freeze({ angle: 1.2, r: 22, h: 36 }),
-  Object.freeze({ angle: 0.5, r: 34, h: 39 }),
-  Object.freeze({ angle: 0.95, r: 38, h: 42 }),
+  Object.freeze({ angle: 0.25, r: 20, h: ROOF_HEIGHT }),
+  Object.freeze({ angle: 0.75, r: 26, h: ROOF_HEIGHT }),
+  Object.freeze({ angle: 1.2, r: 22, h: ROOF_HEIGHT }),
+  Object.freeze({ angle: 0.5, r: 34, h: ROOF_HEIGHT }),
+  Object.freeze({ angle: 0.95, r: 38, h: ROOF_HEIGHT }),
 ]);
 
 // 极坐标 → 平面坐标（规则层自己的坐标系：x 向右、z 向前）
@@ -66,6 +88,7 @@ export function stepTowerCrane(session, keys, dt) {
   const wantW = axis(keys, 'slewRight', 'slewLeft') * CRANE_SLEW_SPEED;
   const maxDw = CRANE_SLEW_ACCEL * dt;
   const prevW = session.w, prevV = session.v;
+  const prevAngle = session.angle, prevR = session.r;
   session.w += Math.max(-maxDw, Math.min(maxDw, wantW - session.w));
   session.angle += session.w * dt;
   // 变幅：小车沿大臂前后
@@ -75,6 +98,20 @@ export function stepTowerCrane(session, keys, dt) {
   session.r = Math.max(6, Math.min(CRANE_JIB, session.r + session.v * dt));
   // 起升：吊钩升降
   session.h = Math.max(2, Math.min(CRANE_HEIGHT, session.h + axis(keys, 'hoistUp', 'hoistDown') * CRANE_HOIST_SPEED * dt));
+
+  // 楼：吊着钢梁时不能低于楼顶进入楼的范围，否则钢梁会穿过楼板和柱子。
+  // 从外面低空闯进来：退回上一步的位置并停住（要先把吊钩升到楼顶以上）；已经在楼上方：不能降到楼顶以下。
+  // 挡住时速度也要清零：只恢复位置的话，角速度还在，下一帧又会往前挪一点，挡住的位置会随帧率漂移。
+  session.blocked = false;
+  if (session.carrying >= 0 && session.h < buildingFootprint().roof && overBuilding(session.angle, session.r)) {
+    session.blocked = true;
+    if (overBuilding(prevAngle, prevR)) {
+      session.h = buildingFootprint().roof;
+    } else {
+      session.angle = prevAngle; session.r = prevR;
+    }
+    session.w = 0; session.v = 0;
+  }
 
   // 钢梁的摆动：吊钩的速度突然变化，钢梁因为惯性甩出去；它自己往吊钩正下方回（带阻尼的弹簧）。
   // 冲量 = 这一步吊钩速度的变化量 × 增益（不乘 dt：速度的变化量本身就是"这一步变了多少"，乘上 dt 会被摊薄到几乎为零）。
@@ -162,6 +199,7 @@ export function craneHint(session) {
   // 还没对准：直接告诉玩家往哪边转、小车往里还是往外。
   // 只有当吊钩比目标低很多时（从地面吊上来），才提示先升高——原来只要低于"目标 + 2.5 米"就提示升高，
   // 玩家照着升到够高，实际早就可以降下去放了，提示却还在让他升，看起来像操作没反应。
+  if (session.blocked) return 'blockedByBuilding';
   if (dist >= CRANE_SNAP) {
     if (session.h < t.h) return 'raiseFirst';
     return 'toTarget';
@@ -197,7 +235,7 @@ export function craneStatus(session) {
   return {
     placed: session.placed.length, total: CRANE_BEAMS, bumps: session.bumps,
     left: Math.max(0, CRANE_TIME_LIMIT - session.elapsed),
-    phase: session.phase, carrying: session.carrying, result: session.result,
+    phase: session.phase, carrying: session.carrying, result: session.result, blocked: !!session.blocked,
     angle: session.angle, r: session.r, h: session.h,
     sway: Math.hypot(session.sway.x, session.sway.z),
     swaySpeed: Math.hypot(session.sway.vx, session.sway.vz),

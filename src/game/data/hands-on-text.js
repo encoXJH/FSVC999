@@ -96,6 +96,7 @@ export const CRANE_TEXT = Object.freeze({
     lowerAtYard: '在料场上方：按 E 把吊钩降下去，吊起下一根',
     waitPickup: '吊起中……',
     raiseFirst: '吊钩比目标低：先按 Q 升到目标高度以上',
+    blockedByBuilding: '钢梁不能低空进楼：先按 Q 把吊钩升到楼顶以上，再转过去',
     toTarget: '按下面的读数把钢梁送到金色落点上方',
     lowerAtTarget: '对准了：按 E 降下来',
     raiseAtTarget: '太低了：按 Q 升一点',

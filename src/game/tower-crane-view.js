@@ -9,14 +9,16 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { concreteTexture } from '../textures.js';
 import { CRANE_JIB, CRANE_HEIGHT, CRANE_BEAMS } from './data/config.js';
-import { BEAM_TARGETS, polar } from './tower-crane.js';
+import { BEAM_TARGETS, polar, buildingFootprint } from './tower-crane.js';
 
 const C = Object.freeze({
   crane: 0xe8b31e, craneDark: 0xb97a12, steel: 0xb9c2c8, steelDark: 0x4a5157,
   cab: 0xf1f3f0, glass: 0x2b3d47, rope: 0x1c2226, beam: 0x9aa7b0, beamOk: 0x5fbf82, slot: 0xf3c873, yard: 0x8a6a48,
 });
 const MAST_W = 2.2;            // 塔身截面宽度（米）
-const SLEW_Y = CRANE_HEIGHT - 2;   // 回转平台的高度：吊钩最高升到塔顶
+// 回转平台的高度：比吊钩的上限高 2 米，小车在平台上方 1.1 米 —— 吊钩只能升到小车下方。
+// 原来写成 CRANE_HEIGHT − 2：吊钩上限永远比小车高 2 米，升到顶时吊钩在臂的桁架里（上一次改上限没有改变这个关系）。
+const SLEW_Y = CRANE_HEIGHT + 2;
 const BEAM = { w: 9, h: 0.9, d: 0.6 };   // 钢梁的尺寸（长、高、宽）
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _one = new THREE.Vector3(1, 1, 1);
@@ -108,7 +110,10 @@ export function createTowerCraneView(scene, center = { x: 0, z: 0 }) {
     counterParts.push(strut([x1, 1.8, -0.8], [x1, 1.8, 0.8], 0.1));
   }
   slew.add(mesh(counterParts, std(C.crane, { roughness: 0.5, metalness: 0.3 })));
-  slew.add(mesh([box(3.2, 2.6, 2.2, -COUNTER + 1.6, 0.4, 0), box(2.6, 1.6, 2.0, -COUNTER + 5.2, 0.6, 0)], std(0x3a4046, { roughness: 0.85 })));
+  // 配重块：用四根吊杆挂在平衡臂的下弦下面（原来直接放在半空，看着像飘着）
+  const weightParts = [box(3.2, 2.4, 2.0, -COUNTER + 1.6, 0.4, 0)];
+  for (const dx of [-1.2, 1.2]) for (const dz of [-0.8, 0.8]) weightParts.push(strut([-COUNTER + 1.6 + dx, 1.6, dz], [-COUNTER + 1.6 + dx, 1.75, dz * 0.9], 0.12, true));
+  slew.add(mesh(weightParts, std(0x3a4046, { roughness: 0.85 })));
   // 起重臂：沿 +x 方向伸出 CRANE_JIB 米，三角形截面的桁架
   const jibParts = [
     strut([0, 1.6, -0.9], [CRANE_JIB, 1.6, -0.9], 0.24), strut([0, 1.6, 0.9], [CRANE_JIB, 1.6, 0.9], 0.24),
@@ -157,10 +162,16 @@ export function createTowerCraneView(scene, center = { x: 0, z: 0 }) {
   const beamMat = () => new THREE.MeshStandardMaterial({ color: C.beam, roughness: 0.4, metalness: 0.6 });
   const carriedBeam = new THREE.Mesh(new THREE.BoxGeometry(BEAM.w, BEAM.h, BEAM.d), beamMat());
   carriedBeam.castShadow = true;
-  carriedBeam.position.y = -2.6;
+  // 钢梁的中心就在规则层的 h 上（规则层的 h 就是钢梁的高度）：吊钩在钢梁上方 2.2 米，用两根吊索连起来。
+  // 原来钢梁挂在吊钩下 2.6 米，而规则层判定放稳用的是 h —— 画面上钢梁比判定的位置低 2.6 米，放稳时插进楼板。
+  const BEAM_BELOW_HOOK = 2.2;
+  carriedBeam.position.y = -BEAM_BELOW_HOOK;
+  // 钢梁横着挂（垂直于大臂方向）：落点框、已放稳的钢梁、料场里的钢梁都是这个朝向。
+  // 原来钢梁沿大臂方向，放稳的那一下会突然转 90°。
+  carriedBeam.rotation.y = Math.PI / 2;
   carried.add(carriedBeam);
   carried.add(mesh([
-    strut([0, -1.7, 0], [-BEAM.w * 0.38, -2.2, 0], 0.07, true), strut([0, -1.7, 0], [BEAM.w * 0.38, -2.2, 0], 0.07, true),
+    strut([0, -1.7, 0], [-BEAM.w * 0.38, -BEAM_BELOW_HOOK + BEAM.h / 2, 0], 0.07, true), strut([0, -1.7, 0], [BEAM.w * 0.38, -BEAM_BELOW_HOOK + BEAM.h / 2, 0], 0.07, true),
   ], ropeMat, false));
   carried.visible = false;
   slew.add(carried);
@@ -179,27 +190,27 @@ export function createTowerCraneView(scene, center = { x: 0, z: 0 }) {
     stack.push(m);
   }
 
-  // ---------- 目标落点：一栋正在施工的楼的 5 个位置，分布在不同的层和方位 ----------
-  // 楼的骨架：角柱从地面通到楼顶；已建好的楼层铺楼板和边梁；正在施工的层（有落点的那一层）是敞开的，只有柱子。
-  // 这样每个落点都露在外面，不会被楼板挡住。
-  // 第一版每个落点各立两根从地面到 30–42 米的细柱子，画面里像一片柱子林；第二版整层铺了楼板，金色落点被盖住看不清。
+  // ---------- 目标落点：一栋正在施工的楼，5 根钢梁放在楼顶的 5 个位置 ----------
+  // 楼的骨架：柱子从地面通到楼顶，每层铺楼板和边梁。落点都在楼顶那一层。
+  // 规则层的"钢梁不能低于楼顶进入楼的范围"用的就是这里的平面范围和楼顶高度（buildingFootprint）。
+  // 第一版每个落点各立两根从地面到 30–42 米的细柱子，画面里像一片柱子林；第二版柱子伸到楼顶以上，
+  // 钢梁低空飞过去时会穿过柱子。
   const frameParts = [];
   const FLOOR_T = 3.2;                         // 每层的层高（米）
-  const topH = Math.max(...BEAM_TARGETS.map((t) => t.h)) + FLOOR_T;
-  // 楼的平面范围：5 个落点的包围范围外扩 3 米
-  const xs = BEAM_TARGETS.map((t) => polar(t.angle, t.r).x), zs = BEAM_TARGETS.map((t) => polar(t.angle, t.r).z);
-  const x0 = Math.min(...xs) - 3, x1 = Math.max(...xs) + 3, z0 = Math.min(...zs) - 3, z1 = Math.max(...zs) + 3;
+  const fp = buildingFootprint();
+  const { x0, x1, z0, z1, roof: topH } = fp;
   const concrete = std(0xd2cfc6, { roughness: 0.9 });
-  // 角柱和中间的柱子：从地面通到楼顶
+  // 角柱和中间的柱子：从地面通到楼顶（施工层敞开）
   for (const [cx, cz] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1], [(x0 + x1) / 2, z0], [(x0 + x1) / 2, z1]]) {
     frameParts.push(box(1.0, topH, 1.0, cx, topH / 2, cz));
   }
-  // 已建好的楼层：最低的落点以下，每 FLOOR_T 一层，铺楼板和边梁
-  const lowest = Math.min(...BEAM_TARGETS.map((t) => t.h));
-  for (let h = FLOOR_T; h < lowest - 0.5; h += FLOOR_T) {
+  // 每层一圈边梁 + 楼板（楼顶那一层也铺上，钢梁就放在这层楼板上）
+  for (let h = FLOOR_T; h <= topH + 0.5; h += FLOOR_T) {
     frameParts.push(box(x1 - x0 + 1, 0.7, 1.0, (x0 + x1) / 2, h - 0.35, z0), box(x1 - x0 + 1, 0.7, 1.0, (x0 + x1) / 2, h - 0.35, z1));
     frameParts.push(box(1.0, 0.7, z1 - z0 + 1, x0, h - 0.35, (z0 + z1) / 2), box(1.0, 0.7, z1 - z0 + 1, x1, h - 0.35, (z0 + z1) / 2));
-    frameParts.push(box(x1 - x0 - 0.5, 0.3, z1 - z0 - 0.5, (x0 + x1) / 2, h - 0.5, (z0 + z1) / 2));
+    // 楼板：楼顶那一层的板顶面与落点齐平（钢梁放在板面上，不悬空）；下面各层的板在边梁之下
+    const isRoof = Math.abs(h - topH) < 0.5;
+    frameParts.push(box(x1 - x0 - 0.5, 0.3, z1 - z0 - 0.5, (x0 + x1) / 2, isRoof ? h - 0.15 : h - 0.5, (z0 + z1) / 2));
   }
   root.add(mesh(frameParts, concrete));
 
@@ -207,17 +218,6 @@ export function createTowerCraneView(scene, center = { x: 0, z: 0 }) {
   for (let i = 0; i < CRANE_BEAMS; i++) {
     const t = BEAM_TARGETS[i];
     const p = polar(t.angle, t.r);
-    // 托座：钢梁两端的下方各一根短柱，撑到下面已建好的楼板上
-    const below = Math.floor((t.h - 0.5) / FLOOR_T) * FLOOR_T;
-    if (t.h - below > 1.5) {
-      const dx = Math.cos(t.angle) * 0, dz = Math.sin(t.angle) * 0;
-      const alongX = Math.sin(t.angle), alongZ = -Math.cos(t.angle);   // 垂直于塔吊方向的单位向量（钢梁沿这个方向摆）
-      root.add(mesh([
-        box(0.7, t.h - below, 0.7, p.x + alongX * (BEAM.w / 2 - 0.8), below + (t.h - below) / 2, p.z + alongZ * (BEAM.w / 2 - 0.8)),
-        box(0.7, t.h - below, 0.7, p.x - alongX * (BEAM.w / 2 - 0.8), below + (t.h - below) / 2, p.z - alongZ * (BEAM.w / 2 - 0.8)),
-      ], concrete));
-      void dx; void dz;
-    }
     // 落点标记：一个金色的空心框，标出"梁放这里"；下一个该放的最亮
     const frameMat = new THREE.MeshBasicMaterial({ color: C.slot, transparent: true, opacity: 0.4, toneMapped: false });
     const frame = new THREE.Group();

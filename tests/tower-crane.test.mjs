@@ -6,7 +6,7 @@ import {
   CRANE_SNAP, CRANE_SLOW, CRANE_CLEAR, CRANE_JIB, CRANE_HEIGHT, CRANE_PICKUP_R, CRANE_PICKUP_ANGLE, CRANE_RESULT,
 } from '../src/game/data/config.js';
 import {
-  startTowerCrane, stepTowerCrane, hookPos, loadPos, polar, craneHint, craneDirection, craneStatus, craneResult, BEAM_TARGETS,
+  startTowerCrane, stepTowerCrane, hookPos, loadPos, polar, craneHint, craneDirection, craneStatus, craneResult, buildingFootprint, BEAM_TARGETS,
 } from '../src/game/tower-crane.js';
 
 const idle = { slewLeft: false, slewRight: false, trolleyOut: false, trolleyIn: false, hoistUp: false, hoistDown: false };
@@ -260,7 +260,8 @@ test('只看面板读数就能通关：照着 craneDirection 和 craneHint 按�
     if (d.slew === 'left') keys.slewLeft = true; else if (d.slew === 'right') keys.slewRight = true;
     if (d.trolley === 'in') keys.trolleyIn = true; else if (d.trolley === 'out') keys.trolleyOut = true;
     const hint = craneHint(s);
-    if (hint === 'raiseFirst' || hint === 'raiseAtTarget') keys.hoistUp = true;
+    // blockedByBuilding：钢梁低空闯进楼的范围被挡回来，要先升到楼顶以上
+    if (hint === 'raiseFirst' || hint === 'raiseAtTarget' || hint === 'blockedByBuilding') keys.hoistUp = true;
     if (hint === 'lowerAtYard' || hint === 'lowerAtTarget') keys.hoistDown = true;
     stepTowerCrane(s, keys, DT);
     if (s.placed.length > perBeam.length) { perBeam.push(s.elapsed - start); start = s.elapsed; }
@@ -271,4 +272,48 @@ test('只看面板读数就能通关：照着 craneDirection 和 craneHint 按�
   // 每根都不该特别难：最慢的一根也不超过 25 秒
   assert.ok(Math.max(...perBeam) < 25, `每根用时 ${perBeam.map((t) => t.toFixed(1)).join('、')} 秒`);
   assert.ok(s.elapsed < CRANE_TIME_LIMIT * 0.7, `照着读数用时 ${s.elapsed.toFixed(1)} 秒，要给真人留余量`);
+});
+
+test('钢梁不能低空进楼：低于楼顶进入楼的范围会被挡回或抬到楼顶，不会穿过楼板和柱子', () => {
+  const fp = buildingFootprint();
+  assert.ok(fp.roof === Math.min(...BEAM_TARGETS.map((t) => t.h)), '楼顶 = 最低那个落点的高度');
+  // 1) 从楼外低空闯进来：被挡回原位，位置不变，并提示先升高
+  const t = BEAM_TARGETS[0];
+  const s = startTowerCrane(0);
+  s.phase = 'place'; s.carrying = 0; s.h = 20;            // 吊着钢梁、高度低于楼顶
+  // 先把吊钩放在楼的范围外（角度比落点小 1.2 弧度，离楼还有一段），再往楼的方向转
+  s.angle = t.angle - 1.2; s.r = t.r;
+  for (let i = 0; i < 600 && !s.blocked; i++) stepTowerCrane(s, { ...idle, slewRight: true }, DT);
+  assert.equal(s.blocked, true, '闯进楼的范围时被挡住');
+  assert.equal(craneHint(s), 'blockedByBuilding');
+  assert.equal(s.phase, 'place', '钢梁还在吊钩上，没有被放下');
+  // 挡住之后继续硬转：先让它稳定（头几步在"前进—挡回"之间抖动，约 0.006 弧度），之后位置不再前进
+  for (let i = 0; i < 30; i++) stepTowerCrane(s, { ...idle, slewRight: true }, DT);
+  const stuck = { angle: s.angle, r: s.r };
+  for (let i = 0; i < 300; i++) stepTowerCrane(s, { ...idle, slewRight: true }, DT);
+  assert.ok(Math.abs(s.angle - stuck.angle) < 1e-9 && Math.abs(s.r - stuck.r) < 1e-9, `被挡住后位置不再前进（${(s.angle - stuck.angle).toFixed(5)}）`);
+  assert.equal(s.w, 0, '被挡住时角速度为 0');
+  // 升到楼顶以上：就能转进去
+  for (let i = 0; i < 600 && s.h < fp.roof + 1; i++) stepTowerCrane(s, { ...idle, hoistUp: true }, DT);
+  for (let i = 0; i < 300; i++) stepTowerCrane(s, { ...idle, slewRight: true }, DT);
+  assert.ok(s.angle > stuck.angle + 0.2, '升到楼顶以上之后可以继续转进楼的上方');
+  // 2) 已经在楼上方（不在任何落点上方，所以降下去不会放稳）：不能降到楼顶以下
+  const over = startTowerCrane(0);
+  over.phase = 'place'; over.carrying = 0; over.angle = Math.atan2(26, 28); over.r = Math.hypot(28, 26); over.h = fp.roof + 3;
+  // 这个点离 5 个落点都在 7 米以上（放稳要求 1.8 米以内），降下去不会放稳
+  for (const target of BEAM_TARGETS) {
+    const tp = polar(target.angle, target.r);
+    assert.ok(Math.hypot(tp.x - 28, tp.z - 26) > 5, '离落点足够远');
+  }
+  const pOver = polar(over.angle, over.r);
+  assert.ok(pOver.x > fp.x0 && pOver.x < fp.x1 && pOver.z > fp.z0 && pOver.z < fp.z1, '这个位置在楼的范围内');
+  for (let i = 0; i < 240; i++) stepTowerCrane(over, { ...idle, hoistDown: true }, DT);
+  assert.equal(over.phase, 'place', '钢梁还吊着（没有放稳）');
+  assert.ok(Math.abs(over.h - fp.roof) < 1e-9, `吊钩停在楼顶 ${fp.roof} 米（实际 ${over.h.toFixed(2)}）`);
+  // 3) 空钩不受限制（空钩没有钢梁）
+  const empty = startTowerCrane(0);
+  empty.angle = t.angle; empty.r = t.r; empty.h = 20;
+  for (let i = 0; i < 60; i++) stepTowerCrane(empty, { ...idle, hoistDown: true }, DT);
+  assert.ok(empty.h < fp.roof, '空钩可以降进楼里');
+  assert.equal(empty.blocked, false);
 });

@@ -117,6 +117,7 @@ export const PUMP_SITE = Object.freeze({ x: 150, z: -240 });    // 基坑抽水�
 // 三个动作同时由玩家控制：回转（A/D）、变幅（W/S，小车沿大臂前后）、起升（Q/E，吊钩升降）。
 // 吊着的钢梁有摆动：回转和变幅停得太急，钢梁会甩出去，要等它稳住才能放。
 export const CRANE_BEAMS = 5;               // 要吊的钢梁数
+export const CRANE_BEAM_LEN = 9;             // 钢梁长度（米）：判"钢梁进楼"时按半长 4.5 米算
 export const CRANE_TIME_LIMIT = 120;        // 限时（秒）
 export const CRANE_SLEW_SPEED = 0.75;        // 回转角速度（弧度/秒）
 export const CRANE_TROLLEY_SPEED = 9;       // 小车变幅速度（米/秒）
@@ -132,7 +133,9 @@ export const CRANE_BUMP = 1.2;              // 离已装好的梁这么近（米
 export const CRANE_PICKUP_R = 30;           // 料场在塔吊大臂上的距离（米）
 export const CRANE_PICKUP_ANGLE = Math.PI;  // 料场所在的方位角（弧度）
 export const CRANE_JIB = 42;                // 大臂长度（米）
-export const CRANE_HEIGHT = 46;             // 塔吊高度（米）：吊钩最高能升到这里
+export const CRANE_HEIGHT = 43;             // 吊钩最高能升到这里（米）。回转平台在 45 米、小车在 46.1 米，
+// 吊钩只能升到小车下方。画面层的回转平台高度按这个值加 2 米来定（见 tower-crane-view.js）。
+// 楼顶和落点都在 30 米，43 米够用
 // 结果换算：5 根全部放稳且没有碰撞 → 吊装班组得力（原选项 A）；全部放稳但有碰撞 → 加派信号工（B）；没放满 → 改用汽车吊（C）
 export const CRANE_RESULT = Object.freeze({ clean: 'A', bumped: 'B', incomplete: 'C' });
 // 挖掘机出土（E28）：操控挖掘机把基坑里的土装到卡车上。规则在 src/game/excavator.js（纯函数，不读时钟、不用随机数）。
