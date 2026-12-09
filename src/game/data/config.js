@@ -148,6 +148,7 @@ export const EXC_DIG_REACH = 8.4;           // 土堆离挖掘机多远（米）
 export const EXC_DUMP_REACH = 5.5;          // 卡车车斗离挖掘机多远（米）：大臂抬起来时正好在车斗上方
 export const EXC_DIG_R = 2.2;                 // 铲斗离土堆中心这么近（米）才挖得到土
 export const EXC_DUMP_R = 2.2;              // 铲斗离卡车车斗中心这么近（米）才倒得进去
+export const EXC_DUMP_MIN_HEIGHT = 3.6;      // 卸土时铲斗至少要离地这么高（米）：车斗挡板顶在 2.95 米，低了就穿进车斗了
 export const EXC_SPILL = 0.15;              // 没对准就卸料：洒掉的比例
 export const EXC_DIG_ANGLE = Math.PI * 0.5; // 土堆所在的方位角（弧度）
 export const EXC_TRUCK_ANGLE = -Math.PI * 0.5; // 卡车所在的方位角（弧度）

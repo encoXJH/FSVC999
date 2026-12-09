@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   EXC_TRUCKS, EXC_TIME_LIMIT, EXC_SLEW_SPEED, EXC_BOOM_SPEED, EXC_BUCKET_SPEED, EXC_LOAD,
-  EXC_DIG_R, EXC_DUMP_R, EXC_SPILL, EXC_DIG_ANGLE, EXC_TRUCK_ANGLE, EXC_REACH, EXC_RESULT, EXC_PARTIAL_TRUCKS,
+  EXC_DIG_R, EXC_DUMP_R, EXC_DUMP_MIN_HEIGHT, EXC_SPILL, EXC_DIG_ANGLE, EXC_TRUCK_ANGLE, EXC_REACH, EXC_RESULT, EXC_PARTIAL_TRUCKS,
 } from '../src/game/data/config.js';
 import {
   startExcavator, stepExcavator, bucketPos, excavatorHint, excavatorStatus, excavatorResult,
@@ -166,7 +166,7 @@ test('时间到了按装满的车数换算：装满全部车是 A，装满一半
   assert.equal(excavatorResult(all), 'A');
 });
 
-test('当前步骤：转去土堆、放下大臂、收铲斗、转去卡车、翻斗', () => {
+test('当前步骤：转去土堆、放下大臂、收铲斗、转去卡车、抬臂、翻斗', () => {
   const s = startExcavator();
   assert.equal(excavatorHint(s), 'slewToPile');
   s.angle = EXC_DIG_ANGLE; s.boom = 0.3;
@@ -176,10 +176,31 @@ test('当前步骤：转去土堆、放下大臂、收铲斗、转去卡车、�
   stepExcavator(s, { ...idle, bucketClose: true }, 1);   // 收斗
   assert.equal(s.phase, 'haul');
   assert.equal(excavatorHint(s), 'slewToTruck');
-  s.angle = EXC_TRUCK_ANGLE; s.bucket = 0.2;
+  // 转到了卡车，但大臂还放着（铲斗低于车斗挡板）：先抬臂，不然画面上铲斗会穿进车斗
+  s.angle = EXC_TRUCK_ANGLE; s.bucket = 0.2; s.boom = 0.8;
+  assert.equal(excavatorHint(s), 'raiseOverTruck');
+  // 抬到铲斗高于车斗（EXC_DUMP_MIN_HEIGHT）之后才提示翻斗
+  s.boom = 0.3;
   assert.equal(excavatorHint(s), 'openBucket');
   s.phase = 'done';
   assert.equal(excavatorHint(s), null);
+});
+
+test('卸土要求铲斗高于车斗挡板：没抬臂就翻斗，土会洒掉而不是穿进车斗', () => {
+  const s = startExcavator();
+  s.phase = 'haul'; s.load = 1;
+  // 对准了车斗，但大臂还放着（铲斗只有 1.3 米高，低于 3.6 米的门槛）
+  s.angle = EXC_TRUCK_ANGLE; s.boom = 0.8; s.bucket = 1;
+  const ev = stepExcavator(s, idle, DT);
+  assert.equal(ev.dumped, false, '没抬臂：倒不进去');
+  assert.equal(ev.spilled, true, '洒掉');
+  assert.equal(s.truck, 0);
+  // 抬臂之后：倒得进去
+  const ok = startExcavator();
+  ok.phase = 'haul'; ok.load = 1; ok.angle = EXC_TRUCK_ANGLE; ok.boom = 0.3; ok.bucket = 1;
+  const ev2 = stepExcavator(ok, idle, DT);
+  assert.equal(ev2.dumped, true);
+  assert.ok(Math.abs(ok.truck - EXC_LOAD) < 1e-9);
 });
 
 test('同输入得到同结果；结束后不再推进', () => {

@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { soilTexture, concreteTexture } from '../textures.js';
-import { EXC_TRUCKS, EXC_DIG_ANGLE, EXC_TRUCK_ANGLE, EXC_DIG_REACH, EXC_DUMP_REACH, EXC_REACH } from './data/config.js';
+import { EXC_TRUCKS, EXC_DIG_ANGLE, EXC_TRUCK_ANGLE, EXC_DIG_REACH, EXC_DUMP_REACH, EXC_DUMP_MIN_HEIGHT, EXC_REACH } from './data/config.js';
 import { bucketPos } from './excavator.js';
 
 const C = Object.freeze({
@@ -73,7 +73,7 @@ export function createExcavatorView(scene, center = { x: 0, z: 0 }) {
   //            驾驶室、带折角的动臂、斗杆、铲斗，每处铰接各有一根油缸） ----------
   // 履带底盘：不转。两条履带，每条由驱动轮、引导轮、支重轮和一圈履带板组成
   const trackMat = std(C.track, { roughness: 0.85 });
-  const TRACK_L = 6.6, TRACK_Z = 1.55, TRACK_W = 0.85;
+  const TRACK_L = 6.6, TRACK_Z = 1.3, TRACK_W = 0.8;
   const trackParts = [];
   const wheelParts = [];
   for (const side of [-1, 1]) {
@@ -97,7 +97,7 @@ export function createExcavatorView(scene, center = { x: 0, z: 0 }) {
     wheelParts.push(box(TRACK_L - 1.4, 0.5, 0.45, 0, 0.62, z));
   }
   root.add(mesh(trackParts, trackMat));
-  root.add(mesh(wheelParts, std(C.steelDark, { roughness: 0.7, metalness: 0.3 })));
+  root.add(mesh(wheelParts, std(0x2f3337, { roughness: 0.8, metalness: 0.2 })));
   // 行走架中间的横梁和回转支承
   root.add(mesh([
     box(3.6, 0.5, 2.0, 0, 1.0, 0),
@@ -110,26 +110,30 @@ export function createExcavatorView(scene, center = { x: 0, z: 0 }) {
   root.add(slew);
   const bodyMat = std(C.machine, { roughness: 0.5, metalness: 0.25 });
   const darkMat = std(C.machineDark, { roughness: 0.55, metalness: 0.3 });
+  // 上车的布局按真实挖掘机：驾驶室在前部一侧，动臂在前部另一侧，两者并排、互不遮挡。
+  // 动臂在 z = 0（见下面 boom 的位置），所以驾驶室整体放在 z = 1.45 那一侧（局部 +z）。
+  // 原来驾驶室的 z 范围是 0.275–1.725，和动臂（z ±0.35）在 0.275–0.35 重叠，动臂根部会从驾驶室里穿过去。
+  const CAB_Z = 1.45;
   slew.add(mesh([
-    box(4.6, 0.5, 3.0, -0.5, 0.25, 0),              // 回转平台
-    box(2.3, 1.5, 2.9, -1.3, 1.2, 0),               // 发动机罩
-    box(1.1, 1.25, 2.95, -3.0, 0.9, 0),             // 配重（后部最厚的一块）
-    box(1.2, 0.9, 1.3, 1.6, 0.75, -0.75),           // 动臂根部的支座
-    box(2.2, 0.55, 1.2, 1.0, 0.55, 1.0),            // 驾驶室底座
+    box(4.6, 0.5, 3.4, -0.5, 0.25, 0),              // 回转平台
+    box(2.3, 1.5, 3.3, -1.3, 1.2, 0),               // 发动机罩
+    box(1.1, 1.25, 3.35, -3.0, 0.9, 0),             // 配重（后部最厚的一块）
+    box(1.3, 0.9, 0.9, 1.5, 0.75, 0),               // 动臂根部的支座（在中间）
+    box(2.2, 0.55, 1.4, 1.0, 0.55, CAB_Z),          // 驾驶室底座
   ], bodyMat));
   // 发动机罩的散热格栅（深色条）、排气管、扶手
   slew.add(mesh([
-    box(0.06, 0.9, 2.2, -2.48, 1.25, 0), box(1.5, 0.06, 2.2, -1.3, 1.97, 0),
+    box(0.06, 0.9, 2.4, -2.48, 1.25, 0), box(1.5, 0.06, 2.4, -1.3, 1.97, 0),
   ], std(0x2a2f33, { roughness: 0.8 })));
   slew.add(mesh([
-    new THREE.CylinderGeometry(0.11, 0.11, 1.3, 8).translate(-1.6, 2.6, -1.0),
-    strut([0.2, 2.0, 1.75], [2.2, 2.0, 1.75], 0.07, true), strut([0.2, 1.2, 1.75], [0.2, 2.0, 1.75], 0.07, true),
+    new THREE.CylinderGeometry(0.11, 0.11, 1.3, 8).translate(-1.6, 2.6, -1.2),
+    strut([0.2, 2.0, CAB_Z + 0.8], [2.2, 2.0, CAB_Z + 0.8], 0.07, true), strut([0.2, 1.2, CAB_Z + 0.8], [0.2, 2.0, CAB_Z + 0.8], 0.07, true),
   ], darkMat, false));
-  // 驾驶室：玻璃罩、顶棚、后视镜
-  slew.add(mesh([box(1.9, 0.14, 1.45, 1.1, 3.2, 1.0), box(1.9, 1.75, 0.12, 1.1, 2.25, 0.3)], std(C.cab, { roughness: 0.6 })));
+  // 驾驶室：玻璃罩、顶棚、后视镜（整体在 z = CAB_Z 一侧，和动臂并排）
+  slew.add(mesh([box(1.9, 0.14, 1.45, 1.1, 3.2, CAB_Z), box(1.9, 1.75, 0.12, 1.1, 2.25, CAB_Z - 0.7)], std(C.cab, { roughness: 0.6 })));
   slew.add(mesh([
-    box(1.7, 1.45, 0.06, 1.1, 2.35, 1.7), box(0.06, 1.45, 1.25, 2.03, 2.35, 1.0), box(0.06, 1.45, 1.25, 0.17, 2.35, 1.0),
-    box(0.1, 0.35, 0.3, 2.1, 2.9, 1.85),
+    box(1.7, 1.45, 0.06, 1.1, 2.35, CAB_Z + 0.7), box(0.06, 1.45, 1.25, 2.03, 2.35, CAB_Z), box(0.06, 1.45, 1.25, 0.17, 2.35, CAB_Z),
+    box(0.1, 0.35, 0.3, 2.1, 2.9, CAB_Z + 0.85),
   ], std(C.glass, { roughness: 0.15, metalness: 0.5 })));
 
   // 大臂（动臂）、斗杆、铲斗：三段铰接。每帧按铲斗的位置反算关节角度（两段连杆的解析解）。
@@ -252,7 +256,7 @@ export function createExcavatorView(scene, center = { x: 0, z: 0 }) {
   // 车斗上方的落料圈：告诉玩家"倒这里"
   const dumpRing = new THREE.Mesh(new THREE.RingGeometry(2.2, 2.6, 28), new THREE.MeshBasicMaterial({ color: 0xf3c873, transparent: true, opacity: 0.9, side: THREE.DoubleSide, toneMapped: false }));
   dumpRing.rotation.x = -Math.PI / 2;
-  dumpRing.position.set(bedX, 3.4, 0);
+  dumpRing.position.set(bedX, EXC_DUMP_MIN_HEIGHT, 0);   // 画在铲斗该到的高度：玩家一眼知道要升到多高
   truck.add(dumpRing);
   root.add(truck);
 
@@ -313,7 +317,9 @@ export function createExcavatorView(scene, center = { x: 0, z: 0 }) {
       bedLoad.visible = session.truck > 0.02;
       bedLoad.scale.y = Math.max(0.05, session.truck * 1.25);
       bedLoad.position.y = 1.7 + bedLoad.scale.y / 2;
+      // 车斗上方的圈：铲斗升到够高时变绿（可以倒），还不够高是红色（要抬臂）；不在卸土阶段时淡掉
       dumpRing.material.opacity = session.phase === 'haul' ? 0.9 : 0.25;
+      dumpRing.material.color.setHex(session.phase !== 'haul' ? 0xf3c873 : p.y >= EXC_DUMP_MIN_HEIGHT ? 0x82eca9 : 0xef6a5a);
     },
     get visible() { return root.visible; },
   };

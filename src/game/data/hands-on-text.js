@@ -130,6 +130,7 @@ export const EXC_TEXT = Object.freeze({
     closeBucket: '按 Q 把铲斗收回来',
     waitDig: '挖到了，转去卡车',
     slewToTruck: '按 A / D 把铲斗转到卡车车斗（金色圆圈）上方',
+    raiseOverTruck: '铲斗太低了：按 W 抬起大臂，升到车斗上方',
     openBucket: '对准车斗：按 E 把铲斗翻过来倒土',
     waitDump: '倒土中……',
   }),

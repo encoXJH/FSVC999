@@ -8,7 +8,7 @@
 // 每装满 EXC_LOAD 比例算一车，装满 EXC_TRUCKS 车结束。结果换算成 E28 的三个选项键。
 import {
   EXC_TRUCKS, EXC_TIME_LIMIT, EXC_SLEW_SPEED, EXC_SLEW_ACCEL, EXC_BOOM_SPEED, EXC_BUCKET_SPEED,
-  EXC_LOAD, EXC_DIG_R, EXC_DUMP_R, EXC_DIG_REACH, EXC_DUMP_REACH, EXC_SPILL, EXC_DIG_ANGLE, EXC_TRUCK_ANGLE, EXC_REACH, EXC_RESULT, EXC_PARTIAL_TRUCKS,
+  EXC_LOAD, EXC_DIG_R, EXC_DUMP_R, EXC_DUMP_MIN_HEIGHT, EXC_DIG_REACH, EXC_DUMP_REACH, EXC_SPILL, EXC_DIG_ANGLE, EXC_TRUCK_ANGLE, EXC_REACH, EXC_RESULT, EXC_PARTIAL_TRUCKS,
 } from './data/config.js';
 
 // 铲斗的位置：大臂角度 boom（0 = 抬到最高，1 = 放到最低）决定伸出多远、离地多高
@@ -70,11 +70,12 @@ export function stepExcavator(session, keys, dt) {
   } else if (session.phase === 'haul') {
     // 卸：铲斗翻过来（bucket > 0.75）就把土倒掉
     if (session.load > 0 && session.bucket > 0.75) {
-      if (dumpDist < EXC_DUMP_R) {
+      // 对准车斗、并且铲斗高于车斗挡板（不然画面上铲斗会穿进车斗），土才倒得进去
+      if (dumpDist < EXC_DUMP_R && p.y >= EXC_DUMP_MIN_HEIGHT) {
         session.truck = Math.min(1, session.truck + EXC_LOAD);
         events.dumped = true;
       } else {
-        // 没对准车斗：大部分洒在地上
+        // 没对准或没抬臂：大部分洒在地上
         session.spilled += EXC_LOAD * (1 - EXC_SPILL);
         events.spilled = true;
       }
@@ -110,6 +111,7 @@ export function excavatorHint(session) {
   }
   const dAngle = wrap(EXC_TRUCK_ANGLE - session.angle);
   if (Math.abs(dAngle) > 0.15) return 'slewToTruck';
+  if (p.y < EXC_DUMP_MIN_HEIGHT) return 'raiseOverTruck';   // 铲斗还在车斗挡板以下：先抬臂
   if (session.bucket <= 0.75) return 'openBucket';
   return 'waitDump';
 }
