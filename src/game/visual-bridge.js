@@ -6,6 +6,7 @@ import { phaseWu, packageWu } from './effects.js';
 
 const lerp = (a, b, k) => a + (b - a) * k;
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const smooth = (x, a, b) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 
 // 错峰：同一个包里的楼不要齐刷刷一起长高
 // o_b 由 hash(b.id) 得到，范围 0..0.3
@@ -41,6 +42,18 @@ export function targetVday(b, pkg, def) {
 }
 
 // 全局场地日 siteDay
+// 一栋楼此刻建到多高（米）：和 construction.js 画结构用的同一套算法（楼层逐层长上去，带一段浇筑过渡）。
+// 0 = 还没出地面。镜头约束（camera-guard.js）用它判断镜头能不能进这栋楼；改 construction.js 的算法时要同步这里。
+export function builtHeight(b, vday) {
+  const k = clamp01((vday - b.sched.st0) / (b.sched.st1 - b.sched.st0));
+  if (k <= 0) return 0;
+  if (k >= 1) return b.height;
+  const floorsF = k * b.floors;
+  const fl = Math.floor(floorsF), fr = floorsF - fl;
+  const hAt = (n) => (n <= 0 ? 0 : b.gf + (n - 1) * b.fh);
+  return hAt(fl) + (hAt(fl + 1) - hAt(fl)) * smooth(fr, 0.2, 0.9);
+}
+
 export function siteDay(state) {
   const p01 = state.packages.P01;
   const p01Prog = p01 ? (p01.doneDay ? 1 : p01.prog / (phaseWu(state, 'P01', 'SITE') || 1)) : 0;

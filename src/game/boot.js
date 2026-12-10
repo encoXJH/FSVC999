@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { resolveEntry } from './entry-route.js';
 import { createState, dateOf } from './state.js';
 import { stepDay } from './sim.js';
-import { targetVday, siteDay, envFromState, smoothVday } from './visual-bridge.js';
+import { targetVday, siteDay, envFromState, smoothVday, builtHeight } from './visual-bridge.js';
+import { pushCameraOut } from './camera-guard.js';
 import { PACKAGES } from './data/packages.js';
 import { SPEEDS } from './data/config.js';
 import { WEATHER } from './data/climate.js';
@@ -1988,6 +1989,17 @@ async function startGame() {
   for (const b of BUILDINGS) vis.set(b.id, b.sched.ex0 - 1);
 
   // 建立 bid → pkg 的映射
+  // 镜头不进楼：镜头离楼太近（进了楼体，或贴着墙、贴着屋面）时，把镜头挪到离所有楼都够远的位置，
+  // 水平方向和注视点不变（沿球面升高，或沿视线后退，取挪动小的那个；见 camera-guard.js）。
+  // 楼是逐层长起来的，只按已经建到的高度挡镜头。惊蛰短章不渲染校园里的楼，所以不挡。
+  const buildingHeightNow = (b) => (echoTrial ? 0 : builtHeight(b, vis.get(b.id)));
+  function keepCameraOutOfBuildings() {
+    const c = cameraRig.controls;
+    const out = pushCameraOut(c.target, core.camera.position, buildingHeightNow);
+    if (!out.moved) return;
+    core.camera.position.set(out.x, out.y, out.z);
+    core.camera.lookAt(c.target);
+  }
   function pkgOf(bid) {
     for (const [id, def] of Object.entries(PACKAGES)) {
       if (def.buildings.includes(bid)) return id;
@@ -2378,6 +2390,7 @@ async function startGame() {
     if (homeVisible) return;
     cameraRig.update(dt);
     camFly.update(dt);
+    if (!camFly.flying) keepCameraOutOfBuildings();   // 镜头飞行途中不拦：飞行路径是直线，拦了会在楼里外跳
     if (endingStarted || echoShown) return;
     if (echoTrial && !modal.visible && echoTrialFinished(state)) {
       echoShown = true;
