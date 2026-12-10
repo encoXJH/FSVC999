@@ -17,6 +17,8 @@ const DT = 1 / 60;
 const VIEW = { right: { x: 1, z: 0 }, forward: { x: 0, z: -1 } };   // 默认机位：画面右方 = +x，画面前方 = -z（往楼那边）
 const HALF_LEN = CRANE_BEAM_LEN / 2, HALF_W = CRANE_BEAM_W / 2, RISE = CRANE_RIG + CRANE_BEAM_H / 2;
 const PAD_FLOOR = CRANE_YARD_FLOOR + CRANE_HOOK_DROP + CRANE_HOOK_GAP;   // 空钩落在料场垫木上的高度
+// 料场里两根钢梁之间的空隙（1 号料位和 2 号料位的中点）：吊钩在这里降到最低也不会吊起、不会被钢梁挡住
+const GAP_X = (LANE_X[0] + LANE_X[1]) / 2;
 const RAISE = new Set(['raiseFromYard', 'raiseFirst', 'raiseOverBeam', 'blockedByBuilding', 'blockedByBeam', 'blockedByYard', 'hookBlocked', 'hookResting', 'onPlacedBeam']);
 
 // 照着面板读数按键的自动驾驶：每一步只看 craneAim 给的屏幕键和 craneHint 给的升降——和真人看面板操作一样
@@ -67,9 +69,9 @@ test('开局：空钩悬在 1 号钢梁上方，提示先降下去吊起', () =>
 
 test('三个动作各管各的：左右、前后、升降互不影响', () => {
   const s = startTowerCrane(0);
-  s.x = 8.5;   // 两根钢梁之间：降到最低也不会吊起
+  s.x = GAP_X;   // 两根钢梁之间：降到最低也不会吊起
   run(s, { right: true }, 1);
-  assert.ok(s.x - 8.5 > CRANE_HOOK_SPEED * 0.85 && s.x - 8.5 <= CRANE_HOOK_SPEED, `按 D 一秒，吊钩右移 ${(s.x - 8.5).toFixed(2)} 米（扣掉起步的加速段）`);
+  assert.ok(s.x - GAP_X > CRANE_HOOK_SPEED * 0.85 && s.x - GAP_X <= CRANE_HOOK_SPEED, `按 D 一秒，吊钩右移 ${(s.x - GAP_X).toFixed(2)} 米（扣掉起步的加速段）`);
   assert.ok(Math.abs(s.z - CRANE_YARD_Z) < 1e-9, `左右不影响前后（z = ${s.z}）`);
   assert.equal(s.h, CRANE_START_HEIGHT, '左右不影响高度');
   const x1 = s.x;
@@ -85,7 +87,7 @@ test('三个动作各管各的：左右、前后、升降互不影响', () => {
 
 test('吊钩有惯性：松开后还会再滑一小段才停；斜着走不比直着快', () => {
   const s = startTowerCrane(0);
-  s.x = 8.5;
+  s.x = GAP_X;
   run(s, { right: true }, 1);
   assert.ok(s.vx > CRANE_HOOK_SPEED * 0.95, '一秒后接近全速');
   const x0 = s.x;
@@ -94,7 +96,7 @@ test('吊钩有惯性：松开后还会再滑一小段才停；斜着走不比�
   const coast = s.x - x0;
   assert.ok(coast > 0.3 && coast < 1, `松手后又滑了 ${coast.toFixed(2)} 米`);
   const d = startTowerCrane(0);
-  d.x = 8.5;
+  d.x = GAP_X;
   run(d, { right: true, forward: true }, 0.6);
   assert.ok(Math.hypot(d.vx, d.vz) <= CRANE_HOOK_SPEED + 1e-9, '斜着走速度不超过全速');
 });
@@ -121,7 +123,7 @@ test('出不了作业范围：平台四周、大臂长度、回转角、高度�
   run(forward, { forward: true, hoistUp: true }, 6);
   within(forward);
   const low = startTowerCrane(0);
-  low.x = 8.5;   // 两根钢梁之间
+  low.x = GAP_X;   // 两根钢梁之间
   run(low, { hoistDown: true }, 4);
   assert.ok(Math.abs(low.h - PAD_FLOOR) < 1e-9, `空钩降到底：停在垫木上方（h = ${low.h}）`);
   within(low);
@@ -134,7 +136,7 @@ test('在料场降下去就吊起；不在钢梁上、不在中间、高度不�
   assert.deepEqual([s.phase, s.carrying, s.used], ['place', 0, [0]]);
   // 不在钢梁上：降到垫木也不会吊起
   const gap = startTowerCrane(0);
-  gap.x = 8.5;
+  gap.x = GAP_X;
   run(gap, { hoistDown: true }, 2);
   assert.deepEqual([gap.phase, gap.carrying], ['pickup', -1]);
   assert.ok(Math.abs(gap.h - PAD_FLOOR) < 1e-9, '吊具停在垫木上方');
@@ -189,11 +191,11 @@ test('钢梁会摆动：吊着的时候突然停住，钢梁甩出去；等一�
   assert.ok(Math.hypot(s.sway.x, s.sway.z) < 0.05, '等 15 秒后稳住');
   assert.ok(Math.hypot(s.sway.vx, s.sway.vz) < CRANE_SLOW, '摆动速度也降下来了');
   // 摆幅有上限
-  const big = carryingSession([], 0, 8.5, CRANE_YARD_Z, TRAVEL_HEIGHT);
+  const big = carryingSession([], 0, GAP_X, CRANE_YARD_Z, TRAVEL_HEIGHT);
   for (let k = 0; k < 8; k++) { run(big, { right: true }, 0.4); run(big, { left: true }, 0.4); }
   assert.ok(Math.hypot(big.sway.x, big.sway.z) <= CRANE_SWAY_MAX + 1e-9, '摆幅不会超过封顶');
   // 风力越大甩得越远
-  const swing = (wind) => { const w = carryingSession([], 0, 8.5, CRANE_YARD_Z, TRAVEL_HEIGHT); w.wind = wind; run(w, { right: true }, 1); let m = 0; for (let i = 0; i < 180; i++) { stepTowerCrane(w, idle, DT); m = Math.max(m, Math.hypot(w.sway.x, w.sway.z)); } return m; };
+  const swing = (wind) => { const w = carryingSession([], 0, GAP_X, CRANE_YARD_Z, TRAVEL_HEIGHT); w.wind = wind; run(w, { right: true }, 1); let m = 0; for (let i = 0; i < 180; i++) { stepTowerCrane(w, idle, DT); m = Math.max(m, Math.hypot(w.sway.x, w.sway.z)); } return m; };
   assert.ok(swing(0.9) > swing(0.2), `暴雨天甩得比晴天远（${swing(0.9).toFixed(2)} > ${swing(0.2).toFixed(2)}）`);
 });
 
@@ -228,8 +230,8 @@ test('5 根全部放稳、没有碰撞：吊装班组得力（A）；限时要�
   assert.equal(craneResult(s), 'A');
   const ratio = s.elapsed / CRANE_TIME_LIMIT;
   console.log(`  照着读数吊完 5 根用了 ${s.elapsed.toFixed(1)} 秒（限时 ${CRANE_TIME_LIMIT} 秒，占 ${(ratio * 100).toFixed(0)}%），每根 ${perBeam.map((t) => t.toFixed(1)).join('、')} 秒`);
-  assert.ok(ratio < 0.6, `完美操作用了 ${s.elapsed.toFixed(1)} 秒，要给真人留余量`);
-  assert.ok(ratio > 0.15, '也不能太轻松');
+  assert.ok(ratio < 0.3, `完美操作用了 ${s.elapsed.toFixed(1)} 秒，要给真人留出 3 倍以上的余量`);
+  assert.ok(ratio > 0.1, '也不能太轻松');
 });
 
 test('没吊完就到时间：改用汽车吊（C）；只吊 2 根也是 C', () => {
@@ -278,7 +280,7 @@ test('吊着的钢梁贴着已装好的梁算碰撞；升到它上方再过不�
 test('当前步骤：回料场、挪到中间、降下去吊起、先升高、送到落点、降到位、等稳住', () => {
   const s = startTowerCrane(0);
   assert.equal(craneHint(s), 'lowerAtYard');
-  s.x = 8.5; s.h = 12;
+  s.x = GAP_X; s.h = 12;
   assert.equal(craneHint(s), 'toYard');
   s.x = LANE_X[0]; s.z = CRANE_YARD_Z + 3; s.h = 6;
   assert.equal(craneHint(s), 'toBeamMiddle');
@@ -329,7 +331,7 @@ test('只看面板读数就能通关：照着 craneAim 和 craneHint 按键，5 
   assert.equal(s.bumps, 0);
   assert.equal(s.result, CRANE_RESULT.clean);
   assert.ok(Math.max(...perBeam) < 12, `每根用时 ${perBeam.map((t) => t.toFixed(1)).join('、')} 秒`);
-  assert.ok(s.elapsed < CRANE_TIME_LIMIT * 0.6, `照着读数用时 ${s.elapsed.toFixed(1)} 秒，要给真人留余量`);
+  assert.ok(s.elapsed < CRANE_TIME_LIMIT * 0.3, `照着读数用时 ${s.elapsed.toFixed(1)} 秒，要给真人留出 3 倍以上的余量`);
 });
 
 test('读数按画面方向：转了视角之后"左"还是画面左边，按键跟着换算', () => {

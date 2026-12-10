@@ -7,7 +7,7 @@
 // 贴图和材质全部用项目里已有的程序化贴图，不引入外部图片。
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { concreteTexture } from '../textures.js';
+import { concreteTexture, soilTexture, netTexture } from '../textures.js';
 import {
   CRANE_JIB, CRANE_HEIGHT, CRANE_BEAMS, CRANE_BEAM_LEN, CRANE_BEAM_H, CRANE_BEAM_W, CRANE_SLOT_X, CRANE_YARD_Z, CRANE_YARD_FLOOR,
   CRANE_ROOF, CRANE_HOOK_DROP, CRANE_HOOK_HALF, CRANE_HOOK_REACH, CRANE_RIG,
@@ -95,22 +95,30 @@ export function createTowerCraneView(scene, center = { x: 0, z: 0 }) {
   scene.add(root);
 
   // ---------- 地面：一片施工场地，上面是一块 0.25 米高的作业平台（规则层的地面高度就是它） ----------
-  const groundTex = concreteTexture().clone();
+  const groundTex = soilTexture().clone();
   groundTex.wrapS = groundTex.wrapT = THREE.RepeatWrapping;
-  groundTex.repeat.set(30, 30);
+  groundTex.repeat.set(26, 26);
   groundTex.needsUpdate = true;
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(90, 48), new THREE.MeshStandardMaterial({ map: groundTex, color: 0xb9b3a6, roughness: 1 }));
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(90, 48), new THREE.MeshStandardMaterial({ map: groundTex, color: 0xc4bba8, roughness: 1 }));
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = 0.05;
   ground.receiveShadow = true;
   root.add(ground);
-  const pad = new THREE.Mesh(new THREE.CylinderGeometry(34, 34, CRANE_YARD_FLOOR, 48), new THREE.MeshStandardMaterial({ map: groundTex, color: 0xc9c3b4, roughness: 1 }));
+  const padTex = concreteTexture().clone();
+  padTex.wrapS = padTex.wrapT = THREE.RepeatWrapping;
+  padTex.repeat.set(18, 18);
+  padTex.needsUpdate = true;
+  const pad = new THREE.Mesh(new THREE.CylinderGeometry(34, 34, CRANE_YARD_FLOOR, 48), new THREE.MeshStandardMaterial({ map: padTex, color: 0xcfccc2, roughness: 0.95 }));
   pad.position.set(12, CRANE_YARD_FLOOR / 2, 4);
   pad.receiveShadow = true;
   root.add(pad);
-  // 料场：棕色垫层，钢梁搁在上面
-  const yardMat = std(C.yard, { emissive: 0x6a4416, emissiveIntensity: 0, roughness: 0.9 });
-  root.add(mesh([box(YARD.x1 - YARD.x0, 0.04, YARD.z1 - YARD.z0, (YARD.x0 + YARD.x1) / 2, CRANE_YARD_FLOOR + 0.02, (YARD.z0 + YARD.z1) / 2)], yardMat, false));
+  // 料场：压实的土场（比周围的混凝土平台颜色深，一眼能认出来），上面两排枕木，钢梁搁在枕木上
+  const yardMat = std(C.yard, { emissive: 0x6a4416, emissiveIntensity: 0, roughness: 0.95 });
+  root.add(mesh([box(YARD.x1 - YARD.x0 + 2, 0.04, YARD.z1 - YARD.z0 + 2, (YARD.x0 + YARD.x1) / 2, CRANE_YARD_FLOOR + 0.015, (YARD.z0 + YARD.z1) / 2)], yardMat, false));
+  const timber = std(0x6b4f33, { roughness: 0.85 });
+  const sleepers = [];
+  for (const dz of [-CRANE_BEAM_LEN / 2 + 1.2, CRANE_BEAM_LEN / 2 - 1.2]) sleepers.push(box(YARD.x1 - YARD.x0 - 0.6, 0.14, 0.5, (YARD.x0 + YARD.x1) / 2, CRANE_YARD_FLOOR + 0.07, CRANE_YARD_Z + dz));
+  root.add(mesh(sleepers, timber, false));
 
   // ---------- 塔身：桁架，从作业平台立到回转平台 ----------
   const mast = mesh(trussSection(MAST_W, SLEW_Y - CRANE_YARD_FLOOR, MAST_W, 10), std(C.crane, { roughness: 0.5, metalness: 0.3 }));
@@ -221,7 +229,30 @@ export function createTowerCraneView(scene, center = { x: 0, z: 0 }) {
   // 规则层的"钢梁不能低于屋面进楼"用的就是这里的平面范围和楼顶高度（BUILDING）。
   const frameParts = [];
   const { x0, x1, z0, z1 } = BUILDING;
-  const concrete = std(0xd2cfc6, { roughness: 0.9 });
+  // 混凝土：带模板缝和裂纹的贴图。楼板、梁、柱合并成一个网格，按 4 米一个贴图单元重复
+  const concreteTex = concreteTexture().clone();
+  concreteTex.wrapS = concreteTex.wrapT = THREE.RepeatWrapping;
+  concreteTex.repeat.set(1 / 4, 1 / 4);
+  concreteTex.needsUpdate = true;
+  const concrete = new THREE.MeshStandardMaterial({ map: concreteTex, color: 0xe4e1d8, roughness: 0.9 });
+  // 安全网：楼的北侧、东侧、西侧各挂一面，从地面挂到屋面以上一层。南侧朝向镜头，不挂，否则会挡住落点和吊钩
+  const netTex = netTexture().clone();
+  netTex.wrapS = netTex.wrapT = THREE.RepeatWrapping;
+  netTex.needsUpdate = true;
+  // 网只挂到屋面：施工中的安全网不会高过当前施工层（原来比屋面高出一大截，看着像网把楼包了起来）
+  const NET_H = CRANE_ROOF;
+  const netFace = (w, x, z, rotY) => {
+    const t = netTex.clone();
+    t.repeat.set(w / 6, NET_H / 6);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, NET_H), new THREE.MeshStandardMaterial({ map: t, transparent: true, opacity: 0.92, side: THREE.DoubleSide, roughness: 1, depthWrite: false }));
+    m.position.set(x, NET_H / 2, z);
+    m.rotation.y = rotY;
+    root.add(m);
+  };
+  netFace(x1 - x0 + 2.4, (x0 + x1) / 2, z0 - 1.2, 0);
+  netFace(z1 - z0 + 2.4, x1 + 1.2, (z0 + z1) / 2, Math.PI / 2);
+  netFace(z1 - z0 + 2.4, x0 - 1.2, (z0 + z1) / 2, Math.PI / 2);
+
   for (const cx of [x0 + 0.4, (x0 + x1) / 2, x1 - 0.4]) for (const cz of [z0 + 0.4, z1 - 0.4]) {
     frameParts.push(box(0.8, CRANE_ROOF - CRANE_YARD_FLOOR, 0.8, cx, (CRANE_ROOF + CRANE_YARD_FLOOR) / 2, cz));
   }
@@ -231,6 +262,13 @@ export function createTowerCraneView(scene, center = { x: 0, z: 0 }) {
     frameParts.push(box(x1 - x0 - 1, 0.3, z1 - z0 - 1, (x0 + x1) / 2, h - 0.15, (z0 + z1) / 2));
   }
   root.add(mesh(frameParts, concrete));
+  // 屋面四周的女儿墙和临边栏杆（施工层的标配）：南侧的栏杆只到齐腰高，不挡住落点
+  const PARAPET = 0.35;   // 女儿墙只到脚踝高：再高会在视觉上把落点围起来
+  root.add(mesh([
+    box(x1 - x0, PARAPET, 0.25, (x0 + x1) / 2, CRANE_ROOF + PARAPET / 2, z0 + 0.125),
+    box(0.25, PARAPET, z1 - z0, x1 - 0.125, CRANE_ROOF + PARAPET / 2, (z0 + z1) / 2),
+    box(0.25, PARAPET, z1 - z0, x0 + 0.125, CRANE_ROOF + PARAPET / 2, (z0 + z1) / 2),
+  ], concrete, false));
 
   const slots = [];
   for (let i = 0; i < CRANE_BEAMS; i++) {

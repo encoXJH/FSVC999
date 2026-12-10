@@ -169,36 +169,35 @@ test('同输入得到同结果；结束后不再推进', () => {
   assert.deepEqual(stepTrussLift(done, idle, 0), { picked: false, placed: false, bumped: false, finished: false });
 });
 
-test('机会次数：没拿到最好的结果可以再试，最多用完 TRUSS_ATTEMPTS 次', () => {
-  assert.equal(TRUSS_ATTEMPTS, 3, '用户要求一局给三次机会');
+test('机会次数：没拿到最好的结果可以再试，最多用完 TRUSS_ATTEMPTS 次（和其它动手玩法一样是 2 次）', () => {
+  assert.equal(TRUSS_ATTEMPTS, 2, '用户要求每个动手类游戏给两次机会（网架吊装原来是 3 次）');
   assert.deepEqual([trussStatus(startTrussLift(0)).attempt, trussStatus(startTrussLift(0)).attempts, trussStatus(startTrussLift(0)).retriesLeft],
-    [1, TRUSS_ATTEMPTS, TRUSS_ATTEMPTS - 1], '开局标注：第 1 次，还剩 2 次');
+    [1, TRUSS_ATTEMPTS, TRUSS_ATTEMPTS - 1], '开局标注：第 1 次，还剩 1 次');
   // 没结束（进行中）时不能重来
   assert.equal(trussCanRetry(startTrussLift(0)), false, '进行中不算');
   assert.equal(trussCanRetry(null), false);
-  // 第 1 次：时间到了没放满（B）→ 还能重来
+  // 第 1 次：时间到了没放满（B）→ 还能重来一次
   const first = startTrussLift(0, 1);
   first.placed = [0];
   for (let i = 0; i < TRUSS_TIME_LIMIT * 60 + 10 && first.phase !== 'done'; i++) stepTrussLift(first, idle, 1 / 60);
   assert.equal(first.result, TRUSS_RESULT.incomplete);
   assert.equal(trussCanRetry(first), true, '没放满，可以再来一次');
   assert.equal(trussStatus(first).retriesLeft, TRUSS_ATTEMPTS - 1);
-  // 第 2 次：放满了但有碰撞（C）→ 还能再来一次
+  // 第 2 次：放满了但有碰撞（C）→ 机会用完，不能再重来
   const second = startTrussLift(0, 2);
   second.phase = 'done'; second.result = TRUSS_RESULT.bumped;
-  assert.equal(trussCanRetry(second), true, '有碰撞，可以再来一次');
-  assert.equal(trussStatus(second).retriesLeft, TRUSS_ATTEMPTS - 2);
-  // 第 3 次：无论什么结果都不能再来（机会用完）
-  const third = startTrussLift(0, 3);
-  third.phase = 'done'; third.result = TRUSS_RESULT.incomplete;
-  assert.equal(trussCanRetry(third), false, '机会已用完');
-  assert.equal(trussStatus(third).retriesLeft, 0);
-  assert.equal(trussStatus(third).attempt, 3, '面板标注这是第 3 次');
+  assert.equal(trussCanRetry(second), false, '机会已用完');
+  assert.equal(trussStatus(second).retriesLeft, 0);
+  assert.equal(trussStatus(second).attempt, 2, '面板标注这是第 2 次');
+  // 第 2 次没放满：同样不能再重来
+  const secondMiss = startTrussLift(0, 2);
+  secondMiss.phase = 'done'; secondMiss.result = TRUSS_RESULT.incomplete;
+  assert.equal(trussCanRetry(secondMiss), false, '机会已用完');
   // 拿到最好的结果（A）：不用再来
   const best = startTrussLift(0, 1);
   best.phase = 'done'; best.result = TRUSS_RESULT.clean;
   assert.equal(trussCanRetry(best), false, '整体提升已经是最好的结果');
-  // 次数超出范围时按边界算，不会标注成第 0 次或第 4 次
+  // 次数超出范围时按边界算，不会标注成第 0 次或第 3 次
   assert.equal(startTrussLift(0, 0).attempt, 1);
   assert.equal(startTrussLift(0, 99).attempt, TRUSS_ATTEMPTS);
   assert.equal(startTrussLift(0.5, 2).wind, 0.5, '重来时当天的风力不变');

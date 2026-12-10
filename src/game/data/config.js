@@ -69,9 +69,11 @@ export const TRUSS_SLOW = 1.2;            // 放稳要求的速度上限（米/�
 export const TRUSS_BUMP = 1.5;            // 离已装好的段这么近（米）且吊得低，就算碰撞
 // 结果换算：全部放稳且没有碰撞 → 整体提升（原选项 A）；有碰撞但放满 → 分块吊装（原选项 C）；否则高空散装（原选项 B）
 export const TRUSS_RESULT = Object.freeze({ clean: 'A', bumped: 'C', incomplete: 'B' });
-// 机会次数：一局吊装最多试这么多次。第一次没拿到最好的结果（整体提升）时可以"再试一次"，
-// 每次重来都从头开始（6 段重新摆好、吊钩回料场、倒计时重置）。机会用完，按最后一次的结果结算。
-export const TRUSS_ATTEMPTS = 3;
+// 机会次数（所有动手玩法通用）：一局最多试这么多次。第一次没通过（没拿到最好的结果）时可以"再试一次"，
+// 每次重来都从头开始（画面和倒计时重置）。机会用完，按最后一次的结果结算；通过了就不再重试。
+// 用户要求：每个动手类游戏给两次机会。网架吊装原来是 3 次，一并统一。
+export const HANDSON_ATTEMPTS = 2;
+export const TRUSS_ATTEMPTS = HANDSON_ATTEMPTS;   // 网架吊装沿用同一个数
 // T24 巡检找茬：90 秒内在工地里找出 6 处隐患，找到的比例换算成原来 E15 的三个选项。
 // 规则在 src/game/inspection.js（纯函数，不读时钟）。
 export const INSPECTION_SECONDS = 90;       // 限时
@@ -122,7 +124,9 @@ export const CRANE_BEAMS = 5;               // 要吊的钢梁数
 export const CRANE_BEAM_LEN = 9;             // 钢梁长度（米）：沿 z 方向，横跨楼的宽度
 export const CRANE_BEAM_H = 0.9;             // 钢梁高度（米）
 export const CRANE_BEAM_W = 0.6;             // 钢梁宽度（米）：沿 x 方向
-export const CRANE_SLOT_X = Object.freeze([11, 14, 17, 20, 23]);   // 5 个落点在楼顶上的 x（z = 0），相邻 3 米
+// 5 个落点在楼顶上的 x（z = 0），相邻 3 米。整体离塔吊 16 米起（原来是 11 米）：原来楼的左沿离塔身只有 7.9 米，
+// 画面上塔吊紧贴着楼、驾驶室被楼挡住。整体右移 5 米后留出 12.9 米的空隙；回转范围反而更小（约 43°，原来 58°）。
+export const CRANE_SLOT_X = Object.freeze([16, 19, 22, 25, 28]);
 export const CRANE_YARD_Z = 11;              // 料场在楼的南侧（默认机位这一侧）11 米处
 export const CRANE_YARD_SHIFT = 4;           // 料位比对应的落点靠近塔身 4 米：每趟都要横移，不能只前后走
 export const CRANE_YARD_HALF = 5.2;          // 料场垫层的半宽（米，沿 z）
@@ -137,7 +141,9 @@ export const CRANE_HOOK_REACH = 1.3;         // 吊具的半长（米，沿 z）
 export const CRANE_HOOK_GAP = 0.1;           // 吊具底 / 钢梁底与下方支撑面之间留的空隙（米）
 export const CRANE_RIG = CRANE_HOOK_DROP + CRANE_BEAM_H / 2;   // 滑轮组中心到钢梁中心的距离（米）：吊着时钢梁顶面贴着吊具底
 export const CRANE_START_HEIGHT = 8;         // 开局吊钩高度（米）：悬在 1 号钢梁上方
-export const CRANE_TIME_LIMIT = 90;          // 限时（秒）。作业面收拢后，照着读数操作的自动驾驶约 28 秒（占 31%）
+export const CRANE_TIME_LIMIT = 150;         // 限时（秒）。照着读数操作的自动驾驶约 27 秒（占 18%）。
+// 原来 90 秒（余量约 3.3 倍）：用户试玩后说"塔吊游戏时间有点赶，多给一点时间"。加到 150 秒，余量约 5.5 倍，
+// 和混凝土浇筑（50 秒对自动驾驶 19 秒）、挖掘机（150 秒对 47 秒）的宽松程度相当；没通过还有一次机会。
 export const CRANE_HOOK_SPEED = 7;           // 吊钩水平移动速度（米/秒）
 export const CRANE_HOOK_ACCEL = 40;          // 吊钩水平移动的加减速（米/秒²）：全速松手后还会滑 0.6 米
 export const CRANE_APPROACH_RADIUS = 2.5;    // 离目标这么近（米）开始自动减速
@@ -158,7 +164,7 @@ export const CRANE_SLOW = 0.9;               // 放稳要求：钢梁摆动速�
 export const CRANE_BUMP = 0.4;               // 钢梁离已装好的梁这么近（米）算碰到（水平余量和高度余量共用）
 export const CRANE_ZOOM_MIN = 16;            // 塔吊期间镜头离支点最近能到几米（平时是 40）：拉近了才看得清吊具和钢梁
 export const CRANE_TROLLEY_MIN = 8;          // 小车离塔身最近能到几米：再近钢梁会碰到塔吊基础
-export const CRANE_JIB = 25;                 // 大臂长度（米）：最远的落点离塔身 23 米，料位最远 22 米
+export const CRANE_JIB = 30;                 // 大臂长度（米）：最远的落点离塔身 28 米，料位最远 27 米
 export const CRANE_HEIGHT = 22;              // 吊钩最高能升到这里（米）。回转平台在 24 米、小车在 25.1 米，
 // 吊钩只能升到小车下方。行进高度（钢梁底越过楼顶和已装好的梁）21.15 米，22 米够用
 // 结果换算：5 根全部放稳且没有碰撞 → 吊装班组得力（原选项 A）；全部放稳但有碰撞 → 加派信号工（B）；没放满 → 改用汽车吊（C）

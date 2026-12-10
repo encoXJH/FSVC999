@@ -1285,7 +1285,9 @@
 .typhoon-prep-result[data-level="none"] { border-left-color: #ef9185; }
 .typhoon-prep-result[data-level="partial"] { border-left-color: #f0a868; }
 .typhoon-prep-next { display: block; width: 100%; margin-top: 10px; padding: 9px 14px; border: 1px solid var(--gold); background: var(--gold); color: #19120a; font: 700 14px var(--serif); cursor: pointer; }
-.typhoon-prep-next[hidden] { display: none; }
+.typhoon-prep-next[hidden], .typhoon-prep-retry[hidden] { display: none; }
+/* 没通过时"再试一次"是主按钮（金色），"就这样结算"是次要按钮 */
+.typhoon-prep-next.secondary { background: none; color: var(--gold); }
 
 /* 网架吊装（T24）：左上角说明 + 倒计时 + 进度 */
 #truss-lift {
@@ -1356,6 +1358,16 @@
 .hands-on-result[data-key="C"] { border-left-color: #ef9185; }
 .hands-on-next { display: block; width: 100%; margin-top: 10px; padding: 9px 14px; border: 1px solid var(--gold); background: var(--gold); color: #19120a; font: 700 14px var(--serif); cursor: pointer; }
 .hands-on-next[hidden] { display: none; }
+/* 机会次数（塔吊、挖掘机、浇筑、抽水）：标题右边标注"第几次、共几次"，最后一次机会标红 */
+.hands-on-attempt { float: right; font: 600 13px/1.4 var(--mono); letter-spacing: 0; color: var(--text-dim); border: 1px solid var(--border); padding: 1px 8px; }
+.hands-on-attempt[hidden] { display: none; }
+.hands-on-attempt.last { color: #ef9185; border-color: rgba(239, 145, 133, .6); }
+/* 结果出来后的两个按钮并排：没通过时"再试一次"是主按钮，"就这样结算"是次要按钮；通过了只显示"继续" */
+.hands-on-actions { display: flex; gap: 8px; }
+.hands-on-actions button { flex: 1; }
+.hands-on-next[hidden], .hands-on-retry[hidden] { display: none; }
+.hands-on-retry { display: block; margin-top: 10px; padding: 9px 14px; border: 1px solid var(--gold); background: var(--gold); color: #19120a; font: 700 14px var(--serif); cursor: pointer; }
+.hands-on-actions.retrying .hands-on-next { background: none; color: var(--gold); }
 /* 塔吊：面板停右上角，对讲记录收起——作业面要占满画面 */
 #tower-crane { left: auto; right: 14px; }
 #game-ui.crane-play #radio-log { display: none; }
@@ -1378,7 +1390,9 @@
 .inspection-result[data-key="C"] { border-left-color: #ef9185; }
 .inspection-result[data-key="B"] { border-left-color: #f0a868; }
 .inspection-next { display: block; width: 100%; margin-top: 10px; padding: 9px 14px; border: 1px solid var(--gold); background: var(--gold); color: #19120a; font: 700 14px var(--serif); cursor: pointer; }
-.inspection-next[hidden] { display: none; }
+.inspection-next[hidden], .inspection-retry[hidden] { display: none; }
+/* 没通过时"再试一次"是主按钮（金色），"就这样结算"是次要按钮 */
+.inspection-next.secondary { background: none; color: var(--gold); }
 
 /* 评委章节（T24）：顶部目标条 + 结算页 */
 #judge-bar {
