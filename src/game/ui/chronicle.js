@@ -1,4 +1,5 @@
 import { ECHO_TEXT } from '../data/echo-trial.js';
+import { SCHOOL } from '../data/campus.js';
 import { NPCS } from '../data/npcs.js';
 
 function loadImage(src) {
@@ -33,10 +34,13 @@ export async function renderChronicleImage(content) {
   content.chronicle.poem.split('\n').forEach((line, i) => ctx.fillText(line, 540, 1030 + i * 68, 900));
   ctx.font = '30px "Noto Serif SC", serif';
   ctx.fillStyle = '#e8e4d8';
-  ctx.fillText(`${content.days} 天 · 评级 ${content.grade}`, 540, 1740);
+  ctx.fillText(`${content.days} 天 · 评级 ${content.grade}`, 540, 1700);
+  ctx.font = '26px "Noto Serif SC", serif';
+  ctx.fillStyle = '#f3c873';
+  ctx.fillText(SCHOOL.name, 540, 1762, 900);
   ctx.font = '24px "Noto Serif SC", serif';
   ctx.fillStyle = 'rgba(232,228,216,.6)';
-  ctx.fillText('999天：一座校园的诞生', 540, 1820);
+  ctx.fillText('999天：一座校园的诞生', 540, 1830);
   return canvas;
 }
 
@@ -80,7 +84,7 @@ export function showChronicleBook(container, content, done, { completeLabel = '�
     body.replaceChildren();
     nav.replaceChildren();
     if (index === 0) {
-      body.appendChild(el('div', 'ending-kicker', '竣工纪念册 · 本局记录'));
+      body.appendChild(el('div', 'ending-kicker', `竣工纪念册 · ${SCHOOL.name} · 本局记录`));
       body.appendChild(el('h1', 'ending-title', book.title));
       body.appendChild(el('div', 'chronicle-cover-meta', `${content.days} 天 · 评级 ${content.grade}`));
     } else if (index === 1) {

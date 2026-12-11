@@ -1,6 +1,7 @@
 // src/game/ui/title.js — 游戏主页与显式的影片入口
 import { ECHO_CHAPTER, ECHO_TEXT } from '../data/echo-trial.js';
 import { FILM_TEXT, START_TEXT, JUDGE_ENTRY_TEXT } from '../data/text.js';
+import { TITLE_TEXT } from '../data/campus.js';
 import { JUDGE_CHAPTER } from '../data/judge-chapter.js';
 import { attachTitleFilm } from './title-film.js';
 import { createChapterPicker } from './title-chapters.js';
@@ -31,7 +32,10 @@ export function showTitle({ hasSave = false, shouldConfirmNew = () => hasSave, s
     tagline.className = 'title-tagline';
     tagline.textContent = START_TEXT.tagline;
 
-    content.append(title, subtitle, tagline);
+    const school = document.createElement('div');
+    school.className = 'title-school';
+    school.textContent = TITLE_TEXT.school;
+    content.append(title, subtitle, school, tagline);
 
     const stone = document.createElement('div');
     stone.className = 'title-stone';

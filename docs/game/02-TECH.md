@@ -60,6 +60,7 @@
 | `src/game/director.js` | 张力值、随机事件调度 | |
 | `src/game/npc.js`, `memory.js` | 好感、记忆、加成 | data/npcs |
 | `src/game/visual-bridge.js` | state 到 dayOf(b)、siteDay、env | layout.js |
+| `src/game/chapters.js` | 游戏章节、原片镜头选段（纯函数） | data/campus、timeline.js |
 | `src/game/camera.js` | `flyTo`、开场和结局镜头 | controls.js、timeline.js |
 | `src/game/picking.js` | 代理盒拾取、悬停提示 | |
 | `src/game/save.js` | localStorage 存档、校石题字、设置 | |
@@ -73,9 +74,10 @@
 | `src/game/ai/director-gen.js` | 动态事件生成 | |
 | `src/game/ai/chronicle.js` | 纪念册和校石题字 | |
 | `src/game/ai/validate.js` | LLM 输出的 schema 和边界校验 | |
-| `src/game/ui/*.js` | hud、packages、metrics、policies、radio、modal、tooltip、ending、settings、debug | |
+| `src/game/ui/*.js` | hud、packages、metrics、policies、radio、modal、tooltip、ending、settings、debug、campus-book、cine | |
 | `src/game/ui/game.css` | 样式变量与布局 | |
 | `src/game/data/*.js` | 数值和文本，从 03、04 文档原样搬运 | |
+| `src/game/data/campus.js` | 校名、校训、校园志、章节与字幕文字（04-STORY 第 9 节） | |
 | `tests/*.test.mjs` | node:test 测试 | |
 | `scripts/balance.mjs` | 机器人平衡测试 | |
 | `scripts/shot.mjs` | playwright-core 截图，供 AI 自检画面 |
@@ -276,11 +278,26 @@ function update(day, t, env) {
 > 当前本地版：防台、寻迹和工地回响暂时收起施工侧栏，不改手动折叠、窄屏选择、输入和模拟。竣工演出可直接进入成果；成果对照用同机位、同光照重绘真实竣工状态和开工前的三维模型。对照采集失败不阻塞评分。完整演出和片尾可照常观看，快速成果也保留静态作品说明、完整片尾文字与纪念册入口。
 
 - **标题画面**：以 `t = 0 → 27` 循环调用 `renderAt(t)`（影片模式的数据），隐藏影片原有的 UI，只叠加标题按钮。
-- **开场倒带**：播放 `renderAt(27.5 → 40)`，其中有 `DAY` 轨从 666 倒带到 1 的效果。计数器文字改为"合同工期 999 天"，结束后无缝切入游戏，同时 siteDay 和所有楼的 vday 置为初始状态。
+- **开场倒带**：播放 `renderAt(27.5 → 40)`，其中有 `DAY` 轨从 666 倒带到 1 的效果。计数器文字改为"合同工期 999 天"，结束后无缝切入游戏，同时 siteDay 和所有楼的 vday 置为初始状态。开场第一行是校名，三行文字在 `data/campus.js`（04-STORY §9.7）。
 - **结局**：
   1. 所有包完工后，siteDay 用 6 秒推到 666。
   2. 播放 `renderAt(100 → 127)`；`#big666` 的数字改成实际天数 N，文字改为"它用了 N 天"；全景溶解照常进行。
   3. 进入纪念册 UI。
+
+### 5.8 影片式画面文字与原片镜头（T25）
+
+> 章节卡、字幕、竖排标语、校园志都只是显示，不改任何数值。原片镜头期间时间暂停、游戏界面收起、游戏自己的音乐让位给原片配乐。
+
+- **`src/game/chapters.js`（纯函数）**
+  - `chapterIndex(state)`：此刻工地处在第几章（0 起）。看正在干的工程包最多的是哪个阶段，并列取靠后的；网架算在主体里。
+  - `chapterAfter(current, state)`：章节只进不退。
+  - `filmSegment(state, chapter)`：原片镜头放哪一段。钢网架、夜班、等待验收三段插曲优先，其余放当前这一章。
+  - `chapterLines(item)`：这一段在原片里的字幕和竖排标语，裁到本段范围内。
+- **`src/game/ui/cine.js`**：`createCineOverlay(root)` → `showChapter`、`hideChapter`、`showCaption`、`showSlogan`、`setCaption`、`setSlogan`、`setHud`、`setQuiet`、`setActive`、`clear`。
+- **`src/game/ui/campus-book.js`**：`createCampusBook({ toolbar, host, getCampus, getStones, onCine, onOpen, onClose })`。
+- **按键**：`G` 校园志，`C` 原片镜头。原片镜头里点一下画面或按任意键退出；按住不放的自动重复、带 Ctrl / Alt / Meta 的组合键和功能键不算。
+- **调试接口**：`window.__game.cineState()`。
+- **文字**：`src/game/data/campus.js`，来源是 04-STORY 第 9 节。
 
 ---
 

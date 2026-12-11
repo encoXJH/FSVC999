@@ -25,6 +25,10 @@ import { showScore } from '../src/game/ui/score.js';
 import { createTrailSceneCard } from '../src/game/ui/trail-scene.js';
 import { ECHO_TEXT } from '../src/game/data/echo-trial.js';
 import { createAlmanac } from '../src/game/ui/almanac.js';
+import { createCampusBook } from '../src/game/ui/campus-book.js';
+import { createCineOverlay } from '../src/game/ui/cine.js';
+import { SCHOOL } from '../src/game/data/campus.js';
+import { CHAPTERS, INTERLUDE_LIST } from '../src/game/chapters.js';
 import { createConsequenceCard } from '../src/game/ui/consequence-card.js';
 import { recordTermAnswer } from '../src/game/term-consequences.js';
 import { termSummary } from '../src/game/term-cards.js';
@@ -1153,4 +1157,89 @@ test('寻迹作答后仍保留现场类别，观察关闭才还原面板', (t) =
   root.querySelector('#trail-scene-mask').querySelector('button').dispatchEvent({ type: 'click' });
   assert.equal(returned, 1);
   assert.equal(observe.visible, false);
+});
+
+test('校园志列出 16 个工程包：校名、校训、总图编号；落成字幕要盖好才写上去', (t) => {
+  const { root } = installDom(t);
+  const toolbar = root.ownerDocument.createElement('div');
+  const host = root.ownerDocument.createElement('div');
+  root.append(toolbar, host);
+  let opened = 0, closed = 0, cine = 0;
+  const book = createCampusBook({
+    toolbar, host,
+    getCampus: () => ({ P05: { done: true, doneDay: 88 } }),
+    getStones: () => [{ text: '楼记得' }],
+    onCine: () => { cine++; }, onOpen: () => { opened++; }, onClose: () => { closed++; },
+  });
+  assert.equal(toolbar.querySelectorAll('button').length, 2);
+  assert.equal(book.bookButton.textContent, '校园志');
+  book.bookButton.click();
+  assert.equal(opened, 1);
+  const box = host.querySelector('#campus-book');
+  assert.ok(box, '校园志打开');
+  const items = box.querySelectorAll('.campus-book-item');
+  assert.equal(items.length, 16);
+  const done = items.find((item) => item.dataset.pkg === 'P05');
+  const pending = items.find((item) => item.dataset.pkg === 'P02');
+  assert.equal(done.classList.contains('done'), true);
+  assert.match(done.textContent, /第 88 天落成/);
+  assert.match(done.textContent, /A-1 主入口/);
+  assert.match(done.textContent, /城门上的校名/);
+  assert.equal(pending.classList.contains('done'), false);
+  assert.match(pending.textContent, /未开工/);
+  assert.match(pending.textContent, /城堡式的教学楼群/);
+  assert.doesNotMatch(pending.textContent, /城堡式建筑群/, '没盖好的楼不提前写落成字幕');
+  assert.equal(box.querySelector('.campus-book-school-name').textContent, SCHOOL.name);
+  assert.equal(box.querySelector('.campus-book-motto').textContent, SCHOOL.motto);
+  assert.match(box.textContent, /已落成 1 \/ 16/);
+  assert.match(box.textContent, /楼记得/);
+  book.toggle();
+  assert.equal(host.querySelector('#campus-book'), null);
+  assert.equal(closed, 1);
+  book.cineButton.click();
+  assert.equal(cine, 1);
+});
+
+test('影片文字：章节卡和插曲卡、字幕、竖排标语分两列；收起后还能再显示', (t) => {
+  const { root } = installDom(t);
+  const overlay = createCineOverlay(root);
+  const layer = root.querySelector('#cine-overlay');
+  const chapter = layer.querySelector('.cine-chapter');
+  const caption = layer.querySelector('.cine-caption');
+  const slogan = layer.querySelector('.cine-slogan');
+  assert.equal(chapter.classList.contains('show'), false);
+
+  overlay.showChapter(CHAPTERS[2]);
+  assert.equal(chapter.classList.contains('show'), true);
+  assert.equal(chapter.querySelector('.no').textContent, 'CHAPTER 03');
+  assert.equal(chapter.querySelector('.zh').textContent, '主体结构');
+  overlay.showChapter(INTERLUDE_LIST.truss);
+  assert.equal(chapter.querySelector('.no').textContent, 'INTERLUDE');
+  assert.equal(chapter.querySelector('.zh').textContent, '钢网架吊装');
+  overlay.hideChapter();
+  assert.equal(chapter.classList.contains('show'), false, '章节卡可以提前收起');
+
+  overlay.showCaption({ zh: '正门 · 城门上的校名', en: 'THE MAIN GATE' });
+  assert.equal(caption.classList.contains('show'), true);
+  assert.equal(caption.querySelector('.zh').textContent, '正门 · 城门上的校名');
+  assert.equal(caption.querySelector('.en').textContent, 'THE MAIN GATE');
+  overlay.showSlogan(SCHOOL.motto);
+  assert.equal(slogan.classList.contains('show'), true);
+  assert.deepEqual(slogan.querySelectorAll('span').map((node) => node.textContent), ['厚德笃行', '励学强技']);
+
+  overlay.setHud({ chapter: CHAPTERS[0], day: 7, date: '2023.03.07', progress: 0.007 });
+  assert.equal(layer.querySelector('.cine-hud-l').querySelector('.no').textContent, '01');
+  assert.equal(layer.querySelector('.cine-hud-r').querySelector('b').textContent, '007');
+
+  overlay.clear();
+  for (const node of [chapter, caption, slogan]) assert.equal(node.classList.contains('show'), false);
+  // 收起之后，同一条字幕还能再显示出来
+  overlay.showCaption({ zh: '正门 · 城门上的校名', en: 'THE MAIN GATE' });
+  assert.equal(caption.classList.contains('show'), true);
+  overlay.clear();
+
+  overlay.setQuiet(true);
+  assert.equal(layer.classList.contains('quiet'), true);
+  overlay.setActive(true);
+  assert.equal(layer.classList.contains('active'), true);
 });

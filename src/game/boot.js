@@ -104,6 +104,10 @@ import { createDebugPanel } from './ui/debug.js';
 import { phaseWu, packageWu } from './effects.js';
 import { missingWorkTrade } from './alloc.js';
 import { COMPACT_PANEL_TEXT, DISPATCH_TEXT, SITE_GUIDANCE, START_TEXT, STEWARD_TEXT } from './data/text.js';
+import { CHAPTERS, chapterIndex, chapterAfter, filmSegment, chapterLines } from './chapters.js';
+import { PLACES, MOMENT_CAPTIONS, CINE_TEXT, CINE_VIEW } from './data/campus.js';
+import { createCampusBook } from './ui/campus-book.js';
+import { createCineOverlay } from './ui/cine.js';
 
 const fill = (template, values) => String(template).replace(/\{(\w+)\}/g, (_, key) => values[key] ?? '');
 const entry = resolveEntry(location.search, performance.getEntriesByType('navigation')[0]?.type);
@@ -601,7 +605,7 @@ async function startGame() {
   tooltip.style.cssText = 'position:fixed;pointer-events:none;background:rgba(8,12,18,.85);color:#f3c873;padding:6px 12px;border-radius:4px;font:14px/1.5 "Noto Serif SC",serif;display:none;z-index:12';
   document.body.appendChild(tooltip);
   const picker = createPicker(core.camera, pickBoxes, (hit) => {
-    if (!hit || taskOpen || prepSession || inspectionSession) { tooltip.style.display = 'none'; return; }
+    if (!hit || taskOpen || prepSession || inspectionSession || cine.active) { tooltip.style.display = 'none'; return; }
     const pkg = hit.pkg ? state.packages[hit.pkg] : null;
     const def = hit.pkg ? PACKAGES[hit.pkg] : null;
     const phase = pkg && def ? def.phases[pkg.phaseIdx] : null;
@@ -671,6 +675,8 @@ async function startGame() {
   });
   document.addEventListener('click', (e) => {
     if (e.target !== canvas || e.button !== 0 || !canvasPointerDown) return;
+    // 刚用鼠标点画面退出原片镜头：这一下只负责回到工地，不算点选楼
+    if (performance.now() - cineExitedAt < 400) return;
     const down = canvasPointerDown;
     canvasPointerDown = null;
     if (down.button !== 0 || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;   // 拖动镜头不算点选
@@ -740,6 +746,8 @@ async function startGame() {
   echoCue.hidden = true;
   gameUi.appendChild(echoCue);
   document.body.appendChild(gameUi);
+  // 影片式的画面文字（章节卡、字幕、竖排标语、原片镜头的底栏）。只显示，不改任何数值。
+  const cineOverlay = createCineOverlay(gameUi);
   // 点击反馈：界面上所有按钮和可点击的元素，按下时缩小变亮，点击时有一圈波纹和一声"嗒"。
   // 监听器装在 document.body 上：事件卡、结局页、评分页这些弹层有的直接挂在 body 下，不在 gameUi 里面。
   const clickFeedback = installClickFeedback(document.body, audio);
@@ -821,11 +829,12 @@ async function startGame() {
   // 界面状态类：样式规则靠这些类决定各提示的位置和显隐。
   // 不用 :has() 选择器——它作用于整个界面根节点，界面里任何一处 DOM 变化都会让浏览器
   // 重新检查整棵树，实测造成 0.8–2.3 秒的卡顿。这里每 0.1 秒同步一次，只在变化时改类名。
-  const uiStateNames = ['st-almanac', 'st-objectives', 'st-overlay', 'st-judge', 'st-guidance', 'st-metrics', 'st-packages', 'st-handson', 'st-todo', 'st-reminder'];
+  const uiStateNames = ['st-almanac', 'st-book', 'st-objectives', 'st-overlay', 'st-judge', 'st-guidance', 'st-metrics', 'st-packages', 'st-handson', 'st-todo', 'st-reminder'];
   const uiState = { current: '' };
   function syncUiState() {
     const flags = {
       'st-almanac': !!document.querySelector('#almanac-mask'),
+      'st-book': !!document.querySelector('#campus-book-mask'),
       'st-objectives': (() => { const n = document.querySelector('#site-objectives'); return !!n && !n.hidden; })(),
       'st-overlay': !!document.querySelector('#modal-card, #consequence-card, #trail-scene-mask, #term-card.trail'),
       'st-judge': !!judgeBar && !judgeBar.el.hidden,
@@ -878,6 +887,19 @@ async function startGame() {
   hud.el.appendChild(document.getElementById('dispatch-concrete'));
 
   const compactPanels = addCompactPanelControls(gameUi, hudMain);
+  // 校园志：这所学校里将来有什么。只读工程包的完工状态，不判定规则。
+  const campusBook = createCampusBook({
+    toolbar: gameUi.querySelector('.compact-panels'),
+    host: gameUi,
+    getCampus: () => Object.fromEntries(Object.keys(PACKAGES).map((id) => {
+      const pkg = state.packages[id];
+      return [id, { done: !!pkg.doneDay, doneDay: pkg.doneDay }];
+    })),
+    getStones: () => readStones(),
+    onCine: () => toggleCine(),
+    onOpen: () => syncUiStateNow(),
+    onClose: () => syncUiStateNow(),
+  });
   const cueTimers = new WeakMap();
   function highlightTutorial(target) {
     if (!target) return;
@@ -1939,6 +1961,7 @@ async function startGame() {
 
   async function openGameHome() {
     if (homeVisible) return;
+    if (cine.active) exitCine();
     homeVisible = true;
     trailApproach = false;
     gameUi.classList.remove('scene-focus');
@@ -2085,6 +2108,7 @@ async function startGame() {
   async function startEnding() {
     if (endingStarted) return;
     endingStarted = true;
+    if (cine.active) exitCine();
     // 先保存可恢复的终点，评分页成功显示后才收掉本局存档。
     const endingSave = saveNow().ok ? serializeState(state) : null;
     picker.dispose();
@@ -2229,6 +2253,197 @@ async function startGame() {
     });
   }
 
+  // ===== 影片式的画面文字和原片镜头 =====
+  // 章节卡、字幕、竖排标语都只是显示，不改任何数值。原片镜头期间时间暂停、界面收起。
+  const film = {
+    // 章节只进不退：工地的主要阶段会随包完工而回摆（多数在干的包从外装变回主体），章节卡不跟着回摆。
+    chapter: chapterIndex(state),
+    // 读档、快进、试玩章节进来时已经在某一章里，不补章节卡；新局从第 1 章的卡开始
+    pendingChapter: resume || chapterTrial || debug || demoMode || echoTrial ? null : CHAPTERS[chapterIndex(state)],
+    pendingCaption: null, pendingSlogan: null, pendingAt: 0,
+    cardItem: null, cardUntil: 0,   // 正在显示的章节卡和它的结束时刻
+    calmSince: -1,                  // 画面从什么时候起没被挡住
+  };
+  const CAPTION_WAIT_MS = 20000;   // 字幕被挡超过这么久（动手玩法一局两三分钟）就不补了；章节卡不设时限
+  const CARD_SECONDS = 3.6;        // 章节卡显示多久
+  const CARD_SETTLE_MS = 700;      // 画面没被挡着这么久才出章节卡：免得刚亮出来就被事件卡盖住
+  const cine = { active: false, t: 0, item: null, lines: null, saved: null, startedAt: 0, track: null, lastShadow: -Infinity };
+  let cineExitedAt = -Infinity;   // 最近一次退出原片镜头的时刻（点画面退出的那一下不算点选楼）
+
+  // 事件卡在场（从事件出现到答完）时影片文字让开：开局第 1 章的章节卡要等开工事件答完才出。
+  function filmQuiet() {
+    return modal.visible || (state.events.active && !deferred()) || handsOnActive() || taskOpen
+      || settingsPanel.visible || homeVisible || echoTrial || campusBook.visible;
+  }
+  // 每 0.1 秒同步一次：被挡住时影片文字让开，解挡后把刚错过的章节卡和字幕补上。
+  function syncFilmText() {
+    if (cine.active) return;
+    const now = performance.now();
+    const quiet = filmQuiet();
+    cineOverlay.setQuiet(quiet);
+    if (film.cardItem && now >= film.cardUntil) film.cardItem = null;
+    if (quiet) {
+      film.calmSince = -1;
+      // 章节卡正亮着就被挡住：收起来，解挡后重新出（它没有时限）
+      if (film.cardItem) {
+        cineOverlay.hideChapter();
+        film.pendingChapter = film.cardItem;
+        film.cardItem = null;
+      }
+      return;
+    }
+    if (film.calmSince < 0) film.calmSince = now;
+    if (film.pendingChapter && now - film.calmSince >= CARD_SETTLE_MS) {
+      cineOverlay.showChapter(film.pendingChapter, CARD_SECONDS);
+      film.cardItem = film.pendingChapter;
+      film.cardUntil = now + CARD_SECONDS * 1000;
+      film.pendingChapter = null;
+    }
+    if (film.pendingCaption && now - film.pendingAt < CAPTION_WAIT_MS) {
+      cineOverlay.showCaption(film.pendingCaption);
+      if (film.pendingSlogan) cineOverlay.showSlogan(film.pendingSlogan);
+    }
+    film.pendingCaption = null;
+    film.pendingSlogan = null;
+  }
+  function requestFilmCaption(item, slogan = null) {
+    if (!item) return;
+    film.pendingCaption = item;
+    film.pendingSlogan = slogan;
+    film.pendingAt = performance.now();
+    syncFilmText();
+  }
+
+  function cineBlocked() {
+    return state.phase !== 'play' || modal.visible || (state.events.active && !deferred()) || handsOnActive() || taskOpen
+      || camFly.flying || homeVisible || endingStarted || echoTrial || consequenceQueue.length > 0
+      || settingsPanel.visible || demoMode || campusBook.visible;
+  }
+  function toggleCine() { if (cine.active) exitCine(); else startCine(); }
+  function startCine() {
+    if (cine.active) return;
+    if (cineBlocked()) { toast.show(CINE_TEXT.unavailable); return; }
+    const item = filmSegment(state, film.chapter);
+    cine.active = true;
+    cine.item = item;
+    cine.t = item.t0;
+    cine.lines = chapterLines(item);
+    cine.saved = {
+      position: core.camera.position.clone(), target: cameraRig.controls.target.clone(), fov: core.camera.fov,
+      speed, revision: manualSpeedRevision,
+    };
+    cine.startedAt = performance.now();
+    changeSpeed(0);
+    cameraRig.controls.enabled = false;
+    cameraRig.pan?.clear();
+    cameraRig.setViewShortcutsEnabled?.(false);   // 相机的 R / T 在镜头期间停用：镜头每一帧都由原片镜头摆，R 不该把机位重置
+    audio.setFilmActive(true);   // 游戏自己的音乐和环境声让位给原片配乐
+    gameUi.classList.add('cine-mode');
+    film.cardItem = null;
+    film.cardUntil = 0;
+    film.calmSince = -1;
+    cineOverlay.setQuiet(false);
+    cineOverlay.clear();
+    cineOverlay.setActive(true);
+    cineOverlay.showChapter(item);
+    tooltip.style.display = 'none';
+    focusMarker.visible = false;
+    canvasPointerDown = null;
+    // 配乐：原片这一章的声音，从这一章的开头播起。浏览器不让出声时静音播放。
+    const track = document.createElement('audio');
+    track.src = CINE_TEXT.soundtrack;
+    track.preload = 'auto';
+    track.volume = Math.max(0, Math.min(1, settings.master * 0.8));
+    track.currentTime = item.t0;
+    track.play().catch(() => { track.muted = true; track.play().catch(() => {}); });
+    cine.track = track;
+    window.addEventListener('keydown', exitCineFromInput, true);
+    window.addEventListener('pointerdown', exitCineFromInput, true);
+  }
+  // 点一下画面或按任意键就回到工地。单独按修饰键和功能键不算；按住不放的自动重复不算；
+  // 带 Ctrl / Alt / Meta 的组合键留给浏览器（刷新、关标签页）；镜头刚开始的 0.25 秒内不算（免得启动的那一下就退出）。
+  const CINE_IGNORED_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Tab', 'ContextMenu']);
+  function exitCineFromInput(event) {
+    if (!cine.active || performance.now() - cine.startedAt < 250) return;
+    if (event.type === 'keydown' && (event.repeat || event.ctrlKey || event.altKey || event.metaKey
+      || CINE_IGNORED_KEYS.has(event.key) || /^F\d+$/.test(event.key))) return;
+    if (event.type === 'pointerdown' && event.button !== 0) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    exitCine();
+  }
+  function exitCine() {
+    if (!cine.active) return;
+    cine.active = false;
+    cineExitedAt = performance.now();
+    window.removeEventListener('keydown', exitCineFromInput, true);
+    window.removeEventListener('pointerdown', exitCineFromInput, true);
+    const track = cine.track;
+    cine.track = null;
+    if (track) { track.pause(); track.removeAttribute('src'); track.load(); }
+    const saved = cine.saved;
+    core.camera.up.set(0, 1, 0);
+    core.camera.position.copy(saved.position);
+    cameraRig.controls.target.copy(saved.target);
+    core.camera.fov = saved.fov;
+    core.camera.updateProjectionMatrix();
+    cameraRig.controls.update();
+    cameraRig.controls.enabled = true;
+    cameraRig.setViewShortcutsEnabled?.(true);
+    shadowDirty = true;
+    gameUi.classList.remove('cine-mode');
+    cineOverlay.setActive(false);
+    cineOverlay.clear();
+    tooltip.style.display = 'none';
+    audio.setFilmActive(false);
+    canvasPointerDown = null;
+    if (manualSpeedRevision === saved.revision) changeSpeed(saved.speed);
+    clock.getDelta();   // 丢弃镜头期间流逝的时间
+  }
+  // 原片镜头的一帧：镜头、光影、字幕都取原片这一章；施工状态用此刻的场地日。
+  function renderCine(dt) {
+    cine.t += dt * CINE_VIEW.rate;
+    if (cine.t >= cine.item.t1) { exitCine(); return; }
+    const now = performance.now();
+    const t = cine.t;
+    const shot = core.sampleShot(t);
+    core.camera.up.set(0, 1, 0);
+    core.camera.position.copy(shot.pos);
+    core.camera.lookAt(shot.tgt);
+    core.camera.fov = shot.fov;
+    core.camera.updateProjectionMatrix();
+    core.camera.updateMatrixWorld();
+    const sd = siteDay(state);
+    const env = { ...window.TL.envAt(t), day: sd, siteDay: sd, t: now / 1000 };
+    env._derived = core.applyEnvironment(env);
+    core.updateScene((b) => vis.get(b.id), now / 1000, { night: env._derived.night, siteDay: sd });
+    core.rain.material.uniforms.uCam.value.copy(core.camera.position);
+    core.rain.visible = env._derived.rainK > 0.01;
+    // 阴影是整座校园的深度图：镜头里每帧重算太重，和主循环一样按间隔重算
+    const updateShadow = now - cine.lastShadow > 250;
+    if (updateShadow) cine.lastShadow = now;
+    // 进场淡入、收尾淡出（黑边不受影响）
+    const k = Math.max(0, Math.min(1, (t - cine.item.t0) / 1.2, (cine.item.t1 - t) / 0.9));
+    const fade = 1 - k * k * (3 - 2 * k);
+    core.renderFrame(env, { usePostProcessing: true, updateShadow, draw: true, pano: 0, fade, endDim: 0 });
+    cineOverlay.setCaption(cine.lines.captions.find((line) => t >= line.t0 && t < line.t1) || null);
+    cineOverlay.setSlogan(cine.lines.slogans.find((line) => t >= line.t0 && t < line.t1)?.text || null);
+    cineOverlay.setHud({ chapter: cine.item, day: state.day, date: dateOf(state.day), progress: state.day / 999 });
+    // 切到别的标签页再回来时配乐会跑在前面：差得多了就拨回来
+    const track = cine.track;
+    if (track && !track.paused && track.readyState >= 1 && Math.abs(track.currentTime - t) > 0.6) track.currentTime = t;
+  }
+
+  // G 校园志、C 原片镜头。焦点停在按钮上时也生效（只避开输入框）；动手玩法期间不抢按键。
+  window.addEventListener('keydown', (e) => {
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || echoTrial || homeVisible || endingStarted || handsOnActive()
+      || settingsPanel.visible || demoMode || cine.active) return;
+    if (e.target.closest?.('input,textarea,select,[contenteditable="true"]')) return;
+    const key = e.key.toLowerCase();
+    if (key === 'g') campusBook.toggle();
+    else if (key === 'c') toggleCine();
+  });
+
   // 调试接口
   window.__game = {
     state,
@@ -2307,6 +2522,13 @@ async function startGame() {
       return { frames: state.timelapse?.frames?.length || 0, marks: state.timelapse?.marks || [], duration: timelapseDuration(state), playing: !!timelapseAbort };
     },
     skipTimelapse() { if (timelapseAbort) timelapseAbort(); },
+    // 原片镜头（调试和自动化测试用）：读当前状态
+    cineState() {
+      return {
+        active: cine.active, t: cine.t, day: state.day, playing: !!cine.track && !cine.track.paused,
+        chapter: cine.item?.no || null, film: cine.item?.film || null, zh: cine.item?.zh || null, kind: cine.item?.tag ? 'interlude' : 'chapter',
+      };
+    },
     // 评委章节：读当前得分（调试和自动化测试用）
     judgeState() {
       if (!judgeChapter) return null;
@@ -2435,6 +2657,7 @@ async function startGame() {
   function frameBody() {
     const dt = Math.min(clock.getDelta(), 0.1);
     if (homeVisible) return;
+    if (cine.active) { renderCine(dt); return; }
     cameraRig.update(dt);
     camFly.update(dt);
     if (!camFly.flying) keepCameraOutOfBuildings();   // 镜头飞行途中不拦：飞行路径是直线，拦了会在楼里外跳
@@ -2606,10 +2829,19 @@ async function startGame() {
               focusPackage(output.pkg, 190);
               toast.show(`${PACKAGES[output.pkg].name}完工`);
             }
+            // 落成的那一刻：画面左下角出字幕，工友在对讲里说一句这座楼以后是干什么的
+            const place = PLACES[output.pkg];
+            requestFilmCaption(place?.caption);
+            if (place?.line) radio.addLine(place.line.speaker, place.line.text, { typewriter: true });
           } else if (output.type === 'milestone') {
             audio.play('sfx_milestone.mp3');
             if (output.id === 'M4') recordMark(state, 'done');
-          } else if (output.type === 'typhoon') recordMark(state, 'typhoon');
+            const moment = MOMENT_CAPTIONS[output.id];
+            if (moment) requestFilmCaption(moment, moment.slogan);
+          } else if (output.type === 'typhoon') {
+            recordMark(state, 'typhoon');
+            requestFilmCaption(MOMENT_CAPTIONS.typhoon[output.level] || MOMENT_CAPTIONS.typhoon.none);
+          }
           // 资金状态变了（透支、银行收紧、材料断供，或者缓过来了）：李工在对讲里说明情况（文字在 data/finance-text.js）
           else if (output.type === 'finance') {
             const line = output.to === 'tight' ? FINANCE_TIGHT : FINANCE_CUTOFF;
@@ -2671,6 +2903,13 @@ async function startGame() {
     // 更新每栋楼的虚拟日（平滑）
     const env = envFromState(state, performance.now() / 1000);
     const sd = env.day;
+    // 工地进入新的一章：出这一章的章节卡（只进不退）
+    const chapterNow = chapterAfter(film.chapter, state);
+    if (chapterNow > film.chapter) {
+      film.chapter = chapterNow;
+      film.pendingChapter = CHAPTERS[chapterNow];
+      syncFilmText();
+    }
     for (const b of renderBuildings) {
       const pkg = bidToPkg.get(b.id);
       const target = pkg ? targetVday(b, state.packages[pkg], PACKAGES[pkg]) : (state.packages.P01?.doneDay ? 666 : b.sched.ex0 - 1);
@@ -2754,6 +2993,7 @@ async function startGame() {
       objectives?.update(modal.visible || (!!state.events.active && !deferred()) || settingsPanel.visible);
       syncHudTopHeight();
       syncUiState();
+      syncFilmText();
       judgeBar?.update();
       debugPanel?.update(fps, assignments);
       if (roster.visible) roster.update();

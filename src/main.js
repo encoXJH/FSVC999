@@ -510,7 +510,7 @@ const MODEL_TIME = 15;
 const core = {
   renderer, scene, camera, composer, U, sun, hemi, siteLights, gradePass, bloom,
   get constr() { return constr; }, get trees() { return trees; }, get rain() { return rain; },
-  renderAt, setupControls, init, initSurroundings, resize,
+  renderAt, setupControls, init, initSurroundings, resize, sampleShot,
   applyEnvironment, updateScene, renderFrame, warmConstructionShaders,
   setTrees: (t) => { trees = t; },
   ready: () => ready, viewerReady: () => viewerReady,

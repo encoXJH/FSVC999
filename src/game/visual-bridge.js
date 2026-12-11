@@ -74,10 +74,15 @@ export function siteDay(state) {
   return 500 + 130 * O;
 }
 
+// 夜景日：开了夜班连续施工，每 4 天有一个夜景日
+export function isNightShift(state) {
+  return state.policies.shift === 'night' && state.day % 4 === 0;
+}
+
 // 环境参数（天气 → 画面）
 export function envFromState(state, realT) {
   const w = WEATHER[state.weather.today.type] || WEATHER.sunny;
-  const night = state.policies.shift === 'night' && (state.day % 4 === 0) ? 1 : 0;
+  const night = isNightShift(state) ? 1 : 0;
   const tod = night ? 21.0 : 10.0;
   return {
     day: siteDay(state),

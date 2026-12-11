@@ -1,10 +1,20 @@
 // src/game/intro.js — 成品校园到第 1 天的短开场（任意键跳过）
+import { INTRO_TEXT as T, SCHOOL } from './data/campus.js';
+
 export function playIntro(core) {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.id = 'intro-overlay';
     overlay.style.cssText = 'position:fixed;left:50%;bottom:16%;transform:translateX(-50%);z-index:70;color:#f3c873;font:22px var(--serif);text-shadow:0 2px 10px #000;text-align:center;pointer-events:none;';
-    overlay.innerHTML = '<div>合同工期 999 天</div><div style="font-size:16px;color:#eee;margin-top:10px">2023 年 3 月 1 日，这里还什么都没有</div>';
+    const school = document.createElement('div');
+    school.textContent = SCHOOL.line;
+    school.style.cssText = 'font-size:14px;letter-spacing:.3em;color:#e8e4d8;margin-bottom:12px';
+    const line = document.createElement('div');
+    line.textContent = T.contract;
+    const sub = document.createElement('div');
+    sub.textContent = T.empty;
+    sub.style.cssText = 'font-size:16px;color:#eee;margin-top:10px';
+    overlay.append(school, line, sub);
     document.body.appendChild(overlay);
     const fade = document.createElement('div');
     fade.style.cssText = 'position:fixed;inset:0;z-index:65;background:#000;opacity:0;pointer-events:none;';
@@ -43,11 +53,11 @@ export function playIntro(core) {
         window.renderAt(40, true, false, true);
       }
       counter.style.opacity = 0;
-      if (elapsed < 1.2) overlay.firstElementChild.textContent = '合同工期 999 天';
+      if (elapsed < 1.2) line.textContent = T.contract;
       else if (elapsed < 2.4) {
         const n = Math.max(1, Math.round(999 - ((elapsed - 1.2) / 1.2) * 998));
-        overlay.firstElementChild.textContent = `回到起点 · ${n} 天`;
-      } else overlay.firstElementChild.textContent = '第 1 天';
+        line.textContent = T.rewind.replace('{n}', n);
+      } else line.textContent = T.dayOne;
       const opacity = elapsed < 1.2 ? 0 : elapsed < 2.4 ? (elapsed - 1.2) / 1.2 : Math.max(0, 1 - (elapsed - 2.4) / 1.8);
       fade.style.opacity = String(Math.min(1, opacity));
       if (elapsed >= 4.2) { done(); return; }

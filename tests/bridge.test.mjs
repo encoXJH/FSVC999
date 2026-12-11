@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createState } from '../src/game/state.js';
-import { targetVday, siteDay, stagger, smoothVday } from '../src/game/visual-bridge.js';
+import { targetVday, siteDay, stagger, smoothVday, envFromState, isNightShift } from '../src/game/visual-bridge.js';
 import { PACKAGES } from '../src/game/data/packages.js';
 import { BUILDINGS } from '../src/layout.js';
 
@@ -89,4 +89,16 @@ test('gym truss phase uses truss schedule', () => {
   const pkg = { phaseIdx: 3, prog: 30, wait: 0, startDay: 10, doneDay: null };  // TR 阶段，50% 进度
   const v = targetVday(gym, pkg, def);
   assert.ok(v >= gym.truss.d0 && v <= gym.truss.d1, `gym TR vday ${v} in truss range`);
+});
+
+test('夜班：每 4 天一个夜景日，画面参数跟着它走', () => {
+  const state = createState(1);
+  state.policies.shift = 'night';
+  for (const day of [4, 8, 12]) { state.day = day; assert.equal(isNightShift(state), true); }
+  for (const day of [1, 5, 6, 7]) { state.day = day; assert.equal(isNightShift(state), false); }
+  state.day = 8;
+  assert.equal(envFromState(state, 0).night, 1);
+  state.policies.shift = 'normal';
+  assert.equal(isNightShift(state), false);
+  assert.equal(envFromState(state, 0).night, 0);
 });
