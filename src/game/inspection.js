@@ -19,6 +19,11 @@ export function findHazard(session, id) {
   return true;
 }
 
+// 规定时间内做完了没有：隐患全部找到
+export function inspectionCompleted(session) {
+  return !!session && session.targets.length > 0 && session.found.length >= session.targets.length;
+}
+
 export function isFound(session, id) {
   return !!session && session.found.includes(String(id));
 }

@@ -273,6 +273,11 @@ function finish(session, events) {
   events.finished = true;
 }
 
+// 规定时间内做完了没有：5 根钢梁全部放稳（有没有碰撞不影响）
+export function craneCompleted(session) {
+  return !!session && session.placed.length >= CRANE_BEAMS;
+}
+
 // 现在该做什么（给界面显示当前步骤用）：只读状态。
 export function craneHint(session) {
   if (session.phase === 'done') return null;

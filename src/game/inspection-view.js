@@ -105,6 +105,7 @@ export function createInspectionView(scene) {
       t.body.material.emissive.setHex(0x0f3a1c);
       t.ring.material.color.setHex(FOUND);
       t.poleMat.color.setHex(FOUND);
+      t.proxy.userData.done = true;   // 找到了：它的点击盒不再拦截后面的隐患
     },
     center() {
       const box = new THREE.Box3();
@@ -121,7 +122,8 @@ export function createInspectionView(scene) {
       ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, 1 - ((clientY - rect.top) / rect.height) * 2);
       root.updateMatrixWorld(true);
       raycaster.setFromCamera(ndc, camera);
-      const hit = raycaster.intersectObjects(targets.map((t) => t.proxy), false)[0];
+      // 第一个还没找到的隐患：已经找到的不拦截点击，否则它后面的隐患会被永远挡住
+      const hit = raycaster.intersectObjects(targets.map((t) => t.proxy), false).find((h) => !h.object.userData.done);
       return hit ? { id: hit.object.userData.id, kind: hit.object.userData.kind } : null;
     },
     anchorOf(id) {

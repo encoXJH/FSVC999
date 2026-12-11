@@ -44,11 +44,10 @@ export const TRUSS_LIFT_TEXT = Object.freeze({
   // 机会次数：面板上一直标注"第几次、还剩几次"
   attempt: '第 {n} / {total} 次',
   attemptLast: '第 {n} / {total} 次 · 这是最后一次机会',
-  retryHint: '没拿到最好的结果可以再试一次（共 {total} 次机会）',
-  // 结果出来后：还能重来时给"再试一次"，并说明上一次差在哪
+  retryHint: '限时内 6 段没放满可以再试一次（共 {total} 次机会）',
+  // 结果出来后：限时内没放满才给"再试一次"，并说明上一次差在哪
   retry: '再试一次（还剩 {left} 次）',
   retryWhy: Object.freeze({
     B: '上次时间到了，只放稳 {placed} / {total} 段。再来一次：吊起后先升到 3 米以上再平移，能少走弯路。',
-    C: '上次 6 段都放稳了，但碰了 {bumps} 次。再来一次：经过已装好的段之前先升到 3 米以上，一次不碰就是整体提升。',
   }),
 });

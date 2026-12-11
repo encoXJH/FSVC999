@@ -82,6 +82,11 @@ function finish(session, events) {
   events.finished = true;
 }
 
+// 规定时间内做完了没有：所有积水都抽到了安全线以下
+export function pumpCompleted(session) {
+  return !!session && safeCount(session) >= PUMP_SPOTS;
+}
+
 // 已抽到安全线以下的处数
 export function safeCount(session) {
   return session.levels.filter((l) => l <= PUMP_SAFE_LEVEL).length;

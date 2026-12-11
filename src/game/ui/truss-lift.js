@@ -138,7 +138,7 @@ export function createTrussLiftPanel(root, { onFinish, onRetry } = {}) {
       result.textContent = T.result[key] || '';
       result.dataset.key = key;
       result.hidden = false;
-      // 还能重来：给"再试一次"（主按钮），"继续"保留给想直接结算的玩家
+      // 限时内没放满（还能重来）：给"再试一次"（主按钮），"继续"保留给想直接结算的玩家
       const canRetry = trussCanRetry(session);
       retry.textContent = fill(T.retry, { left: trussStatus(session).retriesLeft });
       retry.hidden = !canRetry;

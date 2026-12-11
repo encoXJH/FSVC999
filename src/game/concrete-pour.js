@@ -118,6 +118,11 @@ function finish(session, events) {
   events.finished = true;
 }
 
+// 规定时间内做完了没有：每一格都浇到了下限（有没有溢出不影响）
+export function pourCompleted(session) {
+  return !!session && session.cells.length > 0 && session.cells.every((c) => c >= POUR_MIN);
+}
+
 // 这一格是否合格：浇到下限和上限之间（含两端）
 export function cellOk(fill) {
   return fill >= POUR_MIN && fill <= POUR_MAX;

@@ -69,8 +69,9 @@ export const TRUSS_SLOW = 1.2;            // 放稳要求的速度上限（米/�
 export const TRUSS_BUMP = 1.5;            // 离已装好的段这么近（米）且吊得低，就算碰撞
 // 结果换算：全部放稳且没有碰撞 → 整体提升（原选项 A）；有碰撞但放满 → 分块吊装（原选项 C）；否则高空散装（原选项 B）
 export const TRUSS_RESULT = Object.freeze({ clean: 'A', bumped: 'C', incomplete: 'B' });
-// 机会次数（所有动手玩法通用）：一局最多试这么多次。第一次没通过（没拿到最好的结果）时可以"再试一次"，
-// 每次重来都从头开始（画面和倒计时重置）。机会用完，按最后一次的结果结算；通过了就不再重试。
+// 机会次数（所有动手玩法通用）：一局最多试这么多次。只有规定时间内没完成时可以"再试一次"，
+// 每次重来都从头开始（画面和倒计时重置）。机会用完，按最后一次的结果结算；
+// 限时内已经做完（哪怕有碰撞、有溢出、只找到一部分）就不再重试。
 // 用户要求：每个动手类游戏给两次机会。网架吊装原来是 3 次，一并统一。
 export const HANDSON_ATTEMPTS = 2;
 export const TRUSS_ATTEMPTS = HANDSON_ATTEMPTS;   // 网架吊装沿用同一个数
@@ -143,7 +144,7 @@ export const CRANE_RIG = CRANE_HOOK_DROP + CRANE_BEAM_H / 2;   // 滑轮组中�
 export const CRANE_START_HEIGHT = 8;         // 开局吊钩高度（米）：悬在 1 号钢梁上方
 export const CRANE_TIME_LIMIT = 150;         // 限时（秒）。照着读数操作的自动驾驶约 27 秒（占 18%）。
 // 原来 90 秒（余量约 3.3 倍）：用户试玩后说"塔吊游戏时间有点赶，多给一点时间"。加到 150 秒，余量约 5.5 倍，
-// 和混凝土浇筑（50 秒对自动驾驶 19 秒）、挖掘机（150 秒对 47 秒）的宽松程度相当；没通过还有一次机会。
+// 和混凝土浇筑（50 秒对自动驾驶 19 秒）、挖掘机（150 秒对 47 秒）的宽松程度相当；没吊完还有一次机会。
 export const CRANE_HOOK_SPEED = 7;           // 吊钩水平移动速度（米/秒）
 export const CRANE_HOOK_ACCEL = 40;          // 吊钩水平移动的加减速（米/秒²）：全速松手后还会滑 0.6 米
 export const CRANE_APPROACH_RADIUS = 2.5;    // 离目标这么近（米）开始自动减速

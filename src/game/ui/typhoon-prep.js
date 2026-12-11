@@ -13,7 +13,7 @@ function el(tag, className, text) {
   return node;
 }
 
-// attempts：可选，读机会次数的函数 attempts(结果档位) → 读数（attempts.js 的 attemptStatus）；onRetry：点"再试一次"
+// attempts：可选，读机会次数的函数 attempts() → 读数（attempts.js 的 attemptStatus）；onRetry：点"再试一次"
 export function createTyphoonPrepPanel(root, { onFinish, onRetry = null, attempts = null } = {}) {
   const panel = el('div', 'typhoon-prep');
   panel.id = 'typhoon-prep';
@@ -41,9 +41,9 @@ export function createTyphoonPrepPanel(root, { onFinish, onRetry = null, attempt
   next.addEventListener('click', () => { const level = prepLevel(session); hide(); onFinish?.(level); });
   let canRetry = false;
   retry.addEventListener('click', () => { if (session && canRetry) onRetry?.(); });
-  function renderAttempt(level = null) {
+  function renderAttempt() {
     if (!attempts) { attempt.hidden = true; return; }
-    const st = attempts(level);
+    const st = attempts();
     attempt.hidden = false;
     attempt.textContent = fill(st.attempt >= st.attempts ? HANDSON_TEXT.attemptLast : HANDSON_TEXT.attempt, { n: st.attempt, total: st.attempts });
     attempt.classList.toggle('last', st.attempt >= st.attempts);
@@ -101,10 +101,10 @@ export function createTyphoonPrepPanel(root, { onFinish, onRetry = null, attempt
       result.textContent = T.result[level];
       result.dataset.level = level;
       result.hidden = false;
-      // 没通过（还能重来）才显示"再试一次"；通过了或机会用完只显示"继续"
-      const st = attempts ? attempts(level) : null;
+      // 只有限时内没做完（还能重来）才显示"再试一次"；做完了或机会用完只显示"继续"
+      const st = attempts ? attempts() : null;
       canRetry = !!st?.canRetry;
-      renderAttempt(level);
+      renderAttempt();
       retry.textContent = fill(HANDSON_TEXT.retry, { left: st?.left ?? 0 });
       retry.hidden = !canRetry;
       next.textContent = canRetry ? HANDSON_TEXT.settle : '继续';

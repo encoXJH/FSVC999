@@ -39,20 +39,20 @@ import { createDispatchReminder } from './ui/dispatch-reminder.js';
 import { createDispatchPanel } from './ui/dispatch.js';
 import { createTyphoonPrepView, scanTyphoonTargets } from './typhoon-prep-view.js';
 import { createTyphoonPrepPanel } from './ui/typhoon-prep.js';
-import { startTyphoonPrep, handleTarget, prepLevel } from './typhoon-prep.js';
+import { startTyphoonPrep, handleTarget, prepLevel, prepCompleted } from './typhoon-prep.js';
 import { TYPHOON_PREP_TEXT } from './data/typhoon-prep-text.js';
 import { createTrussLiftView } from './truss-lift-view.js';
 import { createTrussLiftPanel } from './ui/truss-lift.js';
-import { startTrussLift, stepTrussLift, trussStatus, slotOf } from './truss-lift.js';
+import { startTrussLift, stepTrussLift, trussStatus, slotOf, trussCompleted } from './truss-lift.js';
 import { TRUSS_LIFT_TEXT } from './data/truss-lift-text.js';
 import { createConcretePourView } from './concrete-pour-view.js';
 import { createTowerCraneView } from './tower-crane-view.js';
 import { createExcavatorView } from './excavator-view.js';
 import { createPitPumpView } from './pit-pump-view.js';
-import { startConcretePour, stepConcretePour, pourHint, pourStatus, cellOk, cellAt } from './concrete-pour.js';
-import { startPitPump, stepPitPump, pumpHint, pumpStatus } from './pit-pump.js';
-import { startTowerCrane, stepTowerCrane, craneHint, craneStatus, craneAim, craneKeysForView } from './tower-crane.js';
-import { startExcavator, stepExcavator, excavatorHint, excavatorStatus } from './excavator.js';
+import { startConcretePour, stepConcretePour, pourHint, pourStatus, cellOk, cellAt, pourCompleted } from './concrete-pour.js';
+import { startPitPump, stepPitPump, pumpHint, pumpStatus, pumpCompleted } from './pit-pump.js';
+import { startTowerCrane, stepTowerCrane, craneHint, craneStatus, craneAim, craneKeysForView, craneCompleted } from './tower-crane.js';
+import { startExcavator, stepExcavator, excavatorHint, excavatorStatus, excavatorCompleted } from './excavator.js';
 import { createHandsOnPanel } from './ui/hands-on.js';
 import { startAttempts, finishAttempt, nextAttempt, attemptStatus } from './attempts.js';
 import { installClickFeedback } from './ui/click-feedback.js';
@@ -60,7 +60,7 @@ import { POUR_TEXT, PUMP_TEXT, CRANE_TEXT, EXC_TEXT } from './data/hands-on-text
 import { POUR_MIN, POUR_MAX, POUR_MAX_FILL, POUR_COLD_SECONDS, PUMP_TIME_LIMIT, PUMP_SAFE_LEVEL, POUR_SITE, PUMP_SITE, CRANE_SLOW, CRANE_TIME_LIMIT, CRANE_ZOOM_MIN, EXC_TIME_LIMIT } from './data/config.js';
 import { createInspectionView } from './inspection-view.js';
 import { createInspectionPanel } from './ui/inspection.js';
-import { startInspection, findHazard, inspectionResult } from './inspection.js';
+import { startInspection, findHazard, inspectionResult, inspectionCompleted } from './inspection.js';
 import { INSPECTION_TEXT } from './data/inspection-text.js';
 import { INSPECTION_SECONDS } from './data/config.js';
 import { JUDGE_CHAPTER } from './data/judge-chapter.js';
@@ -621,6 +621,32 @@ async function startGame() {
   // 镜头飞行与工地即时反馈；光圈只表达指挥目标，不改变施工数值。
   // 光圈在加载阶段就建好了（见 createFocusMarker），这里直接复用。
   const camFly = createCameraRig(core.camera, cameraRig.controls || cameraRig);
+  // 动手玩法的镜头：塔吊、挖掘机、浇筑、抽水、接线题和网架吊装的作业面是临时摆出来的，
+  // 玩法结束后道具收起，镜头要回到玩法开始前的位置，否则玩家对着一片空地。
+  // 重来（再试一次）不重新记：回到的始终是第一次开始前的视角。
+  // cancelable：回响镜头这样会持续一阵的场景。期间镜头要是被别处接管（点楼、对讲里让镜头带路、
+  // 定位工程包），就不再飞回——玩家此刻看的是别的地方。
+  const handsOnView = { saved: null, cancelable: false };
+  function rememberView(cancelable = false) {
+    const dest = camFly.destination;   // 镜头正在飞：记它要去的位置，而不是半路上的位置（属性，不是函数）
+    handsOnView.saved = dest
+      ? { position: dest.position.clone(), target: dest.target.clone() }
+      : { position: core.camera.position.clone(), target: cameraRig.controls.target.clone() };
+    handsOnView.cancelable = cancelable;
+  }
+  function cancelViewReturn() {
+    if (handsOnView.cancelable) handsOnView.saved = null;
+  }
+  function flyBack(onArrive = null) {
+    const view = handsOnView.saved;
+    handsOnView.saved = null;
+    handsOnView.cancelable = false;
+    if (!view) { onArrive?.(); return; }
+    shadowDirty = true;   // 道具收起来了：地上的影子要跟着重算
+    if (view.position.distanceTo(core.camera.position) < 1 && view.target.distanceTo(cameraRig.controls.target) < 1) { onArrive?.(); return; }
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    camFly.flyToView(view, reduced ? 0.14 : 0.9, onArrive);
+  }
   const { focusMarker, markerRing, markerMat } = marker;
   let markerStart = 0, markerScale = 1;
   const commandBadge = document.createElement('div');
@@ -629,6 +655,7 @@ async function startGame() {
   function focusPackage(pkgId, radius = 160) {
     const def = PACKAGES[pkgId];
     if (!def) return;
+    cancelViewReturn();
     const b = def.buildings.map((id) => BUILDINGS.find((item) => item.id === id)).find(Boolean);
     const center = b ? new THREE.Vector3(b.parts[0].cx, Math.min(18, b.height * 0.45), b.parts[0].cz) : new THREE.Vector3(0, 8, 80);
     camFly.flyTo(center, b ? radius : radius * 2.2);
@@ -686,10 +713,10 @@ async function startGame() {
       if (hit && findHazard(inspectionSession, hit.id)) {
         inspectionView.markFound(hit.id);
         inspectionPanel.found(hit.kind);
-        audio.play('sfx_type.mp3', 'sfx', 1);
+        audio.play('sfx_radio_click.mp3', 'sfx', 0.9);   // 点中一处隐患：一声"嗒"
         // 6 处全部找到就出结果，不让玩家干等倒计时走完
-        if (inspectionSession.found.length >= inspectionSession.targets.length) { finishAttempt(inspectionAttempts, inspectionResult(inspectionSession)); inspectionPanel.finish(); }
-      }
+        if (inspectionCompleted(inspectionSession)) { finishAttempt(inspectionAttempts, inspectionResult(inspectionSession), true); inspectionPanel.finish(); }
+      } else audio.play('sfx_type.mp3', 'sfx', 0.35);   // 点空了：轻轻一声，让点击有回应
       return;
     }
     // 台风抢险进行中：点塔吊、工棚、集合点
@@ -698,25 +725,30 @@ async function startGame() {
       if (hit && handleTarget(prepSession, hit.id)) {
         prepView.markDone(hit.id);
         prepPanel.handled();
+        audio.play('sfx_radio_click.mp3', 'sfx', 0.9);   // 点中一样：一声"嗒"
         // 三样都点完就出结果，不让玩家干等倒计时走完
-        if (prepSession.done.length >= prepSession.targets.length) { finishAttempt(prepAttempts, prepLevel(prepSession)); prepPanel.finish(); }
-      }
+        if (prepCompleted(prepSession)) { finishAttempt(prepAttempts, prepLevel(prepSession), true); prepPanel.finish(); }
+      } else audio.play('sfx_type.mp3', 'sfx', 0.35);   // 点空了：轻轻一声
       return;
     }
     // 接线题进行中：点三维配电箱上的器材或端子，与点面板按钮等效。
     if (taskOpen) {
-      termCard.pickInScene(echoView.pick(e.clientX, e.clientY, canvas.getBoundingClientRect(), core.camera));
+      // 点中配电箱上的器材或端子：一声"嗒"；没点中、或手里没拿器材点端子：轻轻一声
+      if (termCard.pickInScene(echoView.pick(e.clientX, e.clientY, canvas.getBoundingClientRect(), core.camera))) audio.play('sfx_radio_click.mp3', 'sfx', 0.9);
+      else audio.play('sfx_type.mp3', 'sfx', 0.35);   // 没点中器材或端子：轻轻一声
       return;
     }
     if (echoTrial) return;
     if (homeVisible || endingStarted || (state.events.active && !deferred()) || modal.visible || camFly.flying) return;
-    if (inspectTrailAt(e.clientX, e.clientY)) return;
+    if (inspectTrailAt(e.clientX, e.clientY)) { audio.play('sfx_radio_click.mp3', 'sfx', 0.9); return; }   // 点中寻迹标记：一声"嗒"
     const hit = picker.lastHit;
-    if (!hit || !hit.pkg) return;
+    if (!hit || !hit.pkg) { audio.play('sfx_type.mp3', 'sfx', 0.35); return; }   // 点空：轻轻一声
     const b = BUILDINGS.find((x) => x.id === hit.bid);
     if (!b) return;
     const center = new THREE.Vector3(b.parts[0].cx, 10, b.parts[0].cz);
+    cancelViewReturn();
     camFly.flyTo(center, 150);
+    audio.play('sfx_radio_click.mp3', 'sfx', 0.9);   // 点中一栋楼：一声"嗒"
     // 工地调度（T24）：点楼打开指派面板
     dispatchPanel.open(hit.pkg);
   });
@@ -992,6 +1024,7 @@ async function startGame() {
   function claimHandsOnKey(e) {
     blurFieldFocus();
     e.preventDefault();
+    if (!e.repeat) audio.play('sfx_radio_click.mp3', 'sfx', 0.5);   // 按下按键：一声"嗒"（和界面点击同一个音，轻一点；按住不放的自动重复不响）
   }
   // 玩法进行中又打开了别的面板（设置、事件卡、节气册）时不动机器。
   // 不用 modal.visible：它把节气册、回响队列也算进去，吊装进行中事件本身是激活的，会把按键全拦掉。
@@ -1015,16 +1048,24 @@ async function startGame() {
   const TYPHOON_EVENTS = Object.freeze({ E04: 'typhoon1', E17: 'typhoon2' });
   const TYPHOON_PREP_OPTION = Object.freeze({ full: 'A', partial: 'B', none: 'C' });   // 三档对应的原选项键
   const prepView = createTyphoonPrepView(core.scene);
-  const prepAttempts = startAttempts();   // 机会次数（HANDSON_ATTEMPTS）：没通过时可以"再试一次"
+  const prepAttempts = startAttempts();   // 机会次数（HANDSON_ATTEMPTS）：限时内没做完时可以"再试一次"
   const prepPanel = createTyphoonPrepPanel(gameUi, {
     onFinish: () => finishTyphoonPrep(),
     onRetry: () => { if (nextAttempt(prepAttempts) !== null) startTyphoonPrepFor(state.events.active, true); },
-    attempts: (level) => attemptStatus(prepAttempts, level),
+    attempts: () => attemptStatus(prepAttempts),
   });
   let prepSession = null, prepLeftMs = 0;   // 剩余毫秒，按帧时间递减
+  // 台风抢险和巡检要按名字去场景里找塔吊和工棚。读档、章节试玩、调试快进进来时，场景还停在加载时预热用的
+  // "全部建成"状态（塔吊已拆、工棚已撤），而玩法在第一帧就开始了——不先同步就会一样都找不到，
+  // 面板上只剩"撤人"一项，点一下就算"全面防台"。连续游玩时场景每帧都刷新，不会遇到。
+  function syncSceneForScan() {
+    core.updateScene((b) => vis.get(b.id), performance.now() / 1000, { night: 0, siteDay: siteDay(state) });
+  }
   function startTyphoonPrepFor(eventId, isRetry = false) {
     if (prepSession && !isRetry) return;   // 同一场台风只启动一次
     if (isRetry) { prepSession = null; prepView.hide(); prepPanel.hide(); }
+    else rememberView();
+    syncSceneForScan();
     const { cranes, camps } = scanTyphoonTargets(core.scene);
     // 撤人集合点放在校门内、喷泉和校石之间的空地上（z=210）：原来在 (0,60)，那里是教学楼，
     // 第二次台风时教学楼已经建成，集合点被埋在楼里看不到。
@@ -1048,6 +1089,7 @@ async function startGame() {
     prepSession = null;
     prepView.hide();
     prepPanel.hide();   // 两条路径（玩家点"继续"、调试接口）都把面板收起来
+    flyBack();
     dispatchPanel.setVisible(true);
     document.querySelector('#debug-panel')?.style.removeProperty('display');
     if (!Object.hasOwn(TYPHOON_EVENTS, eventId)) return;
@@ -1065,7 +1107,7 @@ async function startGame() {
   // 网架吊装（T24）：E18 不再弹三选一，玩家亲手开吊车把 6 段网架吊到位。
   // 结果换算成原来的选项键结算，费用、记忆、台词沿用原事件。无人演示和调试快进仍按选项键作答。
   const trussView = createTrussLiftView(core.scene, { x: 351, z: -133 });
-  // 机会次数（TRUSS_ATTEMPTS）：没拿到最好的结果时玩家可以"再试一次"，从头开始；机会用完按最后一次的结果结算。
+  // 机会次数（TRUSS_ATTEMPTS）：限时内 6 段没放满时玩家可以"再试一次"，从头开始；放满了或机会用完按最后一次的结果结算。
   // lastAttempt 记上一次的结果，重来时面板上说明差在哪。
   let trussAttempt = 1, lastTrussAttempt = null;
   const trussPanel = createTrussLiftPanel(gameUi, {
@@ -1108,6 +1150,7 @@ async function startGame() {
       trussPanel.hide();
       trussAttempt++;
     }
+    if (!isRetry) rememberView();
     trussSession = startTrussLift(windByWeather[state.weather.today.type] ?? 0.4, trussAttempt);
     trussView.show();
     trussView.sync(trussSession);
@@ -1133,6 +1176,7 @@ async function startGame() {
     trussSession = null;
     trussView.hide();
     trussPanel.hide();
+    flyBack();
     // 事件结算后这一局的吊装结束；机会次数留给下一次触发时重新开始
     trussAttempt = 1;
     lastTrussAttempt = null;
@@ -1140,7 +1184,7 @@ async function startGame() {
     const original = core.scene.getObjectByName('gym-truss');
     if (original) original.visible = true;
     cameraRig.pan?.setKeyboardEnabled(true);   // 方向键还给相机
-    cameraRig.controls.enabled = true;          // 镜头飞行中会被禁用，结束后放开
+    if (!camFly.flying) cameraRig.controls.enabled = true;   // 镜头飞回玩法开始前的位置时，由飞行器到位后放开
     cameraRig.setViewShortcutsEnabled?.(true);
     dispatchPanel.setVisible(true);
     document.querySelector('#debug-panel')?.style.removeProperty('display');
@@ -1177,32 +1221,33 @@ async function startGame() {
   let handsOnGame = null;   // 'pour' | 'pump' | null：当前进行的是哪个玩法
   const pourView = createConcretePourView(core.scene, POUR_SITE);
   const pumpView = createPitPumpView(core.scene, PUMP_SITE);
-  // 机会次数（HANDSON_ATTEMPTS）：没通过时可以"再试一次"，从头开始；通过了或机会用完按结果结算
+  // 机会次数（HANDSON_ATTEMPTS）：限时内没做完时可以"再试一次"，从头开始；做完了或机会用完按结果结算
   const pourAttempts = startAttempts(), pumpAttempts = startAttempts();
   const pourPanel = createHandsOnPanel(gameUi, {
     id: 'concrete-pour', text: POUR_TEXT,
     onFinish: (key) => finishHandsOn('E24', key),
     onRetry: () => retryHandsOn('E24'),
-    attempts: (key) => attemptStatus(pourAttempts, key),
+    attempts: () => attemptStatus(pourAttempts),
   });
   const pumpPanel = createHandsOnPanel(gameUi, {
     id: 'pit-pump', text: PUMP_TEXT,
     onFinish: (key) => finishHandsOn('E07', key),
     onRetry: () => retryHandsOn('E07'),
-    attempts: (key) => attemptStatus(pumpAttempts, key),
+    attempts: () => attemptStatus(pumpAttempts),
   });
   let pourSession = null, pumpSession = null;
-  // 这一次结束了：记下结果。能重来时面板显示"再试一次"；不能重来时点"继续"照常结算
-  const noteHandsOnResult = (attempts, session) => finishAttempt(attempts, session.result);
+  // 这一次结束了：记下结果和"限时内做完了没有"。没做完还能重来时面板显示"再试一次"；否则点"继续"照常结算
+  const noteHandsOnResult = (attempts, session, completed) => finishAttempt(attempts, session.result, completed);
   function retryHandsOn(eventId) {
     const attempts = eventId === 'E24' ? pourAttempts : pumpAttempts;
-    if (nextAttempt(attempts) === null) return;   // 不能重来（通过了或机会用完）
+    if (nextAttempt(attempts) === null) return;   // 不能重来（做完了或机会用完）
     if (eventId === 'E24') startPourFor(true); else startPumpFor(true);
   }
   function startPourFor(isRetry = false) {
     if (pourSession && !isRetry) return;
     // E24 是寒潮事件：混凝土凝得快，限时更短
     if (isRetry) { pourSession = null; pourView.hide(); }
+    if (!isRetry) rememberView();
     pourSession = startConcretePour(true);
     handsOnGame = 'pour';
     pourView.show();
@@ -1226,6 +1271,7 @@ async function startGame() {
       state.weather.today = { ...state.weather.today, type: 'heavy_rain' };
     }
     if (isRetry) { pumpSession = null; pumpView.hide(); }
+    if (!isRetry) rememberView();
     pumpSession = startPitPump(rain ?? 1.2);
     handsOnGame = 'pump';
     pumpView.show();
@@ -1250,17 +1296,17 @@ async function startGame() {
     id: 'tower-crane', text: CRANE_TEXT,
     onFinish: (key) => finishMachine('E27', key),
     onRetry: () => retryMachine('E27'),
-    attempts: (key) => attemptStatus(craneAttempts, key),
+    attempts: () => attemptStatus(craneAttempts),
   });
   const excPanel = createHandsOnPanel(gameUi, {
     id: 'excavator', text: EXC_TEXT,
     onFinish: (key) => finishMachine('E28', key),
     onRetry: () => retryMachine('E28'),
-    attempts: (key) => attemptStatus(excAttempts, key),
+    attempts: () => attemptStatus(excAttempts),
   });
   function retryMachine(eventId) {
     const attempts = eventId === 'E27' ? craneAttempts : excAttempts;
-    if (nextAttempt(attempts) === null) return;   // 不能重来（通过了或机会用完）
+    if (nextAttempt(attempts) === null) return;   // 不能重来（做完了或机会用完）
     if (eventId === 'E27') startCraneFor(true); else startExcFor(true);
   }
   let craneSession = null, excSession = null;
@@ -1302,6 +1348,7 @@ async function startGame() {
     // 风力取当天天气：晴天 0.2，阴天 0.4，雨天 0.8（和网架吊装同一套）
     const windByWeather = { sunny: 0.2, cloudy: 0.3, overcast: 0.4, fog: 0.3, light_rain: 0.7, heavy_rain: 0.9, storm: 1, typhoon: 1, heat: 0.2, cold: 0.5, humid: 0.3 };
     if (isRetry) { craneSession = null; craneView.hide(); }
+    if (!isRetry) rememberView();
     craneSession = startTowerCrane(windByWeather[state.weather.today.type] ?? 0.4);
     handsOnGame = 'crane';
     if (!isRetry) craneZoomWas = cameraRig.controls.minDistance;   // 重来时不覆盖开始前记下的值
@@ -1320,6 +1367,7 @@ async function startGame() {
   function startExcFor(isRetry = false) {
     if (excSession && !isRetry) return;
     if (isRetry) { excSession = null; excView.hide(); }
+    if (!isRetry) rememberView();
     excSession = startExcavator();
     handsOnGame = 'exc';
     excView.show();
@@ -1337,12 +1385,13 @@ async function startGame() {
     if (eventId === 'E27') { craneSession = null; craneView.hide(); cameraRig.controls.enableDamping = true; } else { excSession = null; excView.hide(); }
     handsOnGame = null;
     cameraRig.controls.minDistance = craneZoomWas ?? 40;
+    flyBack();
     for (const key of Object.keys(machineKeys)) machineKeys[key] = false;
     for (const key of Object.keys(craneKeys)) craneKeys[key] = false;
     gameUi.classList.remove('crane-play');
     cameraRig.pan?.setKeyboardEnabled(true);
     cameraRig.setViewShortcutsEnabled?.(true);
-    cameraRig.controls.enabled = true;
+    if (!camFly.flying) cameraRig.controls.enabled = true;   // 镜头飞回玩法开始前的位置时，由飞行器到位后放开
     dispatchPanel.setVisible(true);
     document.querySelector('#debug-panel')?.style.removeProperty('display');
     if (active !== eventId || !optionKey) return;
@@ -1454,14 +1503,15 @@ async function startGame() {
     const active = state.events.active;
     if (eventId === 'E24') { pourSession = null; pourView.hide(); } else { pumpSession = null; pumpView.hide(); }
     handsOnGame = null;
-    stopCameraFollow();   // 镜头回到玩法开始前的位置（后面还有别的镜头飞行）
+    stopCameraFollow();   // 先撤掉跟随加在镜头上的偏移，再飞回玩法开始前的位置
+    flyBack();
     // 现场的循环声（出料声、水泵声）停掉：两份都归零，不管是哪个玩法
     audio.motor('amb_pour_flow.mp3', 0);
     audio.motor('amb_pump_run.mp3', 0);
     for (const key of Object.keys(handsOnKeys)) handsOnKeys[key] = false;
     cameraRig.pan?.setKeyboardEnabled(true);   // 方向键还给相机
     cameraRig.setViewShortcutsEnabled?.(true);
-    cameraRig.controls.enabled = true;
+    if (!camFly.flying) cameraRig.controls.enabled = true;   // 镜头飞回玩法开始前的位置时，由飞行器到位后放开
     dispatchPanel.setVisible(true);
     document.querySelector('#debug-panel')?.style.removeProperty('display');
     // 调试接口可能已经结算过（事件不再是这个事件）：不重复结算
@@ -1529,17 +1579,19 @@ async function startGame() {
   // 巡检找茬（T24）：E15 不再弹三选一，玩家在 90 秒内找出工地上的 6 处隐患。
   // 找到几处换算成原 E15 的选项键结算，安全值、费用、记忆都沿用原事件。无人演示和调试快进仍按选项键作答。
   const inspectionView = createInspectionView(core.scene);
-  const inspectionAttempts = startAttempts();   // 机会次数（HANDSON_ATTEMPTS）：没通过时可以"再试一次"
+  const inspectionAttempts = startAttempts();   // 机会次数（HANDSON_ATTEMPTS）：限时内没做完时可以"再试一次"
   const inspectionPanel = createInspectionPanel(gameUi, {
     onFinish: (key) => finishInspection(key),
     onRetry: () => { if (nextAttempt(inspectionAttempts) !== null) startInspectionFor(true); },
-    attempts: (key) => attemptStatus(inspectionAttempts, key),
+    attempts: () => attemptStatus(inspectionAttempts),
   });
   let inspectionSession = null, inspectionLeftMs = 0;   // 剩余毫秒，按帧时间递减
   function startInspectionFor(isRetry = false) {
     if (inspectionSession && !isRetry) return;
     if (isRetry) { inspectionSession = null; inspectionView.hide(); inspectionPanel.hide(); }
+    syncSceneForScan();
     const { camps } = scanTyphoonTargets(core.scene);
+    if (!isRetry) rememberView();
     const targets = inspectionView.start(siteDay(state), camps);
     inspectionSession = startInspection(targets);
     inspectionLeftMs = INSPECTION_SECONDS * 1000;
@@ -1558,6 +1610,7 @@ async function startGame() {
     inspectionSession = null;
     inspectionView.hide();
     inspectionPanel.hide();
+    flyBack();
     dispatchPanel.setVisible(true);
     document.querySelector('#debug-panel')?.style.removeProperty('display');
     if (eventId !== 'E15' || !optionKey) return;
@@ -1654,7 +1707,7 @@ async function startGame() {
   canvas.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || homeVisible || endingStarted || (state.events.active && !deferred()) || modal.visible || camFly.flying) return;
     const rect = canvas.getBoundingClientRect();
-    if (inspectTrailAt(rect.left + rect.width / 2, rect.top + rect.height / 2)) e.preventDefault();
+    if (inspectTrailAt(rect.left + rect.width / 2, rect.top + rect.height / 2)) { audio.play('sfx_radio_click.mp3', 'sfx', 0.9); e.preventDefault(); }
   });
   const consequenceQueue = [];
   let consequenceResume = null;
@@ -1693,6 +1746,8 @@ async function startGame() {
     siteMinDistance = null;
   }
   function openTask(ev) {
+    // 接线题开始前记下镜头：卡片关闭、配电箱收起时飞回。做题期间镜头要是被别处接管（工程包完工的定位等），就不飞回。
+    if (!taskOpen) rememberView(true);
     taskOpen = true;
     taskTools.length = 0; taskTerminals.length = 0;
     for (const tool of ev.card.task.tools) taskTools.push(tool.id);
@@ -1711,7 +1766,8 @@ async function startGame() {
     echoView.setHighlight(null);
     if (!echoTrial) echoView.hide();
     shadowDirty = true;
-    if (echoView.outcome() === undefined) restoreDistance();
+    // 配电箱收起来了：镜头回到做题之前的位置；常规的最近距离等镜头到位再恢复（飞行途中不拦）
+    if (echoView.outcome() === undefined) flyBack(restoreDistance);
   }
   // 把玩家当时的接法摆回配电点。隐患未排除时错的线是红色；补救后现场已按补救方案重接，线恢复器材本色，
   // 只留指示灯和闸刀表示结果。返回是否真的显示或换了状态（用来决定要不要重算阴影）。
@@ -1740,6 +1796,7 @@ async function startGame() {
       if (hadSite) { echoFocused = output; return true; }
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       const shot = echoView.framing(window.innerWidth < 700 ? ECHO_SHOTS.narrow : ECHO_SHOTS.wide);
+      rememberView(true);   // 回响镜头结束、摆件收起后，镜头回到这里（期间被别处接管就不回）
       camFly.flyTo(shot.frame, 0, reduced ? 0.14 : ECHO_SCENE.seconds, shot.from);
       return false; // 队列保持未消费，模拟继续暂停，直到镜头实际抵达。
     }
@@ -1783,7 +1840,7 @@ async function startGame() {
     } else if (!consequenceQueue.length && !echoTrial && !taskOpen && echoView.outcome() !== undefined) {
       echoView.hide();   // 正式局：回响看完就收起摆件，那块地之后是校门楼的基坑
       shadowDirty = true;
-      restoreDistance();
+      flyBack(restoreDistance);
     }
   }
   function queueConsequence(output) {
@@ -1848,6 +1905,7 @@ async function startGame() {
       const cameraAction = result.actions.find((action) => action.op === 'camera');
       const packageAction = result.actions.find((action) => ['set_priority', 'lock', 'unlock'].includes(action.op) && action.pkg);
       if (cameraAction) {
+        cancelViewReturn();
         if (PACKAGES[cameraAction.target]) focusPackage(cameraAction.target, 150);
         else if (cameraAction.target === 'stone') camFly.flyTo(new THREE.Vector3(0, 4, 195), 100);
         else camFly.flyTo(new THREE.Vector3(0, 24, 80), 620);
@@ -2109,6 +2167,7 @@ async function startGame() {
     if (endingStarted) return;
     endingStarted = true;
     if (cine.active) exitCine();
+    camFly.stop();   // 镜头可能正在飞回某个动手玩法开始前的位置：竣工演出要接管镜头，不能让它接着写
     // 先保存可恢复的终点，评分页成功显示后才收掉本局存档。
     const endingSave = saveNow().ok ? serializeState(state) : null;
     picker.dispose();
@@ -2504,6 +2563,9 @@ async function startGame() {
       if (handsOnGame === 'exc' && excSession) return { game: 'exc', ...excavatorStatus(excSession) };
       return null;
     },
+    // 台风抢险 / 巡检（调试和自动化测试用）：把倒计时拨到只剩 1 秒
+    prepExpireSoon() { if (!prepSession) return false; prepLeftMs = 1000; return true; },
+    inspectionExpireSoon() { if (!inspectionSession) return false; inspectionLeftMs = 1000; return true; },
     machineExpireSoon() {
       if (handsOnGame === 'crane' && craneSession) { craneSession.elapsed = CRANE_TIME_LIMIT - 1; return true; }
       if (handsOnGame === 'exc' && excSession) { excSession.elapsed = EXC_TIME_LIMIT - 1; return true; }
@@ -2529,6 +2591,14 @@ async function startGame() {
         chapter: cine.item?.no || null, film: cine.item?.film || null, zh: cine.item?.zh || null, kind: cine.item?.tag ? 'interlude' : 'chapter',
       };
     },
+    // 镜头（调试和自动化测试用）：当前位置、注视点、是否在飞、动手玩法开始前记下的视角
+    cameraState() {
+      const list = (v) => [v.x, v.y, v.z];
+      return {
+        position: list(core.camera.position), target: list(cameraRig.controls.target), flying: camFly.flying,
+        saved: handsOnView.saved ? { position: list(handsOnView.saved.position), target: list(handsOnView.saved.target) } : null,
+      };
+    },
     // 评委章节：读当前得分（调试和自动化测试用）
     judgeState() {
       if (!judgeChapter) return null;
@@ -2544,7 +2614,7 @@ async function startGame() {
       // 巡检进行中：按"全部找到"收尾
       if (inspectionSession && state.events.active === 'E15') {
         for (const t of inspectionSession.targets) findHazard(inspectionSession, t.id);
-        finishAttempt(inspectionAttempts, inspectionResult(inspectionSession));
+        finishAttempt(inspectionAttempts, inspectionResult(inspectionSession), true);
         inspectionPanel.finish();
         finishInspection(inspectionResult(inspectionSession));
         return { ok: true };
@@ -2561,9 +2631,10 @@ async function startGame() {
         return { ok: result.ok };
       }
       // 混凝土浇筑 / 基坑抽水 / 塔吊 / 挖掘机进行中：直接按最好的结果收尾（先结算事件，再让面板显示结果）
-      for (const [id, session, view, panel] of [['E24', pourSession, pourView, pourPanel], ['E07', pumpSession, pumpView, pumpPanel], ['E27', craneSession, craneView, cranePanel], ['E28', excSession, excView, excPanel]]) {
+      for (const [id, session, view, panel, attempts] of [['E24', pourSession, pourView, pourPanel, pourAttempts], ['E07', pumpSession, pumpView, pumpPanel, pumpAttempts], ['E27', craneSession, craneView, cranePanel, craneAttempts], ['E28', excSession, excView, excPanel, excAttempts]]) {
         if (session && state.events.active === id) {
           session.phase = 'done'; session.result = 'A'; session.pumping = false;
+          noteHandsOnResult(attempts, session, true);
           view.sync(session);
           const result = applyChoice(state, id, 'A');
           panel.finish();
@@ -2574,7 +2645,7 @@ async function startGame() {
       // 台风抢险进行中：直接按"全面防台"收尾
       if (prepSession && Object.hasOwn(TYPHOON_EVENTS, state.events.active)) {
         for (const t of prepSession.targets) handleTarget(prepSession, t.id);
-        finishAttempt(prepAttempts, prepLevel(prepSession));
+        finishAttempt(prepAttempts, prepLevel(prepSession), true);
         prepPanel.finish();
         finishTyphoonPrep();
         return { ok: true };
@@ -2684,13 +2755,13 @@ async function startGame() {
       prepLeftMs -= dt * 1000;
       const left = prepLeftMs / 1000;
       prepPanel.tick(left);
-      if (left <= 0) { finishAttempt(prepAttempts, prepLevel(prepSession)); prepPanel.finish(); }
+      if (left <= 0) { finishAttempt(prepAttempts, prepLevel(prepSession), false); prepPanel.finish(); }
     }
     if (inspectionSession && !inspectionPanel.finished) {
       inspectionLeftMs -= dt * 1000;
       const left = inspectionLeftMs / 1000;
       inspectionPanel.tick(left);
-      if (left <= 0) { finishAttempt(inspectionAttempts, inspectionResult(inspectionSession)); inspectionPanel.finish(); }
+      if (left <= 0) { finishAttempt(inspectionAttempts, inspectionResult(inspectionSession), false); inspectionPanel.finish(); }
     }
     if (trussSession && !trussPanel.finished) {
       const events = stepTrussLift(trussSession, trussKeysForCamera(), Math.min(dt, 0.1));
@@ -2716,7 +2787,7 @@ async function startGame() {
       audio.motor('amb_pour_flow.mp3', pourSession.pouring ? 0.55 : 0);
       if (events.filled) audio.play('sfx_pour_ok.mp3', 'sfx', 0.9);
       if (events.overflowed) audio.play('sfx_pour_over.mp3', 'sfx', 0.9);
-      if (events.finished) { noteHandsOnResult(pourAttempts, pourSession); pourPanel.finish(); }
+      if (events.finished) { noteHandsOnResult(pourAttempts, pourSession, pourCompleted(pourSession)); pourPanel.finish(); }
     }
     if (pumpSession && !pumpPanel.finished) {
       const events = stepPitPump(pumpSession, handsOnKeys, Math.min(dt, 0.1));
@@ -2726,7 +2797,7 @@ async function startGame() {
       // 现场声：按住空格抽水时响水泵声，松开就停；一处积水刚降到安全线以下有一声提示
       audio.motor('amb_pump_run.mp3', pumpSession.pumping ? 0.5 : 0);
       if (events.cleared) audio.play('sfx_pump_safe.mp3', 'sfx', 0.9);
-      if (events.finished) { noteHandsOnResult(pumpAttempts, pumpSession); pumpPanel.finish(); }
+      if (events.finished) { noteHandsOnResult(pumpAttempts, pumpSession, pumpCompleted(pumpSession)); pumpPanel.finish(); }
     }
     // 塔吊吊装 / 挖掘机出土：按键按玩法换算成规则层认识的名字
     if (craneSession && !cranePanel.finished) {
@@ -2738,7 +2809,7 @@ async function startGame() {
       if (events.picked) audio.play('sfx_truss_hoist.mp3', 'sfx', 0.9);
       if (events.placed) audio.play('sfx_truss_place.mp3', 'sfx', 0.9);
       if (events.bumped) audio.play('sfx_truss_clang.mp3', 'sfx', 0.9);
-      if (events.finished) { audio.motor('amb_truss_motor.mp3', 0); noteHandsOnResult(craneAttempts, craneSession); cranePanel.finish(); }
+      if (events.finished) { audio.motor('amb_truss_motor.mp3', 0); noteHandsOnResult(craneAttempts, craneSession, craneCompleted(craneSession)); cranePanel.finish(); }
     }
     if (excSession && !excPanel.finished) {
       const keys = { slewLeft: machineKeys.slewLeft, slewRight: machineKeys.slewRight, boomUp: machineKeys.up, boomDown: machineKeys.down, bucketClose: machineKeys.close, bucketOpen: machineKeys.open };
@@ -2749,7 +2820,7 @@ async function startGame() {
       if (events.dug) audio.play('sfx_pour_ok.mp3', 'sfx', 0.6);
       if (events.dumped) audio.play('sfx_pump_safe.mp3', 'sfx', 0.6);
       if (events.spilled) audio.play('sfx_pour_over.mp3', 'sfx', 0.7);
-      if (events.finished) { audio.motor('amb_excavator.mp3', 0); noteHandsOnResult(excAttempts, excSession); excPanel.finish(); }
+      if (events.finished) { audio.motor('amb_excavator.mp3', 0); noteHandsOnResult(excAttempts, excSession, excavatorCompleted(excSession)); excPanel.finish(); }
     }
 
     // 先展示待处理事件，再决定是否推进；活跃事件本身比弹窗可见性更权威。

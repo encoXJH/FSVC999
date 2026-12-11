@@ -2,6 +2,7 @@
 // 规则与数值在 data/config.js；判定在各玩法的规则层；这里只有屏幕上的句子。
 
 // 所有动手玩法共用：机会次数和"再试一次"（规则在 src/game/attempts.js）
+// 只有规定时间内没完成才有"再试一次"；游戏已经完成（限时内做完了）就只显示"继续"。
 export const HANDSON_TEXT = Object.freeze({
   attempt: '第 {n} / {total} 次',
   attemptLast: '第 {n} / {total} 次 · 这是最后一次机会',

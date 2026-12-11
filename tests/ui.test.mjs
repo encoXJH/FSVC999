@@ -25,6 +25,13 @@ import { showScore } from '../src/game/ui/score.js';
 import { createTrailSceneCard } from '../src/game/ui/trail-scene.js';
 import { ECHO_TEXT } from '../src/game/data/echo-trial.js';
 import { createAlmanac } from '../src/game/ui/almanac.js';
+import { createTyphoonPrepPanel } from '../src/game/ui/typhoon-prep.js';
+import { createInspectionPanel } from '../src/game/ui/inspection.js';
+import { startInspection, findHazard, inspectionResult, inspectionCompleted } from '../src/game/inspection.js';
+import { createHandsOnPanel } from '../src/game/ui/hands-on.js';
+import { startTyphoonPrep, handleTarget, prepLevel, prepCompleted } from '../src/game/typhoon-prep.js';
+import { startAttempts, finishAttempt, attemptStatus } from '../src/game/attempts.js';
+import { POUR_TEXT } from '../src/game/data/hands-on-text.js';
 import { createCampusBook } from '../src/game/ui/campus-book.js';
 import { createCineOverlay } from '../src/game/ui/cine.js';
 import { SCHOOL } from '../src/game/data/campus.js';
@@ -1242,4 +1249,127 @@ test('影片文字：章节卡和插曲卡、字幕、竖排标语分两列；�
   assert.equal(layer.classList.contains('quiet'), true);
   overlay.setActive(true);
   assert.equal(layer.classList.contains('active'), true);
+});
+
+test('台风抢险面板：限时内做完只显示"继续"；超时没做完才显示"再试一次"', (t) => {
+  const { root } = installDom(t);
+  const targets = [{ id: 'crane0', kind: 'crane' }, { id: 'camp0', kind: 'camp' }, { id: 'muster0', kind: 'muster' }];
+  const make = (name) => {
+    const host = root.ownerDocument.createElement('div');
+    host.id = name;
+    root.appendChild(host);
+    const session = startTyphoonPrep(targets);
+    const run = startAttempts();
+    const seen = { finished: 0, retried: 0 };
+    const panel = createTyphoonPrepPanel(host, { onFinish: () => { seen.finished++; }, onRetry: () => { seen.retried++; }, attempts: () => attemptStatus(run) });
+    panel.start(session, 60);
+    return { session, run, seen, panel, host };
+  };
+  const retryOf = (host) => host.querySelector('.typhoon-prep-retry');
+  // "再试一次"和"继续"共用 typhoon-prep-next 这个类名，取不带 retry 的那个才是"继续"
+  const nextOf = (host) => host.querySelectorAll('.typhoon-prep-next').find((node) => !node.classList.contains('typhoon-prep-retry'));
+
+  // 三样都点完：游戏完成，没有"再试一次"
+  const done = make('done');
+  assert.equal(retryOf(done.host).hidden, true, '进行中不显示');
+  assert.equal(done.host.querySelector('.hands-on-attempt').textContent, '第 1 / 2 次');
+  for (const target of targets) handleTarget(done.session, target.id);
+  finishAttempt(done.run, prepLevel(done.session), prepCompleted(done.session));
+  done.panel.finish();
+  assert.equal(done.panel.finished, true);
+  assert.match(done.host.querySelector('.typhoon-prep-result').textContent, /全部收拾妥当/);
+  assert.equal(retryOf(done.host).hidden, true, '做完了：没有"再试一次"');
+  assert.equal(nextOf(done.host).textContent, '继续');
+  retryOf(done.host).dispatchEvent({ type: 'click' });
+  assert.equal(done.seen.retried, 0, '点不到"再试一次"');
+
+  // 限时到了还漏着一样：没完成，有"再试一次"
+  const late = make('late');
+  handleTarget(late.session, 'crane0');
+  finishAttempt(late.run, prepLevel(late.session), false);
+  late.panel.finish();
+  assert.equal(retryOf(late.host).hidden, false, '没做完：有"再试一次"');
+  assert.equal(retryOf(late.host).textContent, '再试一次（还剩 1 次）');
+  assert.equal(nextOf(late.host).textContent, '就这样结算');
+  retryOf(late.host).dispatchEvent({ type: 'click' });
+  assert.equal(late.seen.retried, 1);
+  nextOf(late.host).dispatchEvent({ type: 'click' });
+  assert.equal(late.seen.finished, 1);
+  assert.equal(late.panel.visible, false, '点"继续"后面板收起');
+});
+
+test('键盘类动手玩法的面板：做完了只显示"继续"（有溢出也是）；没做完才显示"再试一次"', (t) => {
+  const { root } = installDom(t);
+  const make = (name) => {
+    const host = root.ownerDocument.createElement('div');
+    host.id = name;
+    root.appendChild(host);
+    const run = startAttempts();
+    const session = { result: null };
+    const seen = { retried: 0 };
+    const panel = createHandsOnPanel(host, {
+      id: name, text: POUR_TEXT, onFinish() {}, onRetry: () => { seen.retried++; }, attempts: () => attemptStatus(run),
+    });
+    panel.start(session, () => ({ left: 30, step: 'pourHere', stats: '', gauge: [] }));
+    return { run, session, seen, panel, host };
+  };
+  const retryOf = (host) => host.querySelector('.hands-on-retry');
+  const nextOf = (host) => host.querySelector('.hands-on-next');
+
+  const done = make('pour-done');
+  assert.equal(retryOf(done.host).hidden, true, '进行中不显示');
+  done.session.result = 'B';   // 每一格都浇够了，但有溢出
+  finishAttempt(done.run, 'B', true);
+  done.panel.finish();
+  assert.match(done.host.querySelector('.hands-on-result').textContent, /有几格不合格/);
+  assert.equal(retryOf(done.host).hidden, true, '做完了：没有"再试一次"');
+  assert.equal(nextOf(done.host).textContent, POUR_TEXT.next);
+
+  const late = make('pour-late');
+  late.session.result = 'C';
+  finishAttempt(late.run, 'C', false);
+  late.panel.finish();
+  assert.equal(retryOf(late.host).hidden, false, '没做完：有"再试一次"');
+  assert.equal(nextOf(late.host).textContent, '就这样结算');
+  assert.equal(late.host.querySelector('.hands-on-actions').classList.contains('retrying'), true);
+  retryOf(late.host).dispatchEvent({ type: 'click' });
+  assert.equal(late.seen.retried, 1);
+});
+
+test('安全巡检面板：隐患全找到只显示"继续"；限时到了没找全才显示"再试一次"', (t) => {
+  const { root } = installDom(t);
+  const targets = Array.from({ length: 6 }, (_, i) => ({ id: `hazard${i}`, kind: 'edge' }));
+  const make = (name) => {
+    const host = root.ownerDocument.createElement('div');
+    host.id = name;
+    root.appendChild(host);
+    const session = startInspection(targets);
+    const run = startAttempts();
+    const seen = { finished: 0, retried: 0 };
+    const panel = createInspectionPanel(host, { onFinish: () => { seen.finished++; }, onRetry: () => { seen.retried++; }, attempts: () => attemptStatus(run) });
+    panel.start(session, 90);
+    return { session, run, seen, panel, host };
+  };
+  const retryOf = (host) => host.querySelector('.inspection-retry');
+  // "再试一次"和"继续"共用 inspection-next 这个类名，取不带 retry 的那个才是"继续"
+  const nextOf = (host) => host.querySelectorAll('.inspection-next').find((node) => !node.classList.contains('inspection-retry'));
+
+  const done = make('inspection-done');
+  assert.equal(retryOf(done.host).hidden, true, '进行中不显示');
+  for (const target of targets) findHazard(done.session, target.id);
+  finishAttempt(done.run, inspectionResult(done.session), inspectionCompleted(done.session));
+  done.panel.finish();
+  assert.equal(done.panel.finished, true);
+  assert.equal(retryOf(done.host).hidden, true, '全找到了：没有"再试一次"');
+  assert.equal(nextOf(done.host).textContent, '继续');
+
+  const late = make('inspection-late');
+  for (let i = 0; i < 5; i++) findHazard(late.session, `hazard${i}`);   // 找到 5 处：结算已经是最好的一档，但还有一处没找到
+  finishAttempt(late.run, inspectionResult(late.session), false);
+  late.panel.finish();
+  assert.equal(retryOf(late.host).hidden, false, '限时到了还有没找到的：有"再试一次"');
+  assert.equal(retryOf(late.host).textContent, '再试一次（还剩 1 次）');
+  assert.equal(nextOf(late.host).textContent, '就这样结算');
+  retryOf(late.host).dispatchEvent({ type: 'click' });
+  assert.equal(late.seen.retried, 1);
 });

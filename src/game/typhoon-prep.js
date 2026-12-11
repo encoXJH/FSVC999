@@ -20,6 +20,11 @@ export function handleTarget(session, id) {
   return true;
 }
 
+// 规定时间内做完了没有：三类目标全部处理完
+export function prepCompleted(session) {
+  return !!session && session.targets.length > 0 && session.done.length >= session.targets.length;
+}
+
 export function isHandled(session, id) {
   return !!session && session.done.includes(String(id));
 }

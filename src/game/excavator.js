@@ -99,6 +99,11 @@ function finish(session, events) {
   events.finished = true;
 }
 
+// 规定时间内做完了没有：要装的车全部装满
+export function excavatorCompleted(session) {
+  return !!session && session.trucks >= EXC_TRUCKS;
+}
+
 // 现在该做什么（给界面显示当前步骤用）：只读状态。
 export function excavatorHint(session) {
   if (session.phase === 'done') return null;

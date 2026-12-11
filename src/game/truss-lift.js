@@ -30,11 +30,16 @@ export function startTrussLift(wind = 0.5, attempt = 1) {
   };
 }
 
+// 规定时间内做完了没有：6 段全部放稳（有没有碰撞不影响）
+export function trussCompleted(session) {
+  return !!session && session.placed.length >= TRUSS_SEGMENTS;
+}
+
 // 机会次数：这一次结束后还能不能重来（纯判定，不改状态）。
-// 拿到最好的结果（整体提升）或者机会已用完，就不能再来；其余情况都可以再试一次。
+// 限时内 6 段都放稳了，或者机会已用完，就不能再来；只有超时没放满才可以再试一次。
 export function trussCanRetry(session) {
   if (!session || session.phase !== 'done') return false;
-  return session.result !== TRUSS_RESULT.clean && session.attempt < TRUSS_ATTEMPTS;
+  return !trussCompleted(session) && session.attempt < TRUSS_ATTEMPTS;
 }
 
 const axis = (keys, positive, negative) => (keys?.[positive] ? 1 : 0) - (keys?.[negative] ? 1 : 0);

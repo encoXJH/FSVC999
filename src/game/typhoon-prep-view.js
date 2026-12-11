@@ -138,6 +138,7 @@ export function createTyphoonPrepView(scene) {
       if (!t) return;
       t.glowMat.color.setHex(DONE);
       for (const mat of t.extras || []) mat.color.setHex(DONE);
+      t.proxy.userData.done = true;   // 处理过了：它的点击盒不再拦截后面的目标
     },
     // 镜头要看的范围：所有目标的包围盒中心
     center() {
@@ -155,7 +156,8 @@ export function createTyphoonPrepView(scene) {
       ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, 1 - ((clientY - rect.top) / rect.height) * 2);
       group.updateMatrixWorld(true);
       raycaster.setFromCamera(ndc, camera);
-      const hit = raycaster.intersectObjects(targets.map((t) => t.proxy), false)[0];
+      // 第一个还没处理的目标：处理过的目标不拦截点击，否则它后面的目标会被永远挡住
+      const hit = raycaster.intersectObjects(targets.map((t) => t.proxy), false).find((h) => !h.object.userData.done);
       return hit ? { id: hit.object.userData.id, kind: hit.object.userData.kind } : null;
     },
     // 目标的世界坐标，测试和截图脚本用它换算屏幕位置

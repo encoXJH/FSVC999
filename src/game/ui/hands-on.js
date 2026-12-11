@@ -1,7 +1,7 @@
 // src/game/ui/hands-on.js — 键盘操作类动手玩法的通用面板（混凝土浇筑、基坑抽水、塔吊吊装、挖掘机出土）
 // 结构和网架吊装的面板一致：标题、当前步骤、读数、倒计时、进度、结果、继续。
 // 所有文字用 textContent 写入，来自 data/hands-on-text.js；界面不判定规则，只把状态显示出来。
-// 机会次数：标题右边一直标注"第几次、共几次"。结果出来后，没通过才显示"再试一次"；通过了只显示"继续"。
+// 机会次数：标题右边一直标注"第几次、共几次"。结果出来后，限时内没做完才显示"再试一次"；做完了只显示"继续"。
 // 判定不在面板里：面板只读调用方给的 attempts 读数（attempts.js 的 attemptStatus）。
 import { HANDSON_TEXT } from '../data/hands-on-text.js';
 
@@ -15,7 +15,7 @@ function el(tag, className, text) {
 }
 
 // text：POUR_TEXT / PUMP_TEXT / CRANE_TEXT / EXC_TEXT；id：面板元素的 id；readout(session)：返回 { stats, gauge } 的函数，
-// 由各玩法给出（gauge 是"当前读数"那一行）。attempts：可选，读机会次数的函数 attemptStatus(run) → 读数。
+// 由各玩法给出（gauge 是"当前读数"那一行）。attempts：可选，读机会次数的函数 attempts() → attemptStatus(run) 的读数。
 export function createHandsOnPanel(root, { id, text, onFinish, onRetry = null, attempts = null }) {
   const panel = el('div', 'hands-on');
   panel.id = id;
@@ -60,9 +60,9 @@ export function createHandsOnPanel(root, { id, text, onFinish, onRetry = null, a
   }
 
   // 机会次数的标注：没有机会读数时（调用方没给）不显示
-  function renderAttempt(resultKey = null) {
+  function renderAttempt() {
     if (!attempts) { attempt.hidden = true; return null; }
-    const st = attempts(resultKey);
+    const st = attempts();
     attempt.hidden = false;
     attempt.textContent = fill(st.attempt >= st.attempts ? HANDSON_TEXT.attemptLast : HANDSON_TEXT.attempt, { n: st.attempt, total: st.attempts });
     attempt.classList.toggle('last', st.attempt >= st.attempts);
@@ -105,14 +105,14 @@ export function createHandsOnPanel(root, { id, text, onFinish, onRetry = null, a
       result.textContent = text.result[session.result] || '';
       result.dataset.key = session.result;
       result.hidden = false;
-      // 结果出来后：没通过（还能重来）显示"再试一次"，通过了或机会用完只显示"继续"
-      status = renderAttempt(session.result);
+      // 结果出来后：限时内没做完（还能重来）显示"再试一次"，做完了或机会用完只显示"继续"
+      status = renderAttempt();
       const canRetry = !!status?.canRetry;
       retry.hidden = !canRetry;
       retry.textContent = fill(HANDSON_TEXT.retry, { left: status?.left ?? 0 });
       next.hidden = false;
       next.textContent = canRetry ? HANDSON_TEXT.settle : text.next;
-      // 没通过时"再试一次"是主按钮（金色），"继续"是次按钮
+      // 还能重来时"再试一次"是主按钮（金色），"继续"是次按钮
       actions.classList.toggle('retrying', canRetry);
       (canRetry ? retry : next).focus?.();
     },
