@@ -58,7 +58,8 @@
 | `src/game/intro.js`, `tutorial.js`, `ending.js` | 开场、教程 G1–G10、竣工演出与结局流程 | camera、ui |
 | `src/game/demo.js` | `?demo=1` 的自动演示脚本 | |
 | `src/game/director.js` | 张力值、随机事件调度 | |
-| `src/game/npc.js`, `memory.js` | 好感、记忆、加成 | data/npcs |
+| `src/game/npc.js`, `memory.js` | 好感、记忆、加成、工友闲话（轮着说，不用随机数） | data/npcs、data/text、site-status |
+| `src/game/site-status.js` | 工地此刻的状态读数：总进度、封顶数、缺塔吊、开学倒计时（纯函数） | |
 | `src/game/visual-bridge.js` | state 到 dayOf(b)、siteDay、env | layout.js |
 | `src/game/chapters.js` | 游戏章节、原片镜头选段（纯函数） | data/campus、timeline.js |
 | `src/game/camera.js` | `flyTo`、开场和结局镜头 | controls.js、timeline.js |
@@ -67,8 +68,8 @@
 | `src/game/audio.js` | BGM、环境声、音效混音 | |
 | `src/game/ai/llm.js` | 调用 /api/llm，处理超时、JSON 修复和日志 | |
 | `src/game/ai/prompts.js` | 所有系统提示词，从 05 文档原样搬运 | |
-| `src/game/ai/radio.js` | 对讲的完整流程：在线走 LLM，失败就离线解析 | |
-| `src/game/ai/talk.js` | 和 NPC 对话 | |
+| `src/game/ai/radio.js` | 本地对讲的完整流程：解析、校验、执行，按角色生成回话 | data/text |
+| `src/game/ai/talk.js` | 和工友聊天：按记忆、眼下工地上的事、故事进展回答 | data/text、site-status |
 | `src/game/ai/advisor.js` | 局势分析（"李工，现在最卡的是哪"） | |
 | `src/game/ai/dress.js` | 事件正文包装 | |
 | `src/game/ai/director-gen.js` | 动态事件生成 | |
@@ -154,7 +155,8 @@
 14. 返回 `outputs[]`，可能包含：
 
 ```js
-{ type: 'notice' | 'event' | 'pkgDone' | 'milestone' | 'accident' | 'weatherWarn' | 'npcLine', ... }
+{ type: 'notice' | 'event' | 'pkgDone' | 'milestone' | 'accident' | 'weatherWarn' | 'npcLine' | 'term' | 'termTip', ... }
+// term：交节的物候（只出通知）；termTip：工地上有对应的活时才说的节气工地提示
 ```
 
 **纯函数约束**：`stepDay` 不能 `await`。AI 动态事件采用"先下单，后到货"：导演在 state 里登记一个 `pendingAiEvent`，UI 层异步调用 LLM。结果回来并通过校验后，用 `events.enqueueCustom(card)` 入队；超时或失败就回退到随机池事件。

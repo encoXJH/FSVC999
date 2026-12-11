@@ -26,9 +26,9 @@ export function createHud(root, state, onSpeed, { onSettings, onHome, onAlmanac,
     <span class="progress"></span>
     <span class="speed">
       <button data-s="0" title="暂停（空格）">⏸</button>
-      <button data-s="1" title="正常速度（1）">1×</button>
-      <button data-s="2" title="二倍速度（2）">2×</button>
-      <button data-s="3" title="四倍速度（3）">4×</button>
+      <button data-s="1" title="1×（按 1）：每秒 1 天，从容地看工地">1×</button>
+      <button data-s="2" title="2×（按 2）：每秒 2 天">2×</button>
+      <button data-s="3" title="4×（按 3）：每秒 4 天，最快">4×</button>
     </span>
     <span class="hud-nav">
       <button id="hud-almanac"></button>

@@ -6,8 +6,17 @@ export const START_DATE = '2023-03-01';
 export const DEADLINE = 999;
 export const SEMESTER_DAY = 916;
 export const HARD_CAP = 1199;
-export const SPEEDS = Object.freeze({ 1: 2, 2: 4, 3: 8 });
+// 档位 → 每秒推进的天数。1× 从每秒 2 天放慢到每秒 1 天（用户试玩后说"整体节奏太快，没有沉浸感"）：
+// 1× 跑完 999 天约 17 分钟，原来只要 8 分钟；原来的 1×/2× 现在是 2×/4×。
+export const SPEEDS = Object.freeze({ 1: 1, 2: 2, 3: 4 });
+// 无人演示（?demo=1）和惊蛰短章不按正式局的节奏走：沿用原来的档位表（3 档 = 每秒 8 天），录像和短试玩的时长不变。
+export const DEMO_SPEEDS = Object.freeze({ 1: 2, 2: 4, 3: 8 });
 export const INIT = Object.freeze({ morale: 70, safety: 70, trust: 60, ownFunds: 3000 });
+
+// 工友闲话（04-STORY §5.2）。不用随机数：轮着说，先说今天发生的事，再挑最久没说的那句。
+// gapDays：两句状态话之间至少隔几天；cooldownDays：同一句状态话隔多少天才能再说（个别句子在 data/text.js 里另写）；
+// momentGapDays：今天发生的事（封顶、周年）隔几天就能说；toppingMinWu：主体工程量不低于它的楼封顶时才喊一声。
+export const CHATTER_RULES = Object.freeze({ gapDays: 12, momentGapDays: 3, cooldownDays: 120, toppingMinWu: 100 });
 
 // §1 关键日期
 export const KEY_DAYS = Object.freeze({

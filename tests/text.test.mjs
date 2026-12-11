@@ -1,10 +1,11 @@
 // tests/text.test.mjs — T02-B 文本数据校验
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { EVENTS } from '../src/game/data/events.js';
 import { NPCS, SIDE_NPCS } from '../src/game/data/npcs.js';
 import { ENDINGS, EPILOGUES, CREDITS } from '../src/game/data/endings.js';
-import { TUTORIAL, CHATTER, POLICY_COMMENTS, REPLY_TEMPLATES, TALK_TEMPLATES, STONE_CANDIDATES, BANNED } from '../src/game/data/text.js';
+import { TUTORIAL, CHATTER, POLICY_COMMENTS, REPLY_TEMPLATES, TALK_TEMPLATES, TALK_LINES, STONE_CANDIDATES, BANNED } from '../src/game/data/text.js';
 
 // 04 §0.2 效果记法白名单
 const EFFECT_VERBS = new Set(['cash', 'morale', 'safety', 'trust', 'quality', 'aff.', 'flag', 'mem', 'prod', 'prodPkg', 'mat', 'acc', 'delay', 'wu', 'rework', 'contract', 'policy', 'emergency', 'crew', 'payWages', 'weather', 'chain', 'fact', 'priority', 'inspect', 'chance', 'accident']);
@@ -124,4 +125,34 @@ test('stone candidates are <= 12 chars', () => {
 
 test('banned words list is non-empty', () => {
   assert.ok(BANNED.length > 0);
+});
+
+test('04-STORY 第 5.2、5.3、8.1、8.2 节与 data/text.js 的台词逐条一致（文档是来源，代码是搬运）', () => {
+  const doc = readFileSync(new URL('../docs/game/04-STORY.md', import.meta.url), 'utf8');
+  // 回话模板：多数是字符串数组，应急措施再嵌一层（{ typhoon_prep: [...] }）
+  const replies = Object.values(REPLY_TEMPLATES).flat(2).filter((line) => typeof line === 'string');
+  const lines = [
+    ...CHATTER.map((line) => line.text),
+    ...Object.values(TALK_LINES).flat().map((line) => line.text),
+    ...replies,
+    ...Object.values(POLICY_COMMENTS).map((comment) => comment.text),
+  ];
+  for (const line of lines) assert.ok(doc.includes(line), `04-STORY 里缺这句：${line}`);
+  // 聊天台词里用到的条件名必须是 talk.js 认得的；每个工友都要有兜底句
+  const known = new Set(['always', 'all_done', 'cash_negative', 'behind', 'M2', 'no_cranes', 'cranes', 'site_open', 'not_started',
+    'none_topped', 'crane_short', 'crane_idle', 'xiaoyu', 'E16', 'wages_owed', 'morale_low', 'canteen_done', 'no_crews',
+    'humid_facade', 'apprentice', 'well_protected', 'well_moved', 'well_buried', 'facade', 'safety_low', 'accidents', 'school_soon', 'semester']);
+  for (const [npc, list] of Object.entries(TALK_LINES)) {
+    assert.equal(list.at(-1).when, 'always', `${npc} 的最后一句必须是兜底`);
+    for (const line of list) assert.ok(known.has(line.when), `${npc} 的条件 ${line.when} 没有定义`);
+  }
+  // 聊天和闲话里的占位符都能被填上：写错名字会原样显示成 {xxx}
+  const talkKeys = ['day', 'pct', 'topped', 'facade', 'pkg', 'cranePkg', 'lack', 'idle', 'cash', 'behind', 'morale', 'safety', 'accidents', 'crews', 'owed', 'days', 'school'];
+  const chatterKeys = ['pkg', 'n', 'morale', 'safety', 'topped', 'left', 'pct'];
+  for (const line of Object.values(TALK_LINES).flat()) {
+    for (const key of line.text.match(/\{(\w+)\}/g) || []) assert.ok(talkKeys.includes(key.slice(1, -1)), `聊天占位符 ${key} 没有定义`);
+  }
+  for (const line of CHATTER) {
+    for (const key of line.text.match(/\{(\w+)\}/g) || []) assert.ok(chatterKeys.includes(key.slice(1, -1)), `闲话占位符 ${key} 没有定义`);
+  }
 });

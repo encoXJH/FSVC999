@@ -44,7 +44,6 @@ export const DISPATCH_TEXT = Object.freeze({
     storage: '场地堆不下了',
     ordered: '已订一批，第 {day} 天进场。',
     // 对讲播报
-    arrived: '混凝土进场 {n}。',
     short: '{pkg}没混凝土了，先停工。',
     emergency: '库存空了，已自动紧急采购一批，加急费 {cost} 万。下单提前备料可以省下这笔钱。',
     rainPour: '大雨天浇筑，主体质量要打折。能等就等雨停，或先暂停这栋楼。',

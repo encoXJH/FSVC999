@@ -23,7 +23,7 @@ import { materialsCutOff, financeState } from './finance.js';
 const MATERIAL_PHASES = new Set(['FD', 'ST', 'TR', 'FA']);
 import { ACCEPTANCE_TEXT } from './data/acceptance-text.js';
 import { directorTick } from './director.js';
-import { passiveTermLine } from './term-cards.js';
+import { passiveTermLine, termSiteReady } from './term-cards.js';
 import { TERM_CONSEQUENCE_RULES } from './data/term-consequences.js';
 import { coldPour, coldHandoffWait, noteLandscapeProgress, termConsequenceTick, accidentMultiplier as termAccidentMultiplier, noteTermAccident, hasDrainageConsequence } from './term-consequences.js';
 function eventsCheck(state) { eventsCheckImpl(state); return []; }
@@ -388,9 +388,16 @@ export function stepDay(state) {
   // 3. 剧本事件（T09 实现）
   outputs.push(...eventsCheck(state));
   rng.state = state.rng;
-  // 非互动节气只播报一句物候和工地提示，不暂停、不改数值（10-JIEQI §3）
+  // 非互动节气：播报物候；工地提示只在工地上有对应的活、且这个节气还没人说过时才说一句。不暂停、不改数值（10-JIEQI §3）
   const termLine = passiveTermLine(state.day);
-  if (termLine) outputs.push({ type: 'term', ...termLine });
+  if (termLine) {
+    outputs.push({ type: 'term', name: termLine.name, no: termLine.no, hou: termLine.hou });
+    if (termSiteReady(state, termLine.term)) {
+      state.terms ||= {};
+      (state.terms.tips ||= {})[termLine.term] = state.day;
+      outputs.push({ type: 'termTip', term: termLine.term, speaker: termLine.speaker, text: termLine.text });
+    }
+  }
 
   // 4. 汇总修正
   const mods = gatherMods(state);

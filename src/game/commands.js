@@ -204,11 +204,13 @@ function apply(state, cmd, options = {}) {
     case 'hire': {
       const def = TRADES[cmd.trade];
       const cur = state.crews[cmd.trade].n + state.crews[cmd.trade].incoming.reduce((a, i) => a + i.n, 0);
-      const n = Math.min(cmd.n, def.max - cur, hireCap(state));
+      const want = Math.min(cmd.n, def.max - cur);
+      const n = Math.min(want, hireCap(state));
       state.cash -= def.hireCost * n;
       state.spent.labor += def.hireCost * n;
       state.crews[cmd.trade].incoming.push({ arrive: state.day + def.arriveDays, n });
-      return { ok: true, summary: `已招募${def.name} ×${n}，预计第 ${state.day + def.arriveDays} 天进场`, truncated: n < cmd.n };
+      return { ok: true, op: 'hire', n, trade: def.name, arrive: state.day + def.arriveDays, max: def.max, limited: n < want, truncated: n < cmd.n,
+        summary: `已招募${def.name} ×${n}，预计第 ${state.day + def.arriveDays} 天进场` };
     }
     case 'dismiss': {
       const def = TRADES[cmd.trade];
@@ -216,7 +218,8 @@ function apply(state, cmd, options = {}) {
       state.crews[cmd.trade].n -= n;
       state.cash -= def.dismissCost * n;
       state.spent.labor += def.dismissCost * n;
-      return { ok: true, summary: `${def.name} ×${n} 退场，退场费 ${def.dismissCost * n} 万`, truncated: n < cmd.n };
+      return { ok: true, op: 'dismiss', n, trade: def.name, fee: def.dismissCost * n, truncated: n < cmd.n,
+        summary: `${def.name} ×${n} 退场，退场费 ${def.dismissCost * n} 万` };
     }
     case 'rent_crane': {
       const def = TRADES.crane;
@@ -225,51 +228,57 @@ function apply(state, cmd, options = {}) {
       state.cash -= def.hireCost * n;
       state.spent.equip += def.hireCost * n;
       state.cranes.incoming.push({ arrive: state.day + def.arriveDays, n });
-      return { ok: true, summary: `已租塔吊 ×${n}，预计第 ${state.day + def.arriveDays} 天立起来`, truncated: n < cmd.n };
+      return { ok: true, op: 'rent_crane', n, arrive: state.day + def.arriveDays, max: def.max, truncated: n < cmd.n,
+        summary: `已租塔吊 ×${n}，预计第 ${state.day + def.arriveDays} 天立起来` };
     }
     case 'return_crane': {
       const n = Math.min(cmd.n, state.cranes.n);
       state.cranes.n -= n;
       state.cash -= TRADES.crane.dismissCost * n;
       state.spent.equip += TRADES.crane.dismissCost * n;
-      return { ok: true, summary: `拆塔吊 ×${n}，拆除费 ${TRADES.crane.dismissCost * n} 万`, truncated: n < cmd.n };
+      return { ok: true, op: 'return_crane', n, truncated: n < cmd.n,
+        summary: `拆塔吊 ×${n}，拆除费 ${TRADES.crane.dismissCost * n} 万` };
     }
     case 'set_priority': {
       state.packages[cmd.pkg].priority = cmd.level;
       const names = { high: '优先', normal: '正常', low: '靠后', paused: '暂停' };
-      return { ok: true, summary: `${PACKAGES[cmd.pkg].name} 设为${names[cmd.level]}` };
+      return { ok: true, op: 'set_priority', level: cmd.level, pkg: PACKAGES[cmd.pkg].name,
+        summary: `${PACKAGES[cmd.pkg].name} 设为${names[cmd.level]}` };
     }
     case 'lock': {
       state.packages[cmd.pkg].locks[cmd.trade] = cmd.n;
-      return { ok: true, summary: `${cmd.n} 个${TRADES[cmd.trade].name}专门盯 ${PACKAGES[cmd.pkg].name}` };
+      return { ok: true, op: 'lock', n: cmd.n, trade: TRADES[cmd.trade].name, pkg: PACKAGES[cmd.pkg].name,
+        summary: `${cmd.n} 个${TRADES[cmd.trade].name}专门盯 ${PACKAGES[cmd.pkg].name}` };
     }
     case 'unlock': {
       state.packages[cmd.pkg].locks = { earth: 0, structure: 0, finish: 0 };
       state.packages[cmd.pkg].craneLock = 0;
-      return { ok: true, summary: `解除 ${PACKAGES[cmd.pkg].name} 的锁定` };
+      return { ok: true, op: 'unlock', pkg: PACKAGES[cmd.pkg].name, summary: `解除 ${PACKAGES[cmd.pkg].name} 的锁定` };
     }
     case 'assign_crane': {
       // 指派台数不能超过现有塔吊总数；实际能分到多少由分配器按工作面需求截断
       const total = state.cranes.n;
       const want = Math.max(0, Math.min(cmd.n, total));
       state.packages[cmd.pkg].craneLock = want;
-      return { ok: true, summary: want > 0 ? `${want} 台塔吊优先吊 ${PACKAGES[cmd.pkg].name}` : `${PACKAGES[cmd.pkg].name} 不再优先用塔吊` };
+      return { ok: true, op: 'assign_crane', n: want, pkg: PACKAGES[cmd.pkg].name,
+        summary: want > 0 ? `${want} 台塔吊优先吊 ${PACKAGES[cmd.pkg].name}` : `${PACKAGES[cmd.pkg].name} 不再优先用塔吊` };
     }
     case 'order_concrete': {
       const result = orderConcrete(state);
       if (!result.ok) return { ok: false, code: result.reason, human: '现在订不了' };
-      return { ok: true, summary: `已订混凝土，第 ${result.at} 天进场` };
+      return { ok: true, op: 'order_concrete', at: result.at, summary: `已订混凝土，第 ${result.at} 天进场` };
     }
     case 'set_policy': {
       state.policies[cmd.key] = cmd.value;
       if (cmd.key === 'safety') noteSafetyRescue(state, cmd.value);
-      return { ok: true, summary: `${POLICIES[cmd.key].name}改为${POLICIES[cmd.key].options[cmd.value].name}` };
+      return { ok: true, op: 'set_policy', key: cmd.key, value: cmd.value,
+        summary: `${POLICIES[cmd.key].name}改为${POLICIES[cmd.key].options[cmd.value].name}` };
     }
     case 'emergency': {
       const def = EMERGENCY[cmd.key];
       if (cmd.key === 'winter_cure' && state.emergency.winterCure) {
         noteRescue(state, cmd.key);
-        return { ok: true, summary: TERM_SITE_ADDITIONS.curingAlready };
+        return { ok: true, op: 'emergency', key: cmd.key, already: true, summary: TERM_SITE_ADDITIONS.curingAlready };
       }
       const cost = options.free ? 0 : def.cost;
       state.cash -= cost;
@@ -283,7 +292,7 @@ function apply(state, cmd, options = {}) {
       else if (cmd.key === 'dehumid') state.emergency.dehumid = true;
       else if (cmd.key === 'winter_cure') state.emergency.winterCure = true;
       noteRescue(state, cmd.key);
-      return { ok: true, summary: `${def.name}已执行，费用 ${cost} 万` };
+      return { ok: true, op: 'emergency', key: cmd.key, cost, summary: `${def.name}已执行，费用 ${cost} 万` };
     }
     case 'set_count': {
       const def = TRADES[cmd.trade];
@@ -303,7 +312,8 @@ function apply(state, cmd, options = {}) {
           ? { op: 'return_crane', n: cur - target }
           : { op: 'dismiss', trade: cmd.trade, n: cur - target });
       }
-      return { ok: true, summary: `${def.name}保持 ${total} ${crane ? '台' : '个'}` };
+      return { ok: true, op: 'set_count', trade: def.name, n: total, unit: crane ? '台' : '个',
+        summary: `${def.name}保持 ${total} ${crane ? '台' : '个'}` };
     }
     default:
       return { ok: true, summary: '' };

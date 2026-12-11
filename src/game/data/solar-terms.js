@@ -98,7 +98,7 @@ export const TERMS = Object.freeze({
   yushui: {
     name: '雨水', season: 'spring', hou: '獭祭鱼，候雁北，草木萌动', saying: '春雨贵如油',
     folk: '雨水前后正逢元宵，福州有“送灯”的习俗；正月廿九是福州独有的拗九节，家家煮拗九粥孝敬长辈。',
-    tip: { speaker: 'huang', text: '雨水一到，木料要垫高盖好，受了潮的模板会翘。' },
+    tip: { speaker: 'huang', text: '雨水一到，木料要垫高盖好，受了潮的模板会翘。', needs: 'structure' },
     card: {
       year: 2025, subject: '物理', speaker: 'huang', bonus: 'quality +1',
       prompt: '回南天又来了。黄师傅摸着新刷的内墙直摇头：“墙在出汗，地也在出汗。经理，你说这水是哪来的？”',
@@ -109,7 +109,7 @@ export const TERMS = Object.freeze({
   jingzhe: {
     name: '惊蛰', season: 'spring', hou: '桃始华，仓庚鸣，鹰化为鸠', saying: '春雷响，万物长',
     folk: '惊蛰春雷始鸣，冬眠的虫子被惊醒。民间有惊蛰吃梨的习俗。',
-    tip: { speaker: 'zhou', text: '春雷一响，塔吊和脚手架的防雷接地，我挨个再测一遍。' },
+    tip: { speaker: 'zhou', text: '春雷一响，塔吊和脚手架的防雷接地，我挨个再测一遍。', needs: 'cranes' },
     card: {
       year: 2023, subject: '物理', speaker: 'zhou', bonus: 'safety +2',
       prompt: '开工第六天，远处响了今年第一声春雷。第一批机械和临时配电箱正在进场，小周跑来问：“经理，雷雨季就在眼前，哪件事最该先做？”',
@@ -120,7 +120,7 @@ export const TERMS = Object.freeze({
   chunfen: {
     name: '春分', season: 'spring', hou: '玄鸟至，雷乃发声，始电', saying: '春分秋分，昼夜平分',
     folk: '春分这天昼夜等长，民间流行“竖蛋”和放风筝。',
-    tip: { speaker: 'li', text: '春分，昼夜一样长。往后白天越来越长，正是抢主体的好时候。' },
+    tip: { speaker: 'li', text: '春分，昼夜一样长。往后白天越来越长，正是抢主体的好时候。', needs: 'structure' },
     card: {
       year: 2024, subject: '物理', speaker: 'li',
       prompt: '午休时，几个年轻工人在水泥地上“春分竖蛋”，居然立住了。李工笑着问你：“经理，鸡蛋能立住，靠的是什么？”',
@@ -131,7 +131,7 @@ export const TERMS = Object.freeze({
   qingming: {
     name: '清明', season: 'spring', hou: '桐始华，田鼠化为鴽，虹始见', saying: '清明前后，种瓜点豆',
     folk: '清明扫墓，福州话叫“压纸”；家家用菠菠草汁和米浆做碧绿的菠菠粿。',
-    tip: { speaker: 'huang', text: '清明雨多，坑边别堆土。今天收工早一点，有人要回去扫墓。' },
+    tip: { speaker: 'huang', text: '清明雨多，坑边别堆土。今天收工早一点，有人要回去扫墓。', needs: 'crews' },
     card: {
       year: 2023, subject: '地理', speaker: 'li',
       prompt: '“清明时节雨纷纷。”场地刚平整完，基坑马上要开挖。李工摊开图纸：“春雨一下就是好几天，这坑怎么挖才稳妥？”',
@@ -175,7 +175,7 @@ export const TERMS = Object.freeze({
   mangzhong: {
     name: '芒种', season: 'summer', hou: '螳螂生，鵙始鸣，反舌无声', saying: '芒种不种，再种无用',
     folk: '芒种前后是端午，福州人包粽子、挂菖蒲，在江上“爬龙船”（赛龙舟）。',
-    tip: { speaker: 'li', text: '芒种一过就是梅雨，钢筋要垫高防锈，基坑的泵别断电。' },
+    tip: { speaker: 'li', text: '芒种一过就是梅雨，钢筋要垫高防锈，基坑的泵别断电。', needs: 'structure' },
     card: {
       year: 2023, subject: '数学', speaker: 'li',
       prompt: '梅雨来了。预报说今晚有暴雨，每小时雨量 50 毫米。一号基坑的面积是 2000 平方米，一台水泵每小时能排 30 立方米。李工说：“经理，你定，今晚这个坑要开几台泵？”',
@@ -186,7 +186,7 @@ export const TERMS = Object.freeze({
   xiazhi: {
     name: '夏至', season: 'summer', hou: '鹿角解，蜩始鸣，半夏生', saying: '不过夏至不热',
     folk: '夏至是北半球白昼最长的一天，古人立竿测影来确定它。民间有“冬至饺子夏至面”的说法。',
-    tip: { speaker: 'chen', text: '夏至日头最高，驾驶室里像蒸笼。中午那两个小时，我们错开吊。' },
+    tip: { speaker: 'chen', text: '夏至日头最高，驾驶室里像蒸笼。中午那两个小时，我们错开吊。', needs: 'cranes' },
     card: {
       year: 2025, subject: '地理', speaker: 'li',
       prompt: '夏至正午，太阳几乎就在头顶，楼的影子缩成窄窄一条。李工抬头看了看：“一年里今天影子最短。经理，这会儿太阳直射在哪条线上？”',
@@ -208,7 +208,7 @@ export const TERMS = Object.freeze({
   dashu: {
     name: '大暑', season: 'summer', hou: '腐草为萤，土润溽暑，大雨时行', saying: '小暑不算热，大暑三伏天',
     folk: '大暑是一年中最热的节气。福建莆田有“过大暑”的习俗，这天要吃荔枝、喝羊肉汤。',
-    tip: { speaker: 'zhou', text: '大暑，一年里最热。十一点到三点，露天的活我要求停。' },
+    tip: { speaker: 'zhou', text: '大暑，一年里最热。十一点到三点，露天的活我要求停。', needs: 'crews' },
     card: {
       year: 2023, subject: '生物', speaker: 'fang', bonus: 'morale +1',
       prompt: '大暑，地面温度过了五十度，工人们的衣服能拧出水。阿芳在备防暑的饮品，拿不定主意：“经理，给大家喝什么最合适？”',
@@ -219,7 +219,7 @@ export const TERMS = Object.freeze({
   liqiu: {
     name: '立秋', season: 'autumn', hou: '凉风至，白露降，寒蝉鸣', saying: '早立秋凉飕飕，晚立秋热死牛',
     folk: '立秋有“贴秋膘”“啃秋”的习俗，吃西瓜叫“咬秋”。',
-    tip: { speaker: 'chen', text: '立秋了，可台风还没走完。吊臂的回转制动，我每晚都检查。' },
+    tip: { speaker: 'chen', text: '立秋了，可台风还没走完。吊臂的回转制动，我每晚都检查。', needs: 'cranes' },
     card: {
       year: 2024, subject: '物理', speaker: 'zhou', bonus: 'safety +2',
       prompt: '立秋了，台风季还没过完。小周在给新来的工人讲防台：“台风来之前，塔吊要松开回转制动，让吊臂能跟着风自由转动。”她转头考你：“经理，这是为什么？”',
@@ -230,7 +230,7 @@ export const TERMS = Object.freeze({
   chushu: {
     name: '处暑', season: 'autumn', hou: '鹰乃祭鸟，天地始肃，禾乃登', saying: '处暑天还暑，好似秋老虎',
     folk: '“处”是终止的意思，处暑即暑气将止。东南沿海在这前后结束休渔，渔船开渔出海。',
-    tip: { speaker: 'li', text: '处暑，暑气要退了。混凝土还是得盖膜洒水，秋老虎晒得狠。' },
+    tip: { speaker: 'li', text: '处暑，暑气要退了。混凝土还是得盖膜洒水，秋老虎晒得狠。', needs: 'structure' },
     card: {
       year: 2023, subject: '化学', speaker: 'li', bonus: 'quality +1',
       prompt: '处暑，“秋老虎”还凶。教学楼的基础今天刚浇完混凝土，李工问：“经理，接下来这几天怎么伺候它？”',
@@ -241,7 +241,7 @@ export const TERMS = Object.freeze({
   bailu: {
     name: '白露', season: 'autumn', hou: '鸿雁来，玄鸟归，群鸟养羞', saying: '白露秋分夜，一夜凉一夜',
     folk: '福州有“白露必吃龙眼”的习俗，认为这一天的龙眼最补。',
-    tip: { speaker: 'huang', text: '白露了，早上架子上都是露水，等日头晒干了再上人。' },
+    tip: { speaker: 'huang', text: '白露了，早上架子上都是露水，等日头晒干了再上人。', needs: ['structure', 'finish'] },
     card: {
       year: 2024, subject: '生物', speaker: 'huang',
       prompt: '白露的清晨，一队大雁排成人字从工地上空飞过。黄师傅停下手里的活：“白露三候，‘鸿雁来，玄鸟归’。经理，这说的是什么？”',
@@ -263,7 +263,7 @@ export const TERMS = Object.freeze({
   hanlu: {
     name: '寒露', season: 'autumn', hou: '鸿雁来宾，雀入大水为蛤，菊有黄华', saying: '吃了寒露饭，单衣汉少见',
     folk: '寒露前后是重阳，福州人登于山、乌山，放风筝，老话说“九月九，风吹满天啸”。',
-    tip: { speaker: 'huang', text: '寒露，天干气爽，外墙的腻子和涂料最好干，这种天别浪费。' },
+    tip: { speaker: 'huang', text: '寒露，天干气爽，外墙的腻子和涂料最好干，这种天别浪费。', needs: 'finish' },
     card: {
       year: 2024, subject: '数学', speaker: 'li',
       prompt: '寒露天干，正好刷外墙。一面墙长 60 米、高 20 米，门窗洞口占了三成，每平方米要用 2 千克涂料。李工让你报个数：“这面墙至少备多少涂料？”',
@@ -274,7 +274,7 @@ export const TERMS = Object.freeze({
   shuangjiang: {
     name: '霜降', season: 'autumn', hou: '豺乃祭兽，草木黄落，蛰虫咸俯', saying: '霜降杀百草',
     folk: '霜降是秋季最后一个节气，各地有吃柿子的习俗。闽南老话说“一年补透透，不如补霜降”。',
-    tip: { speaker: 'chen', text: '霜降，早上吊臂上一层水汽，钢丝绳我先空转两圈再吊。' },
+    tip: { speaker: 'chen', text: '霜降，早上吊臂上一层水汽，钢丝绳我先空转两圈再吊。', needs: 'cranes' },
     card: {
       year: 2023, subject: '物理', speaker: 'chen',
       prompt: '霜降的早晨，老陈要吊一捆 4 吨重的钢筋。他在对讲里说：“经理，塔吊和杠杆一个道理：力矩 = 重量 × 幅度。我这台额定 80 吨·米，超了要翻车。你帮我算算，这捆料最远能送到多远？”',
@@ -296,7 +296,7 @@ export const TERMS = Object.freeze({
   xiaoxue: {
     name: '小雪', season: 'winter', hou: '虹藏不见，天气上升地气下降，闭塞而成冬', saying: '小雪封地，大雪封河',
     folk: '“小雪腌菜，大雪腌肉。”小雪前后，沿海人家开始晒鱼干、做腊味。',
-    tip: { speaker: 'huang', text: '北边小雪封地，要停工了。咱们福州不冻，活照干，就是砂浆别隔夜。' },
+    tip: { speaker: 'huang', text: '北边小雪封地，要停工了。咱们福州不冻，活照干，就是砂浆别隔夜。', needs: ['structure', 'finish'] },
     card: {
       year: 2024, subject: '地理', speaker: 'huang',
       prompt: '小雪这天，黄师傅的北方亲戚打来电话，说那边已经下雪停工了。他放下手机纳闷：“都叫小雪，怎么福州一片雪花也见不着？”',
@@ -307,7 +307,7 @@ export const TERMS = Object.freeze({
   daxue: {
     name: '大雪', season: 'winter', hou: '鹖鴠不鸣，虎始交，荔挺出', saying: '瑞雪兆丰年',
     folk: '“小雪腌菜，大雪腌肉。”大雪进补，也是南方人家灌香肠、晒腊肉的时候。',
-    tip: { speaker: 'li', text: '大雪，夜里凉了。新浇的楼板盖上棉毡，拆模要晚两天。' },
+    tip: { speaker: 'li', text: '大雪，夜里凉了。新浇的楼板盖上棉毡，拆模要晚两天。', needs: 'structure' },
     card: {
       year: 2023, subject: '化学', speaker: 'li', bonus: 'quality +1',
       prompt: '大雪，气温降到了个位数。木工班长来催：“夏天三天就拆模，现在怎么还不让拆？”李工把问题抛给你：“经理，你给他讲讲。”',

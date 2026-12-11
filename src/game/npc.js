@@ -2,10 +2,12 @@
 import { CHATTER } from './data/text.js';
 import { NPCS } from './data/npcs.js';
 import { PACKAGES } from './data/packages.js';
-import { restoreRng } from './state.js';
-import { allocate } from './alloc.js';
+import { CHATTER_RULES } from './data/config.js';
+import { BUILDING_PACKAGES, craneIdle, craneShortage, toppedCount, totalProgress } from './site-status.js';
 
 const ORAL_THRESHOLDS = [20, 50, 80];
+const RAIN = new Set(['light_rain', 'heavy_rain', 'storm', 'typhoon']);
+const BEHIND_SLOW = 20;   // 落后这么多天，第 600 天那句就说"比计划慢了些"
 
 // 事件好感不封顶；对话好感同一天累计最多 ±5
 export function changeAffinity(state, npc, delta, { talk = false } = {}) {
@@ -34,86 +36,86 @@ function checkOralUnlocks(state, npc, before) {
   }
 }
 
-// 每天最多一句；符合条件时 30% 概率；同一句冷却 60 天
+// 闲话：工地上真出了事才说一句，说的是此刻的事（带楼名和数字）。
+// 不用随机数，轮着说：先说今天发生的事（过了今天就没了），再挑最久没说的那句。
+// 这样既不消耗 state.rng（闲话改多改少都不影响工期和资金），频率也完全由 CHATTER_RULES 决定。
 export function npcLine(state) {
-  if (!state.npcChatter) state.npcChatter = { lastDay: 0, cooldowns: {}, craneIdleDays: 0, excellentDays: 0, pkgPhase: {} };
+  if (!state.npcChatter) state.npcChatter = { lastDay: 0, cooldowns: {}, craneIdleDays: 0, pkgPhase: {} };
   const c = state.npcChatter;
-  if (state.day - c.lastDay < 6) { updateWatch(state); return null; }
-  const eligible = CHATTER.filter((line) => matches(state, line.cond) && state.day - (c.cooldowns[line.cond] || -999) >= 60);
-  if (eligible.length === 0) { updateWatch(state); return null; }
-  const rng = restoreRng(state);
-  if (!rng.chance(0.3)) { state.rng = rng.state; updateWatch(state); return null; }
-  const line = rng.pick(eligible);
-  const text = line.text.replace('{pkg}', findPkgName(state, line.cond) || '工程');
-  state.rng = rng.state;
-  c.lastDay = state.day;
-  c.cooldowns[line.cond] = state.day;
+  const since = state.day - c.lastDay;
+  const saidAt = (line) => c.cooldowns[line.key || line.cond] ?? -999;
+  // 状态话：两句之间至少隔 gapDays，同一句冷却 cooldownDays（个别句子在数据里另写）。
+  // 今天发生的事：只受 momentGapDays 限制——封顶是每栋楼各自发生的事，不该被冷却吞掉；
+  // 同一件事的两种说法（共用 key）要保证只说一次，在数据里写明冷却。
+  const eligible = CHATTER.filter((line) => since >= (line.moment ? CHATTER_RULES.momentGapDays : CHATTER_RULES.gapDays)
+    && matches(state, line.cond)
+    && state.day - saidAt(line) >= (line.cooldown ?? (line.moment ? CHATTER_RULES.momentGapDays : CHATTER_RULES.cooldownDays)));
+  const line = pickLine(eligible, saidAt);
+  // 数字要在记账之前取：记账把各楼的阶段写成"现在"，"刚封顶的是哪栋"就查不到了
+  const v = line ? values(state, line.cond) : null;
   updateWatch(state);
-  return { speaker: line.speaker, text };
+  if (!line) return null;
+  c.lastDay = state.day;
+  c.cooldowns[line.key || line.cond] = state.day;
+  return { speaker: line.speaker, text: line.text.replace(/\{(\w+)\}/g, (_, key) => v[key] ?? '') };
+}
+
+// 今天发生的事优先；其余挑最久没说的（都没说过时按数据里的顺序）
+function pickLine(eligible, saidAt) {
+  let best = null;
+  for (const line of eligible) {
+    if (!best || (line.moment && !best.moment) || (line.moment === best.moment && saidAt(line) < saidAt(best))) best = line;
+  }
+  return best;
 }
 
 function matches(state, cond) {
   const m = state.metrics;
-  const w = state.weather.today.type;
-  const rain = ['light_rain', 'heavy_rain', 'storm', 'typhoon'].includes(w);
+  const behind = state.director?.behind || 0;
   switch (cond) {
-    case 'rain_continue': return rain && state.policies.rain === 'continue';
-    case 'crane_short': {
-      const assignments = allocate(state);
-      return Object.entries(state.packages).some(([id, p]) => {
-        const phase = PACKAGES[id].phases[p.phaseIdx];
-        return !p.doneDay && ['ST', 'TR'].includes(phase) && (PACKAGES[id].craneNeed || 0) > (assignments[id]?.cranes || 0);
-      });
-    }
-    case 'crane_idle': return state.npcChatter.craneIdleDays >= 5;
+    case 'rain_continue': return RAIN.has(state.weather.today.type) && state.policies.rain === 'continue';
+    case 'crane_short': return craneShortage(state).total > 0;
+    case 'crane_idle': return state.npcChatter.craneIdleDays >= 5 && craneIdle(state) >= 3;
     case 'morale_low': return m.morale < 40;
-    case 'morale_high': return m.morale > 85;
-    case 'cash_negative': return state.cash < 0;
-    case 'cash_very_negative': return state.cash < -10000;
     case 'safety_low': return m.safety < 50;
-    case 'fd_done': return phaseJustDone(state, 'FD');
-    case 'st_done': return phaseJustDone(state, 'ST');
-    case 'pkg_done': return Object.entries(state.packages).some(([id, p]) => p.doneDay === state.day);
-    case 'night_view': return state.policies.shift === 'night';
-    case 'heat': return w === 'heat';
-    case 'humid': return w === 'humid';
-    case 'day_365': return state.day === 365;
-    case 'day_600': return state.day >= 595 && state.day <= 605;
-    case 'spring_back': return state.day === 351 || state.day === 706;
+    case 'st_done': return !!justTopped(state);
     case 'quality_high': return m.quality >= 90;
-    case 'chen_sunny': return state.npcs.chen.aff >= 60 && w === 'sunny';
-    case 'excellent_30d': return state.npcChatter.excellentDays >= 30;
+    case 'day_365': return state.day === 365 && toppedCount(state) < BUILDING_PACKAGES.length;
+    case 'day_365_all': return state.day === 365 && toppedCount(state) >= BUILDING_PACKAGES.length;
+    case 'day_600_ok': return state.day >= 595 && state.day <= 605 && behind < BEHIND_SLOW;
+    case 'day_600_slow': return state.day >= 595 && state.day <= 605 && behind >= BEHIND_SLOW;
+    case 'spring_back': return state.day === 351 || state.day === 706;
     default: return false;
   }
 }
 
-function phaseJustDone(state, phase) {
-  return Object.entries(state.packages).some(([id, p]) => {
+// 今天刚封顶、而且主体工程量够大的楼（只有这些楼封顶时才喊一声）
+function justTopped(state) {
+  return Object.entries(state.packages).find(([id, p]) => {
     const prev = state.npcChatter.pkgPhase[id] ?? 0;
-    const phases = PACKAGES[id].phases;
-    return phases[prev] === phase && p.phaseIdx > prev;
+    return PACKAGES[id].phases[prev] === 'ST' && p.phaseIdx > prev && PACKAGES[id].wu.ST >= CHATTER_RULES.toppingMinWu;
   });
+}
+
+// 闲话里的数字：都取此刻的值（口径在 site-status.js）
+function values(state, cond) {
+  const short = craneShortage(state);
+  const topped = toppedCount(state);
+  const pkgId = cond === 'crane_short' ? short.first : cond === 'st_done' ? justTopped(state)?.[0] : null;
+  return {
+    pkg: pkgId ? PACKAGES[pkgId].name : '工程',
+    n: cond === 'crane_short' ? short.lack : craneIdle(state),
+    morale: Math.round(state.metrics.morale),
+    safety: Math.round(state.metrics.safety),
+    topped,
+    left: BUILDING_PACKAGES.length - topped,
+    pct: totalProgress(state),
+  };
 }
 
 function updateWatch(state) {
   const c = state.npcChatter;
-  const assignments = allocate(state);
-  const craneUsed = Object.values(assignments).reduce((sum, a) => sum + (a.cranes || 0), 0);
-  c.craneIdleDays = state.cranes.n - craneUsed >= 3 ? c.craneIdleDays + 1 : 0;
-  c.excellentDays = state.policies.quality === 'excellent' ? c.excellentDays + 1 : 0;
+  c.craneIdleDays = craneIdle(state) >= 3 ? (c.craneIdleDays || 0) + 1 : 0;
   for (const [id, p] of Object.entries(state.packages)) c.pkgPhase[id] = p.phaseIdx;
 }
 
-// 闲话里的 {pkg}：必须是"刚刚完成这件事的那个包"，不能是任何一个进度前进的包。
-// 例如 P02 刚进外装、P06 刚出正负零时，说"出正负零"要提 P06，不是排在前面的 P02。
-const PHASE_OF_COND = { fd_done: 'FD', st_done: 'ST' };
-export function findPkgName(state, cond) {
-  const phase = PHASE_OF_COND[cond];
-  const entry = Object.entries(state.packages).find(([id, p]) => {
-    if (cond === 'pkg_done') return p.doneDay === state.day;
-    const prev = state.npcChatter.pkgPhase[id] ?? 0;
-    if (!phase) return p.phaseIdx > prev;
-    return PACKAGES[id].phases[prev] === phase && p.phaseIdx > prev;
-  });
-  return entry ? PACKAGES[entry[0]].name : null;
-}

@@ -6,7 +6,7 @@ import { stepDay } from './sim.js';
 import { targetVday, siteDay, envFromState, smoothVday, builtHeight } from './visual-bridge.js';
 import { pushCameraOut } from './camera-guard.js';
 import { PACKAGES } from './data/packages.js';
-import { SPEEDS } from './data/config.js';
+import { SPEEDS, DEMO_SPEEDS } from './data/config.js';
 import { WEATHER } from './data/climate.js';
 import { BUILDINGS } from '../layout.js';
 import { createPickBoxes, createPicker } from './picking.js';
@@ -813,7 +813,7 @@ async function startGame() {
   let trailApproach = false;
   let homeVisible = false;
   let homeCamera = null;
-  const hud = createHud(gameUi, state, (s) => { commandResumeAt = 0; changeSpeed(s, true); }, {
+  const hud = createHud(gameUi, state, (s) => { changeSpeed(s, true); }, {
     onSettings: settingsPanel.open,
     onHome() {
       void openGameHome();
@@ -1667,7 +1667,6 @@ async function startGame() {
       trailView.update(trailSceneStatus(state));
       const center = trailView.pointOf(id);
       if (!center) return;
-      commandResumeAt = 0;
       changeSpeed(0);
       almanac.close();
       trailApproach = true;
@@ -1882,17 +1881,15 @@ async function startGame() {
   }
 
   const roster = createRoster(gameUi, state);
-  let commandResumeAt = 0, commandResumeSpeed = 1;
   const radio = createRadio(gameUi, state, async (text) => {
     radio.addLine('player', text);
     state.stats.radioTotal++;
-    // 发送时自动暂停；连续对讲时先结束上一段施工推进。
-    if (commandResumeAt) { changeSpeed(commandResumeSpeed); commandResumeAt = 0; }
+    // 发送时自动暂停，回话说完再按原来的速度继续。不再自动快进：下完指令就冲出去，玩家来不及看工地的反应。
     const prevSpeed = speed;
     const prevEvent = state.events.active;
     const waitingTrade = prevSpeed === 0 && siteGuidance.classList.contains('show') ? siteGuidance.dataset.trade : null;
     let arrivalDay = null;
-    let requestedSpeed = null, advanceAfterCommand = false;
+    let requestedSpeed = null;
     const requestRevision = speedRevision + 1;
     changeSpeed(0);
     radio.setBusy(true);
@@ -1900,8 +1897,6 @@ async function startGame() {
       const result = await localRadio(state, text);
       const speedAction = result.actions.find((action) => action.op === 'speed');
       if (speedAction) requestedSpeed = Math.max(0, Math.min(3, Math.round(Number(speedAction.value) || 0)));
-      advanceAfterCommand = requestedSpeed === null && prevSpeed > 0 && result.actions.some((action) =>
-        ['hire', 'dismiss', 'set_count', 'rent_crane', 'return_crane', 'set_priority', 'lock', 'resume', 'set_policy', 'emergency'].includes(action.op));
       const cameraAction = result.actions.find((action) => action.op === 'camera');
       const packageAction = result.actions.find((action) => ['set_priority', 'lock', 'unlock'].includes(action.op) && action.pkg);
       if (cameraAction) {
@@ -1920,7 +1915,10 @@ async function startGame() {
         modal.hide();
         if (isManagerDecision(prevEvent)) saveNow();
       }
-      radio.addLine(result.speaker, result.text, { typewriter: true });
+      // 每条回话由说话的人自己说；系统通知（节气判定等）用通知的样式
+      for (const line of result.lines || [{ speaker: result.speaker, text: result.text }]) {
+        radio.addLine(line.speaker, line.text, { typewriter: line.speaker !== 'system' });
+      }
       if (result.valid) state.stats.radioValid++;
       if (result.valid && !state.events.active) tutorialCheck(state);
       if (waitingTrade && state.crews[waitingTrade].incoming.length) {
@@ -1939,15 +1937,7 @@ async function startGame() {
     } finally {
       radio.setBusy(false);
       // 请求期间的手动切速优先，迟到的 AI 回复不能把它覆盖。
-      if (speedRevision === requestRevision) {
-        changeSpeed(requestedSpeed ?? prevSpeed);
-        if (advanceAfterCommand) {
-          commandResumeSpeed = prevSpeed;
-          commandResumeAt = performance.now() + 2400;
-          changeSpeed(3);
-          if (commandBadge.classList.contains('show')) commandBadge.textContent += ' · 施工推进中';
-        }
-      }
+      if (speedRevision === requestRevision) changeSpeed(requestedSpeed ?? prevSpeed);
 
       if (arrivalDay !== null && speed === 0) radio.setHint(SITE_GUIDANCE.resumeHint.replace('{day}', arrivalDay));
     }
@@ -2030,8 +2020,7 @@ async function startGame() {
     consequenceQueue.length = 0;
     consequenceResume = null;
     consequenceCard.hide();
-    const resumeSpeed = commandResumeAt ? commandResumeSpeed : speed;
-    commandResumeAt = 0;
+    const resumeSpeed = speed;
     changeSpeed(0);
     saveNow();
     homeCamera = {
@@ -2099,10 +2088,10 @@ async function startGame() {
       compactPanels.selectPanel('');
     } else {
       if (handsOnActive()) return;   // 动手玩法期间速度快捷键不生效，结束后恢复原速度
-      if (e.code === 'Space') { e.preventDefault(); commandResumeAt = 0; changeSpeed(speed === 0 ? lastNonZeroSpeed : 0, true); }
+      if (e.code === 'Space') { e.preventDefault(); changeSpeed(speed === 0 ? lastNonZeroSpeed : 0, true); }
       else if (e.key.toLowerCase() === 'p') roster.toggle();
       else if (e.key.toLowerCase() === 'j') almanac.toggle();
-      else if (['1', '2', '3'].includes(e.key)) { commandResumeAt = 0; changeSpeed(Number(e.key), true); }
+      else if (['1', '2', '3'].includes(e.key)) changeSpeed(Number(e.key), true);
     }
   });
 
@@ -2881,7 +2870,7 @@ async function startGame() {
     // 稍后选择的节气卡不挡住推进；其它待处理事件照常排队，等这张卡答完再弹出。
     const blocking = state.events.active && !deferred();
     if (speed > 0 && state.phase === 'play' && !blocking && !modal.visible) {
-      acc += dt * SPEEDS[speed];
+      acc += dt * (echoTrial || demoMode ? DEMO_SPEEDS : SPEEDS)[speed];
       let steps = 0;
       while (acc >= 1 && steps < 3 && !endingReady() && state.phase === 'play' && !blocking && !consequenceQueue.length && !(echoTrial && echoTrialFinished(state))) {
         const stewardDone = stewardTick(state);
@@ -2889,10 +2878,9 @@ async function startGame() {
         const outputs = stepDay(state);
         for (const output of outputs) {
           if (output.type === 'termConsequence') queueConsequence(output);
-          if (output.type === 'term') {
-            toast.show(TERM_CARD_TEXT.passive.replace('{name}', output.name).replace('{hou}', output.hou));
-            radio.addLine(output.speaker, output.text, { typewriter: true });
-          }
+          // 节气：物候只出通知；工地提示只在工地上有对应的活、且这个节气还没人说过时才说一句
+          if (output.type === 'term') toast.show(TERM_CARD_TEXT.passive.replace('{name}', output.name).replace('{hou}', output.hou));
+          if (output.type === 'termTip') radio.addLine(output.speaker, output.text, { typewriter: true });
           if (output.type === 'pkgDone') {
             audio.play('sfx_pkg_done.mp3');
             if (!state.events.active && performance.now() - lastCompletionFocus > 4000) {
@@ -2926,8 +2914,7 @@ async function startGame() {
           // 预警音是柔和的双音（−17 LUFS），按原音量 0.65 播放会被紧张音乐盖住，改为与其他通知音同档
           else if (output.type === 'accident' || output.type === 'weatherWarn') audio.play('sfx_alarm.mp3', 'sfx', 1);
           if (output.type === 'notice' && output.text) radio.addLine('system', output.text, { typewriter: true });
-          // 混凝土：进场、缺料、紧急采购、大雨浇筑各播报一次
-          if (output.type === 'concreteArrived') radio.addLine('system', fill(SCHEDULE_TEXT.concrete.arrived, { n: Math.round(output.amount) }));
+          // 混凝土：缺料、紧急采购、大雨浇筑各播报一次。进场不再播报：下单时已经说了哪天进场，进场再说一遍只是刷屏。
           if (output.type === 'concreteShort' && !concreteShortSaid) {
             concreteShortSaid = true;
             radio.addLine('system', fill(SCHEDULE_TEXT.concrete.short, { pkg: PACKAGES[output.pkg].name }), { typewriter: true });
@@ -2998,10 +2985,6 @@ async function startGame() {
     envCur.fog += (env.fog - envCur.fog) * k;
 
     const now = performance.now();
-    if (commandResumeAt && now >= commandResumeAt && !state.events.active) {
-      changeSpeed(commandResumeSpeed);
-      commandResumeAt = 0;
-    }
 
     const markerAge = (now - markerStart) / 1000;
     focusMarker.visible = markerAge < 2.6;

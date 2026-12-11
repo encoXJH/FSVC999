@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { TERM_CALENDAR, TERMS, TERM_ORDER, TERM_CARD_RULES } from '../src/game/data/solar-terms.js';
 import { TRAIL_CLUES } from '../src/game/data/trail.js';
 import { TERM_SCHEDULE, CONTRACT_TERMS, termOnDay, currentTerm, nextTerm, cardOccurrence, isCardDay } from '../src/game/solar-terms.js';
-import { TERM_EVENTS, TRAIL_EVENTS, QUIZ_EVENTS, termEventId, termSummary, termStatus, passiveTermLine } from '../src/game/term-cards.js';
+import { TERM_EVENTS, TRAIL_EVENTS, QUIZ_EVENTS, termEventId, termSummary, termStatus, passiveTermLine, termSiteReady } from '../src/game/term-cards.js';
+import { PACKAGES } from '../src/game/data/packages.js';
 import { createState, dateOf } from '../src/game/state.js';
 import { stepDay } from '../src/game/sim.js';
 import { parseEffect } from '../src/game/effects.js';
@@ -155,13 +156,17 @@ test('节气卡不计入“近期事件”，不挤占导演的随机事件', ()
   assert.deepEqual(state.events.queue, ['E01']);
 });
 
-test('互动节气当天弹卡，其余节气只播报一句工地提示', () => {
+test('互动节气当天弹卡，其余节气播报物候；工地提示只在工地上有对应的活时说', () => {
   const state = createState(11);
   const seen = [];
+  const tips = [];
   let cards = 0;
   while (state.day <= 60) {
     const outputs = stepDay(state);
-    for (const output of outputs) if (output.type === 'term') seen.push([state.day - 1, output.name, output.speaker]);
+    for (const output of outputs) {
+      if (output.type === 'term') seen.push([state.day - 1, output.name]);
+      if (output.type === 'termTip') tips.push([state.day - 1, output.term, output.speaker]);
+    }
     while (state.events.active) {
       const event = getActiveEvent(state);
       if (event.kind === 'term') cards++;
@@ -169,10 +174,48 @@ test('互动节气当天弹卡，其余节气只播报一句工地提示', () =>
     }
   }
   assert.equal(cards, 2, '惊蛰（第 6 天）和清明（第 36 天）');
-  assert.deepEqual(seen, [[21, '春分', 'li'], [51, '谷雨', 'fang']]);
+  // 物候每次交节都播报；这一局没有队伍、没有塔吊，所以只有不挑工地的谷雨有人说话
+  assert.deepEqual(seen, [[21, '春分'], [51, '谷雨']]);
+  assert.deepEqual(tips, [[51, 'guyu', 'fang']], '春分那句说的是抢主体，场上没楼在盖主体就不说');
   assert.equal(passiveTermLine(6), null);
   const passive = TERM_SCHEDULE.filter((item) => item.day <= DEADLINE && passiveTermLine(item.day));
   assert.equal(passive.length, 66 - 24);
+});
+
+test('工地提示：24 个节气各只说一次；提到塔吊、主体、外装的句子要有对应的活才说', () => {
+  const ready = (state, key) => termSiteReady(state, key);
+  const idle = createState(3);
+  assert.equal(ready(idle, 'guyu'), true, '不挑工地的句子：交节当天就说');
+  assert.equal(ready(idle, 'chunfen'), false, '没楼在盖主体：不说"正是抢主体的好时候"');
+  assert.equal(ready(idle, 'xiazhi'), false, '没有塔吊：不说"驾驶室里像蒸笼"');
+  assert.equal(ready(idle, 'hanlu'), false, '没楼在做外装：不说外墙腻子');
+  idle.cranes.n = 2;
+  assert.equal(ready(idle, 'xiazhi'), true);
+  idle.packages.P02.phaseIdx = PACKAGES.P02.phases.indexOf('ST');
+  assert.equal(ready(idle, 'chunfen'), true);
+  idle.packages.P02.phaseIdx = PACKAGES.P02.phases.indexOf('FA');
+  assert.equal(ready(idle, 'hanlu'), true);
+  // 说过一次就不再重复：同一个节气第二年交节时不再说
+  idle.terms = { tips: { guyu: 51 } };
+  assert.equal(ready(idle, 'guyu'), false);
+  // 标了 needs 的只有 14 个，其余 10 个不挑工地
+  const marked = TERM_ORDER.filter((key) => TERMS[key].tip.needs);
+  assert.equal(marked.length, 14);
+  for (const key of marked) {
+    const needs = [TERMS[key].tip.needs].flat();
+    assert.ok(needs.every((need) => ['cranes', 'crews', 'structure', 'finish'].includes(need)), `${key} 的 needs 写错了`);
+  }
+});
+
+test('一整年里每个节气的工地提示最多说一次', () => {
+  const state = createState(11);
+  const tips = [];
+  while (state.day <= 400) {
+    for (const output of stepDay(state)) if (output.type === 'termTip') tips.push(output.term);
+    while (state.events.active) applyChoice(state, state.events.active, getActiveEvent(state).options[0].key);
+  }
+  assert.equal(tips.length, new Set(tips).size, `有节气说了不止一次：${tips.join('、')}`);
+  assert.ok(tips.length <= 24);
 });
 
 test('寻迹：挖出古井后依次出现 5 条线索，答错隔 15 天再问', () => {

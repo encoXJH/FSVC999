@@ -6,6 +6,7 @@ import { TERM_SCHEDULE, CONTRACT_TERMS, cardOccurrence, currentTerm, nextTerm } 
 import { recordTermAnswer } from './term-consequences.js';
 import { TERM_CONSEQUENCES } from './data/term-consequences.js';
 import { TERM_TASKS } from './data/term-tasks.js';
+import { PACKAGES } from './data/packages.js';
 
 const KEYS = ['A', 'B', 'C'];
 export const termEventId = (key) => `J_${key}`;
@@ -170,4 +171,28 @@ export function passiveTermLine(day) {
   if (!item || cardOccurrence(item.key)?.index === item.index) return null;
   const term = TERMS[item.key];
   return { term: item.key, name: term.name, no: item.no, speaker: term.tip.speaker, text: term.tip.text, hou: term.hou };
+}
+
+// 工地提示说不说，看两件事（10-JIEQI §3）：
+// 1. 这个节气有没有人说过——同一句每年重复只会变成噪音，24 个节气各只说一次；
+// 2. 这句提示里提到的事，工地上现在有没有——没塔吊就不说"驾驶室里像蒸笼"，没楼在盖主体就不说"正是抢主体的好时候"。
+// 提示只在交节当天说；当天条件不满足就不说。返回 true 表示可以说。
+export function termSiteReady(state, key) {
+  if (state.terms?.tips?.[key]) return false;
+  const needs = TERMS[key]?.tip?.needs;
+  // needs 可以是一个标记（'cranes'）或几个标记之一（['structure', 'finish']）
+  return !needs || [needs].flat().some((need) => siteHas(state, need));
+}
+
+const inPhase = (state, phases) => Object.entries(state.packages)
+  .some(([id, pkg]) => !pkg.doneDay && phases.includes(PACKAGES[id].phases[pkg.phaseIdx]));
+
+function siteHas(state, need) {
+  switch (need) {
+    case 'cranes': return state.cranes.n > 0;
+    case 'crews': return Object.values(state.crews).some((crew) => crew.n > 0);
+    case 'structure': return inPhase(state, ['FD', 'ST', 'TR']);
+    case 'finish': return inPhase(state, ['FA']);
+    default: return false;
+  }
 }
