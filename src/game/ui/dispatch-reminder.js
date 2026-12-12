@@ -29,10 +29,15 @@ export function createDispatchReminder(onLocate, onDismiss) {
     current = reminder;
     if (el.hidden !== !reminder) el.hidden = !reminder;
     if (!reminder) return;
-    const { id, trade, target, missing } = reminder;
-    const text = TEXT.reminderMessage.replace('{phase}', TEXT.reminderPhases[id])
-      .replace('{trade}', TRADES[trade].name).replace('{target}', target).replace('{missing}', missing)
-      .replaceAll('{unit}', trade === 'crane' ? TEXT.craneUnit : TEXT.crewUnit);
+    const { id, trade, faces, have, pending, missing } = reminder;
+    const unit = trade === 'crane' ? TEXT.craneUnit : TEXT.crewUnit;
+    const detail = (pending > 0 ? TEXT.reminderDetailPending : TEXT.reminderDetail)
+      .replace('{facesLabel}', trade === 'crane' ? TEXT.reminderFaces.crane : TEXT.reminderFaces.crew)
+      .replace('{faces}', faces).replace('{have}', have).replace('{pending}', pending)
+      .replaceAll('{unit}', unit);
+    const text = TEXT.reminderMessage.replace('{phase}', TEXT.reminderPhases[id] || '')
+      .replace('{trade}', TRADES[trade].name).replace('{missing}', missing)
+      .replace('{detail}', detail).replaceAll('{unit}', unit);
     if (message.textContent !== text) message.textContent = text;
   }
   return { el, update };

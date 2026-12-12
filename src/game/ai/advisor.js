@@ -68,11 +68,11 @@ function detectBottlenecks(state) {
     });
   }
 
-  // 规则 3：处于 ST 的包缺塔吊
+  // 规则 3：处于主体或网架阶段、此刻能施工的包缺塔吊（和待办列表、闲话同一口径）
   const assignments = allocate(state);
   for (const [id, p] of Object.entries(state.packages)) {
     const phase = PACKAGES[id].phases[p.phaseIdx];
-    if (p.doneDay || phase !== 'ST') continue;
+    if (p.doneDay || !['ST', 'TR'].includes(phase) || !canWork(state, id)) continue;   // 暂停中、等验收的楼不分塔吊，不算缺
     const need = PACKAGES[id].craneNeed || 0;
     const got = assignments[id]?.cranes || 0;
     if (need > got) {
@@ -84,8 +84,10 @@ function detectBottlenecks(state) {
     }
   }
 
-  // 规则 5：约 d 天后进外装，装饰队还是 0
-  if (state.crews.finish.n === 0 && state.day > 300) {
+  // 规则 5：已经有楼在做外装（或刚做完主体、等验收，马上进外装），装饰队却一个都没有
+  const finishSoon = Object.entries(state.packages).some(([id, pkg]) => !pkg.doneDay
+    && (PACKAGES[id].phases[pkg.phaseIdx] === 'FA' || pkg.wait > 0));
+  if (state.crews.finish.n === 0 && !state.crews.finish.incoming.length && state.day > 300 && finishSoon) {
     results.push({
       desc: '装饰队还是 0，外装将受影响',
       advice: '提前招装饰队',
@@ -126,11 +128,15 @@ function crewBottlenecks(state) {
   for (const trade of ['earth', 'structure', 'finish']) {
     const crew = state.crews[trade];
     if (crew.n > 0) continue;
+    // 室外阶段土方队和装饰队都可以干：别的工种已经在干（或已经在路上），这个工种就不缺
+    const covered = (pkg) => phaseTrades(PACKAGES[pkg].phases[state.packages[pkg].phaseIdx])
+      .some((t) => t !== trade && (state.crews[t].n > 0 || state.crews[t].incoming.length > 0));
     const id = Object.keys(PACKAGES).find((pkg) => canWork(state, pkg)
-      && phaseTrades(PACKAGES[pkg].phases[state.packages[pkg].phaseIdx]).includes(trade));
+      && phaseTrades(PACKAGES[pkg].phases[state.packages[pkg].phaseIdx]).includes(trade) && !covered(pkg));
     if (!id) continue;
     const format = (template) => template.replace('{pkg}', PACKAGES[id].name).replace('{trade}', TRADES[trade].name);
     if (crew.incoming.length) {
+      // 队伍已经在路上：只说哪天进场，不催招人
       const day = Math.min(...crew.incoming.map((team) => team.arrive));
       results.push({ desc: format(ADVISOR_CREW.onWay).replace('{day}', day), advice: ADVISOR_CREW.wait, actions: [] });
     } else {

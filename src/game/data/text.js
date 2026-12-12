@@ -252,10 +252,14 @@ export const DISPATCH_TEXT = Object.freeze({
   locate: '定位到调度',
   reminderTitle: '调度提醒',
   dismissReminder: '暂不提醒',
-  reminderMessage: '{phase}：{trade}建议补到 {target} {unit}，还差 {missing} {unit}。',
+  // 提醒只报工地上此刻的实际数字：还缺多少、工作面多少、已有多少、在途多少
+  reminderMessage: '{phase}：{trade}还缺 {missing} {unit}（{detail}）。',
+  reminderDetail: '{facesLabel} {faces} {unit}，已有 {have} {unit}',
+  reminderDetailPending: '{facesLabel} {faces} {unit}，已有 {have} {unit}，在途 {pending} {unit}',
+  reminderFaces: { crew: '工作面', crane: '需求' },
   reminderPhases: {
-    'earth-start': '开工', 'structure-start': '场平完成', 'crane-start': '进入主体',
-    'structure-200': '第 200 天扩编', 'structure-330': '第 330 天扩编', 'finish-330': '外装准备',
+    'earth-start': '开工', 'earth-work': '土方施工', 'structure-start': '基础施工', 'structure-st': '主体施工',
+    'crane-start': '主体施工', 'finish-330': '外装施工',
   },
   craneUnit: '台', crewUnit: '个',
   indicators: '现场指标',

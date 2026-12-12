@@ -12,7 +12,7 @@ export const DISPATCH_TEXT = Object.freeze({
   // 待办条目的类型名
   level: Object.freeze({ empty: '缺人', short: '缺塔吊', idle: '未指派' }),
   // 怎么才能补上
-  fix: Object.freeze({ assign: '可派', pull: '要从别处调', hire: '要招人' }),
+  fix: Object.freeze({ assign: '可派', pull: '要从别处调', hire: '要招人', coming: '队伍在路上，等进场', rent: '要租' }),
   // 指派面板
   panel: Object.freeze({
     crew: '队伍',

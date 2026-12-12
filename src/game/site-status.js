@@ -1,7 +1,7 @@
 // src/game/site-status.js — 工地此刻的状态读数（纯函数，只读 state）
 // 闲话、聊天都要问"工地现在怎么样"。口径放在一处，免得各处各算一套。
 import { PACKAGES } from './data/packages.js';
-import { allocate } from './alloc.js';
+import { allocate, canWork } from './alloc.js';
 import { SEMESTER_DAY } from './data/config.js';
 
 export const BUILDING_PACKAGES = Object.keys(PACKAGES).filter((id) => id >= 'P02' && id <= 'P14');
@@ -55,7 +55,7 @@ export function criticalPackage(state) {
   return best;
 }
 
-// 缺塔吊：正在做主体或网架、分到的塔吊却不够的包。
+// 缺塔吊：正在做主体或网架、此刻能施工、分到的塔吊却不够的包（暂停中、等验收的楼不分塔吊，不算缺）。
 // 返回 { total: 一共缺几台, first: 缺得最久的那个包的 id, lack: 它缺几台 }；不缺时 first 为 null
 export function craneShortage(state) {
   const assignments = allocate(state);
@@ -64,7 +64,7 @@ export function craneShortage(state) {
   let lack = 0;
   for (const [id, pkg] of Object.entries(state.packages)) {
     const phase = PACKAGES[id].phases[pkg.phaseIdx];
-    if (pkg.doneDay || !['ST', 'TR'].includes(phase)) continue;
+    if (pkg.doneDay || !['ST', 'TR'].includes(phase) || !canWork(state, id)) continue;
     const short = (PACKAGES[id].craneNeed || 0) - (assignments[id]?.cranes || 0);
     if (short <= 0) continue;
     total += short;

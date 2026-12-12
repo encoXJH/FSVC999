@@ -397,3 +397,47 @@ test('调度面板：混凝土条显示库存、够用几天和下单按钮；�
   assert.match(root.querySelector('.dispatch-concrete-text').textContent, /已用完/);
   assert.equal(root.querySelector('#dispatch-concrete').classList.contains('out'), true);
 });
+
+
+test('待办：队伍已经在路上时写"等进场"，不再写"要招人"', () => {
+  const s = site(0);
+  assert.equal(packageNeed(s, 'P02', allocate(s)).fix, 'hire', '一个队都没有：要招人');
+  s.crews.structure.incoming = [{ n: 2, arrive: 66 }];
+  const need = packageNeed(s, 'P02', allocate(s));
+  assert.deepEqual([need.level, need.text, need.fix], ['empty', '缺结构队', 'coming']);
+});
+
+test('待办：塔吊一台都没有时写"要租"，不写"要招人"', () => {
+  const s = site(6);
+  s.packages.P02.phaseIdx = 2; s.packages.P02.prog = 10;
+  let need = packageNeed(s, 'P02', allocate(s));
+  assert.deepEqual([need.level, need.text, need.fix], ['short', '塔吊 0/4', 'rent']);
+  s.cranes.incoming = [{ n: 2, arrive: 66 }];
+  assert.equal(packageNeed(s, 'P02', allocate(s)).fix, 'coming');
+  s.cranes.incoming = [];
+  s.cranes.n = 1;
+  assert.equal(packageNeed(s, 'P02', allocate(s)).fix, 'pull');
+});
+
+test('待办：室外阶段两种队伍共用工作面——有人干就不报缺人；空着时报能立刻补上的那个', () => {
+  const s = createState(1);
+  s.day = 760;
+  s.packages.P01.doneDay = 40;
+  s.flags.E21_done = true;
+  for (const [id, pkg] of Object.entries(s.packages)) {
+    if (id === 'P01') continue;
+    if (id === 'P15' || id === 'P16') { pkg.phaseIdx = PACKAGES[id].phases.indexOf('OUT'); pkg.startDay = 700; pkg.prog = 10; continue; }
+    pkg.doneDay = 740; pkg.phaseIdx = PACKAGES[id].phases.length - 1; pkg.startDay = 100;
+  }
+  // 土方队在干：不再报"缺装饰队"
+  s.crews.earth.n = 4;
+  const a = allocate(s);
+  assert.deepEqual([a.P15.earth, a.P16.earth], [3, 1]);
+  assert.deepEqual(listNeeds(s, a, { includeAll: true }).filter((n) => n.level === 'empty'), []);
+  // 一个队都没有：报第一种（和招人引导的口径一致），要招人
+  s.crews.earth.n = 0;
+  assert.deepEqual(listNeeds(s, allocate(s)).map((n) => `${n.id}/${n.text}/${n.fix}`), ['P15/缺土方队/hire', 'P16/缺土方队/hire']);
+  // 只有 2 个装饰队：它们都在 P15 上，P16 空着——报装饰队、从别处调
+  s.crews.finish.n = 2;
+  assert.deepEqual(listNeeds(s, allocate(s)).map((n) => `${n.id}/${n.text}/${n.fix}`), ['P16/缺装饰队/pull']);
+});

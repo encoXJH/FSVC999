@@ -387,9 +387,12 @@ test('调度提醒显示当期缺口并将定位和暂不提醒交给调用方',
   const actions = [];
   const reminder = createDispatchReminder((item) => actions.push(['locate', item.trade]), (item) => actions.push(['dismiss', item.id]));
   assert.equal(reminder.el.hidden, true);
-  reminder.update({ id: 'crane-start', trade: 'crane', target: 10, missing: 3 });
+  reminder.update({ id: 'crane-start', trade: 'crane', faces: 10, have: 5, pending: 2, target: 10, missing: 3 });
   assert.equal(reminder.el.hidden, false);
-  assert.match(reminder.el.textContent, /塔吊建议补到 10 台，还差 3 台/u);
+  assert.match(reminder.el.textContent, /主体施工：塔吊还缺 3 台（需求 10 台，已有 5 台，在途 2 台）/u);
+  reminder.update({ id: 'earth-work', trade: 'earth', faces: 14, have: 4, pending: 0, target: 6, missing: 2 });
+  assert.match(reminder.el.textContent, /土方施工：土方队还缺 2 个（工作面 14 个，已有 4 个）/u);
+  reminder.update({ id: 'crane-start', trade: 'crane', faces: 10, have: 5, pending: 2, target: 10, missing: 3 });
   const [locate, dismiss] = reminder.el.querySelectorAll('button');
   locate.click();
   dismiss.click();

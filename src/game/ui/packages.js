@@ -1,6 +1,7 @@
 // src/game/ui/packages.js — 左栏：工程包列表
 import { PACKAGES, PHASES } from '../data/packages.js';
 import { packageWu, phaseWu } from '../effects.js';
+import { canWork } from '../alloc.js';
 
 const PRIORITY_NAMES = { high: '优先', normal: '正常', low: '靠后', paused: '暂停' };
 
@@ -63,8 +64,8 @@ export function createPackagesPanel(root, state, onSelect, onPriority) {
       const cls = `pkg-item ${pkg.priority}`;
       if (item.lastCls !== cls) { item.lastCls = cls; item.root.className = cls; }
 
-      // 塔吊不够的包亮红灯：看分配器实际分到几台，不是看一个不存在的字段
-      const needCrane = !!PHASES[phase]?.crane && def.craneNeed > 0 && !pkg.doneDay;
+      // 塔吊不够的包亮红灯：看分配器实际分到几台。暂停中、等验收的楼不分塔吊，不亮（和待办列表同一口径）
+      const needCrane = !!PHASES[phase]?.crane && def.craneNeed > 0 && !pkg.doneDay && canWork(state, id);
       const got = assignments?.[id]?.cranes || 0;
       const craneShort = !!assignments && needCrane && got < def.craneNeed;
       if (item.lastShort !== craneShort) { item.lastShort = craneShort; item.craneWarn.style.display = craneShort ? 'inline' : 'none'; }
