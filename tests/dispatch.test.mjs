@@ -441,3 +441,38 @@ test('待办：室外阶段两种队伍共用工作面——有人干就不报�
   s.crews.finish.n = 2;
   assert.deepEqual(listNeeds(s, allocate(s)).map((n) => `${n.id}/${n.text}/${n.fix}`), ['P16/缺装饰队/pull']);
 });
+
+
+test('调度面板：混凝土条按较大的日用量估算；紧张时写"只够 N 天"并标为紧张；用过料后没料的日子不再写"还没开始用"', (t) => {
+  const { root } = installDom(t);
+  const s = site(6);
+  const panel = createDispatchPanel(root, s, { onOrder: () => {} });
+  const text = () => root.querySelector('.dispatch-concrete-text').textContent;
+  const bar = () => root.querySelector('#dispatch-concrete');
+  const order = () => root.querySelector('.dispatch-order');
+  // 从没用过料
+  panel.update(allocate(s));
+  assert.match(text(), /库存 60 · 还没开始用/);
+  assert.equal(bar().classList.contains('low'), false);
+  assert.equal(order().classList.contains('urgent'), false);
+  // 昨天用了 10、今天还没用：按 10 算
+  s.concrete.lastUse = 0; s.concrete.prevUse = 10; s.concrete.totalUsed = 100;
+  panel.update(allocate(s));
+  assert.match(text(), /库存 60 · 够用 6 天/);
+  // 只够 1 天：写"只够 1 天"，标为紧张，"订一批"变成实心按钮
+  s.concrete.stock = 15;
+  panel.update(allocate(s));
+  assert.match(text(), /库存 15 · 只够 1 天/);
+  assert.equal(bar().classList.contains('low'), true);
+  assert.equal(order().classList.contains('urgent'), true);
+  // 今天会用完
+  s.concrete.stock = 5;
+  panel.update(allocate(s));
+  assert.match(text(), /库存 5 · 今天会用完/);
+  // 用过料、这两天没用：写"这两天没用料"，不再写"还没开始用"
+  s.concrete.stock = 4; s.concrete.lastUse = 0; s.concrete.prevUse = 0;
+  panel.update(allocate(s));
+  assert.match(text(), /库存 4 · 这两天没用料/);
+  assert.doesNotMatch(text(), /还没开始用/);
+  assert.equal(bar().classList.contains('low'), false);
+});

@@ -95,6 +95,7 @@ import { createDemo, DEMO_CHAPTERS } from './demo.js';
 import { ECHO_CHAPTER, ECHO_SCENE, ECHO_SHOTS, ECHO_TEXT, ECHO_TRIAL } from './data/echo-trial.js';
 import { ACCEPTANCE_TEXT } from './data/acceptance-text.js';
 import { DISPATCH_TEXT as SCHEDULE_TEXT } from './data/dispatch-text.js';
+import { concreteStatus } from './concrete.js';
 import { PROGRESS_WITHHOLD_BELOW, CONCRETE_LEAD_DAYS } from './data/config.js';
 import { echoTrialFinished, echoTrialChoice, echoTrialExcerpt } from './echo-trial.js';
 import { createEchoSiteView } from './echo-site-view.js';
@@ -906,13 +907,7 @@ async function startGame() {
       if (r.ok) saveNow();
       dispatchPanel.update(allocate(state));
     },
-    onOrder() {
-      const r = execute(state, { op: 'order_concrete' });
-      if (r.ok) radio.addLine('system', fill(SCHEDULE_TEXT.concrete.ordered, { day: state.day + CONCRETE_LEAD_DAYS }));
-      toast.show(r.ok ? r.summary : r.human);
-      if (r.ok) saveNow();
-      dispatchPanel.update(allocate(state));
-    },
+    onOrder: () => orderConcrete(),
   });
 
   // 混凝土条并入顶栏，不占面板
@@ -1714,6 +1709,31 @@ async function startGame() {
   let echoArriving = false, echoFocused = null;
   let progressWithheld = false;   // 上一次进度款是否被扣发，用来只在状态变化时播报
   let concreteShortSaid = false, rainPourSaid = false;   // 缺料和大雨浇筑各只提醒一次
+  let concreteLowSaid = false;   // 快见底提醒：说过一次后，玩家补上料（或库存缓过来）才会再说
+  // 混凝土快见底、又没有在途订单：李工提醒一次。原来只有停工之后才说，玩家根本注意不到顶栏那行字。
+  // 下单（顶栏的"订一批"和提醒浮条里的按钮共用）：下单不扣钱，两天后进场
+  function orderConcrete() {
+    const r = execute(state, { op: 'order_concrete' });
+    if (r.ok) radio.addLine('system', fill(SCHEDULE_TEXT.concrete.ordered, { day: state.day + CONCRETE_LEAD_DAYS }));
+    toast.show(r.ok ? r.summary : r.human);
+    if (r.ok) saveNow();
+    dispatchPanel.update(allocate(state));
+    return r;
+  }
+  // 此刻有没有楼在浇主体或网架（没有的话库存再少也无所谓，不提醒）
+  const concreteInUse = () => Object.entries(state.packages).some(([id, pkg]) => !pkg.doneDay
+    && ['ST', 'TR'].includes(PACKAGES[id].phases[pkg.phaseIdx]));
+  function updateConcreteNotice() {
+    const cs = concreteStatus(state);
+    if (cs.low && cs.inTransit <= 0 && cs.canOrder && concreteInUse()) {
+      if (!concreteLowSaid) {
+        concreteLowSaid = true;
+        // 浮条里直接带"订一批"：对讲收起时也点得到
+        radio.addLine('li', fill(cs.runway <= 0 ? SCHEDULE_TEXT.concrete.lowToday : SCHEDULE_TEXT.concrete.low, { days: cs.runway }),
+          { typewriter: true, action: { label: SCHEDULE_TEXT.concrete.order, run: () => orderConcrete() } });
+      }
+    } else if (!cs.low || cs.inTransit > 0) concreteLowSaid = false;
+  }
   const consequenceCard = createConsequenceCard(gameUi, {
     onContinue(output) { showNextConsequence(output); },
     onRemedy(output, remedy) {
@@ -3056,6 +3076,7 @@ async function startGame() {
       metricsPanel.update();
       updateSiteGuidance();
       updateDispatchReminder();
+      updateConcreteNotice();
       objectives?.update(modal.visible || (!!state.events.active && !deferred()) || settingsPanel.visible);
       syncHudTopHeight();
       syncUiState();

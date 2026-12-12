@@ -149,11 +149,17 @@ export function createDispatchPanel(root, state, { onLocate, onAssign, onOrder, 
     // 顶栏混凝土条
     const parts = [fill(T.concrete.stock, { n: Math.round(cs.stock) })];
     if (cs.inTransit > 0) parts.push(fill(T.concrete.inTransit, { n: cs.inTransit }));
-    parts.push(cs.stock <= 0 ? T.concrete.empty : cs.daysLeft === null ? T.concrete.daysUnknown : fill(T.concrete.daysLeft, { n: cs.daysLeft }));
+    // 还能用几天：按昨天和今天已用量里较大的那个估算（cs.runway）；紧张时直接写"只够 N 天"
+    parts.push(cs.stock <= 0 ? T.concrete.empty
+      : cs.runway === null ? (cs.usedEver ? T.concrete.idle : T.concrete.daysUnknown)
+        : cs.runway <= 0 ? T.concrete.outToday
+          : cs.runway < 2 ? fill(T.concrete.daysLow, { n: cs.runway })
+            : fill(T.concrete.daysLeft, { n: cs.runway }));
     concreteText.textContent = `${T.concrete.title} ${parts.join(' · ')}`;
     order.disabled = !cs.canOrder;
     order.title = cs.canOrder ? fill(T.concrete.orderHint, { days: CONCRETE_LEAD_DAYS }) : (cs.orders.length >= CONCRETE_MAX_ORDERS ? T.concrete.full : T.concrete.storage);
-    concrete.classList.toggle('low', cs.stock > 0 && cs.daysLeft !== null && cs.daysLeft < 2);
+    concrete.classList.toggle('low', cs.low);
+    order.classList.toggle('urgent', cs.low && cs.canOrder);   // 紧张时"订一批"变成实心按钮
     concrete.classList.toggle('out', cs.stock <= 0);
 
     // 待办标牌：没待办时整列不显示。列表里是哪些待办、什么级别没变就只改文字。

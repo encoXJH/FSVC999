@@ -69,18 +69,36 @@ export function useConcrete(state, amount) {
   const used = Math.max(0, Math.min(c.stock, amount));
   c.stock -= used;
   c.lastUse = (c.lastUse || 0) + used;
+  // 累计用量：只用来区分"从没开始用"和"这两天没用料"。没用过料时不往存档里加字段（旧档、快照逐字节不变）
+  if (used > EPS || c.totalUsed) c.totalUsed = (c.totalUsed || 0) + used;
   return used;
 }
 
-// 给界面和测试看的状态。daysLeft：按昨天的用量，库存还够几天。
+// 每天开工前调用：记下昨天的用量，今天的清零。界面用两者里较大的那个估算"还能用几天"。
+export function startConcreteDay(state) {
+  const c = concreteState(state);
+  const used = c.lastUse || 0;
+  c.lastUse = 0;
+  if (used > EPS || c.prevUse) c.prevUse = used;   // 昨天确实用过料（或已经记过）才记：否则不加字段
+}
+
+// 给界面和测试看的状态。
+//   daysLeft：按"今天到目前为止"的用量算库存还够几天。托管和机器人的下单条件用它，不改。
+//   runway：库存条的估算，按"昨天全天"和"今天到目前为止"里较大的那个算——不会因为今天还没怎么用料就高估。
+//   low：库存还够不到两天（runway 为 0 或 1）；usedEver：从开始用到现在有没有用过。
 export function concreteStatus(state) {
   const c = concreteState(state);
   const lastUse = c.lastUse || 0;
+  const rate = Math.max(lastUse, c.prevUse || 0);
+  const runway = rate > EPS ? Math.floor(c.stock / rate) : null;
   return {
     stock: c.stock,
     inTransit: inTransit(c),
     orders: c.orders.map((order) => ({ at: order.at, amount: order.amount, daysLeft: Math.max(0, order.at - state.day), emergency: !!order.emergency })),
     canOrder: canOrderConcrete(state).ok,
     daysLeft: lastUse > EPS ? Math.floor(c.stock / lastUse) : null,
+    runway,
+    low: c.stock > EPS && runway !== null && runway < 2,
+    usedEver: (c.totalUsed || 0) > EPS,
   };
 }

@@ -16,7 +16,7 @@ import { EVENTS } from './data/events.js';
 // 事件系统（T09）和导演（T11 替换桩函数）
 import { check as eventsCheckImpl, fireAccidentEvent, enqueue as enqueueEvent } from './events.js';
 import { acceptanceTick } from './acceptance.js';
-import { needsConcrete, useConcrete, arriveConcrete, ensureEmergency, concreteState } from './concrete.js';
+import { needsConcrete, useConcrete, arriveConcrete, ensureEmergency, startConcreteDay } from './concrete.js';
 import { materialsCutOff, financeState } from './finance.js';
 
 // 要材料的施工阶段：供应商停供时这些阶段干不动
@@ -381,7 +381,7 @@ export function stepDay(state) {
 
   // 2. 队伍和塔吊到达；混凝土订单到期进场，并清零昨天的用量（界面用它算"还能用几天"）
   arrivals(state);
-  concreteState(state).lastUse = 0;
+  startConcreteDay(state);
   const concreteArrived = arriveConcrete(state);
   if (concreteArrived > 0) outputs.push({ type: 'concreteArrived', amount: concreteArrived });
 

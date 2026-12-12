@@ -36,6 +36,9 @@ export const DISPATCH_TEXT = Object.freeze({
     stock: '库存 {n}',
     inTransit: '在途 {n}',
     daysLeft: '够用 {n} 天',
+    daysLow: '只够 {n} 天',
+    outToday: '今天会用完',
+    idle: '这两天没用料',
     daysUnknown: '还没开始用',
     empty: '已用完',
     order: '订一批',
@@ -45,6 +48,9 @@ export const DISPATCH_TEXT = Object.freeze({
     ordered: '已订一批，第 {day} 天进场。',
     // 对讲播报
     short: '{pkg}没混凝土了，先停工。',
+    // 快见底时李工的提醒（还没停工，先说一声）
+    low: '混凝土只够 {days} 天了。点顶栏右边的「订一批」补料，两天后进场；没料的话主体就得停工。',
+    lowToday: '混凝土今天就要用完了。点顶栏右边的「订一批」补料，两天后进场；没料的话主体就得停工。',
     emergency: '库存空了，已自动紧急采购一批，加急费 {cost} 万。下单提前备料可以省下这笔钱。',
     rainPour: '大雨天浇筑，主体质量要打折。能等就等雨停，或先暂停这栋楼。',
   }),

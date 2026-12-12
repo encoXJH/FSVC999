@@ -13,7 +13,7 @@ import { radio } from '../src/game/ai/radio.js';
 import { runBot } from './helpers/bot.mjs';
 import {
   concreteState, canOrderConcrete, orderConcrete, arriveConcrete, ensureEmergency,
-  useConcrete, needsConcrete, concreteStatus,
+  useConcrete, needsConcrete, concreteStatus, startConcreteDay,
 } from '../src/game/concrete.js';
 
 // 一栋在主体阶段的楼：P02，结构队 3 个、塔吊 4 台（都指派）
@@ -196,4 +196,57 @@ test('会下单的玩法比不下单快得多；不下单也能建成', () => {
 
 test('同种子结果一致', () => {
   assert.equal(JSON.stringify(runBot('balanced', 3)), JSON.stringify(runBot('balanced', 3)));
+});
+
+
+test('库存条的估算（runway）：按昨天和今天已用量里较大的那个；没用过料才写"还没开始用"', () => {
+  const s = pouring();
+  // 从没用过料：没有估算值，也没用过的标记（存档里不加字段）
+  let st = concreteStatus(s);
+  assert.deepEqual([st.runway, st.low, st.usedEver, st.daysLeft], [null, false, false, null]);
+  assert.deepEqual(Object.keys(s.concrete).sort(), ['orders', 'stock'], '没用过料时不往存档里加字段');
+  // 今天用了 10：库存 50 → 够用 5 天
+  useConcrete(s, 10);
+  st = concreteStatus(s);
+  assert.deepEqual([st.runway, st.low, st.usedEver, st.daysLeft], [5, false, true, 5]);
+  // 第二天：昨天用了 10，今天还没用料 → 仍按 10 算，不写"还没开始用"
+  startConcreteDay(s);
+  st = concreteStatus(s);
+  assert.deepEqual([st.runway, st.usedEver, st.daysLeft], [5, true, null]);
+  assert.deepEqual([s.concrete.lastUse, s.concrete.prevUse], [0, 10]);
+  // 今天刚开始用料（0.1）：按昨天的 10 算（库存 49.9 → 4 天），不高估；daysLeft 按今天的 0.1 算会高得离谱
+  useConcrete(s, 0.1);
+  st = concreteStatus(s);
+  assert.equal(st.runway, 4);
+  assert.ok(st.daysLeft > 100, 'daysLeft 仍按当天用量算（托管的下单条件没改）');
+  // 今天用料更多（15）：按今天的算（库存 35 → 2 天）
+  useConcrete(s, 14.9);
+  assert.equal(concreteStatus(s).runway, 2);
+  // 只够一天：紧张
+  s.concrete.stock = 15; s.concrete.lastUse = 10; s.concrete.prevUse = 10;
+  st = concreteStatus(s);
+  assert.deepEqual([st.runway, st.low], [1, true]);
+  // 今天会用完：紧张
+  s.concrete.stock = 5;
+  assert.deepEqual([concreteStatus(s).runway, concreteStatus(s).low], [0, true]);
+  // 库存用完：不再算紧张（显示"已用完"）
+  s.concrete.stock = 0;
+  assert.equal(concreteStatus(s).low, false);
+  // 连续两天没用料：没有估算值，但"用过料"的标记还在
+  s.concrete.stock = 60; s.concrete.lastUse = 10;
+  startConcreteDay(s); startConcreteDay(s);
+  st = concreteStatus(s);
+  assert.deepEqual([st.runway, st.low, st.usedEver], [null, false, true]);
+  // 在途订单不影响估算（补货是另一回事）
+  s.concrete.prevUse = 10;
+  orderConcrete(s);
+  assert.equal(concreteStatus(s).runway, 6);
+  // 昨天用过、今天还没用：daysLeft 为空（原样），runway 有值
+  startConcreteDay(s);
+  st = concreteStatus(s);
+  assert.deepEqual([st.daysLeft, st.runway], [null, null]);
+  s.concrete.prevUse = 10; s.concrete.lastUse = 0.1;
+  st = concreteStatus(s);
+  assert.equal(st.runway, 6);
+  assert.ok(st.daysLeft > 100);
 });

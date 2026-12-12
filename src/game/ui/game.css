@@ -1238,13 +1238,22 @@
 .dispatch-pause:hover, .dispatch-pause:focus-visible { border-color: var(--gold); outline: none; }
 
 /* 顶栏里的混凝土条 */
-#dispatch-concrete { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-dim); }
+/* 顶栏的混凝土库存条：带边框的小标签，不再是一行灰字。紧张（只够不到两天）变橙，用完变红闪烁 */
+#dispatch-concrete {
+  display: flex; align-items: center; gap: 8px; box-sizing: border-box;
+  padding: 3px 4px 3px 12px; border: 1px solid var(--border); border-radius: 999px;
+  background: rgba(8, 12, 18, .55); font-size: 13px; color: var(--text);
+}
 .dispatch-concrete-text { white-space: nowrap; }
-#dispatch-concrete.low .dispatch-concrete-text { color: #f0a868; }
-#dispatch-concrete.out .dispatch-concrete-text { color: #ef9185; }
+#dispatch-concrete.low { border-color: #f0a868; background: rgba(240, 168, 104, .16); }
+#dispatch-concrete.low .dispatch-concrete-text { color: #f0a868; font-weight: 600; }
+#dispatch-concrete.out { border-color: #ef9185; background: rgba(239, 145, 133, .16); animation: cash-cutoff 1.1s ease-in-out infinite; }
+#dispatch-concrete.out .dispatch-concrete-text { color: #ef9185; font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { #dispatch-concrete.out { animation: none; } }
 .dispatch-order { padding: 3px 10px; border: 1px solid var(--gold-dim); background: none; color: var(--gold); font: 13px var(--serif); cursor: pointer; white-space: nowrap; }
 .dispatch-order:hover:not(:disabled), .dispatch-order:focus-visible { border-color: var(--gold); background: rgba(243, 200, 115, .12); outline: none; }
 .dispatch-order:disabled { opacity: .4; cursor: default; }
+.dispatch-order.urgent { border-color: var(--gold); background: var(--gold); color: #19120a; font-weight: 700; }
 
 /* 顶部提示各占一处：
    - 目标条在第一行；楼栋提示出现时排到它下面一行。
