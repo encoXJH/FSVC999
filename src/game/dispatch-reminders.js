@@ -67,3 +67,61 @@ export function nextDispatchReminder(state) {
   }
   return null;
 }
+
+// 某个阶段用得上的工作面（塔吊是需求台数）。
+function faceFor(def, phase, trade) {
+  if (!phase) return 0;
+  if (trade === 'crane') return (phase === 'ST' || phase === 'TR') && PHASES[phase].crane ? (def.craneNeed || 0) : 0;
+  return phaseTrades(phase).includes(trade) ? (def.cap[phase] || 0) : 0;
+}
+
+// 这个工种用得上的工作面：此刻能施工的楼，外加"这一阶段一完就要用"的面：
+//   等验收的楼——主体和网架完工后要等 15 天才能做外装，装饰队趁这几天提前进场是教程 G10 教的；
+//   正在施工、但这一阶段用不上这个工种的楼——楼还在开挖（下一步是基础）时，结构队马上要用；
+//   正在做基础（下一步是主体）时，塔吊马上要用。
+// 不算这些面，就会把教程教的提前招人报成"多出来"，按钮一点就亏钱。
+export function idleFaces(state, trade, assignments = allocate(state)) {
+  let total = openFaces(state, trade, assignments).total;
+  for (const [id, def] of Object.entries(PACKAGES)) {
+    const pkg = state.packages[id];
+    if (pkg.doneDay || pkg.priority === 'paused') continue;
+    const nextFace = faceFor(def, def.phases[pkg.phaseIdx + 1], trade);
+    if (nextFace <= 0) continue;
+    if (pkg.wait > 0 || (canWork(state, id) && faceFor(def, def.phases[pkg.phaseIdx], trade) <= 0)) total += nextFace;
+  }
+  return total;
+}
+
+// 提醒的门槛：连续多出来这么多天才说（单位：天）。两种情况：
+//   以后还用得上——按"退掉再招回来"的路费折算：进场费 + 退场费，再加路上 5 天的日费。
+//     结构队 12.5 天、装饰队 11.7 天、土方队 11.3 天、塔吊 43.3 天（塔吊日租低，空转一个多月才回本）。
+//     没超过这个天数就退，过几天又要用，白花路费。
+//   眼下和下一步都用不上了——3 天（留出反应时间）。
+// 依据写在 03-DATA §8；改这里的 3 之前先看 PROGRESS 里"闲置提醒"的实测。
+const roundTripDays = (trade) => (TRADES[trade].hireCost + TRADES[trade].dismissCost) / TRADES[trade].dailyCost + TRADES[trade].arriveDays;
+const IDLE_ALL_DONE_DAYS = 3;
+const IDLE_TRADES = ['structure', 'crane', 'finish', 'earth'];
+
+// 多出来的队伍和塔吊：在场数超过用得上的工作面（塔吊是需求台数），多出来的部分没活干却照付日费。
+// 这是玩家资金转负最常见的原因：引导条按工作面补人，工作面只增不减，队伍越堆越多。
+// 返回此刻该提醒的工种列表 [{ trade, faces, have, extra, cost }]，按每天白花的钱从多到少排；没有就返回空数组。
+// 记账按"天"算（state.idleWatch[trade] = { since, days, day }），和界面刷新次数、速度档位无关。
+// 只有真的多出来过才写这个字段：没有闲置的对局存档形状不变。
+export function idleNotices(state, assignments = allocate(state)) {
+  if (state.phase !== 'play') return [];
+  const found = [];
+  for (const trade of IDLE_TRADES) {
+    const crew = crewOf(state, trade);
+    const faces = idleFaces(state, trade, assignments);
+    const extra = crew.n - faces;
+    if (extra <= 0) {
+      if (state.idleWatch?.[trade]) delete state.idleWatch[trade];
+      continue;
+    }
+    const watch = ((state.idleWatch ||= {})[trade] ||= { since: state.day, days: 0, day: 0 });
+    if (watch.day !== state.day) { watch.days++; watch.day = state.day; }
+    if (watch.days < (faces > 0 ? roundTripDays(trade) : IDLE_ALL_DONE_DAYS)) continue;
+    found.push({ trade, faces, have: crew.n, extra, cost: Math.round(extra * TRADES[trade].dailyCost * 10) / 10 });
+  }
+  return found.sort((a, b) => b.cost - a.cost);
+}

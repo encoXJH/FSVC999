@@ -1,7 +1,8 @@
 // src/game/ai/talk.js — 工友聊天（05 §4；离线 04 §8.2）
 // 喊工友的名字，他只说和这一局有关的事：还没说过的要紧记忆 → 眼下工地上的事 → 故事走到哪一步了。
 // 不用随机数：同一局、同一时刻问同一个人，答案相同。
-import { TALK_TEMPLATES, TALK_LINES } from '../data/text.js';
+import { TALK_TEMPLATES, TALK_LINES, TALK_AFFINITY, TALK_AFF_CAP } from '../data/text.js';
+import { changeAffinity } from '../npc.js';
 import { relevantMemories } from '../memory.js';
 import { PACKAGES } from '../data/packages.js';
 import {
@@ -12,10 +13,19 @@ const STRONG = 4;   // 权重不低于这个数的记忆才算"要紧"，说完�
 const BEHIND = 20;  // 落后这么多天，李工和郑处长会提
 const memoryKey = (m) => `${m.day}|${m.text}`;
 
+// 和工友聊天会拉近距离：同一天里和同一个人聊多少次都只算一次，每次 +TALK_AFFINITY，涨到 TALK_AFF_CAP 为止。
+// 多聊天是玩家主动做的事，人心这一项要靠它挣分。
 export async function talkToNpc(state, npc) {
   const text = replyFor(state, npc);
-  state.npcs[npc].talks++;
-  return { speaker: npc, text };
+  const n = state.npcs[npc];
+  const last = n.talkAffDay ?? -1;
+  let gained = 0;
+  if (state.day !== last && n.aff < TALK_AFF_CAP) {
+    n.talkAffDay = state.day;
+    gained = changeAffinity(state, npc, TALK_AFFINITY);
+  }
+  n.talks++;
+  return { speaker: npc, text, affinityDelta: gained };
 }
 
 function replyFor(state, npc) {

@@ -140,6 +140,12 @@ export const REPLY_TEMPLATES = Object.freeze({
 // 聊天（04-STORY §8.2）：喊工友的名字，他只说和这一局有关的事。
 // 顺序：还没说过的要紧记忆 → 眼下工地上的事（带数字）→ 故事走到哪一步了。
 // when 的判定在 ai/talk.js；数字的口径在 site-status.js。
+// 和工友聊天时好感每次涨多少（同一个人每天只涨一次，涨到 TALK_AFF_CAP 为止）。
+// 只靠聊天最多涨到 50：好感到 60 会触发一整套加成（事故概率 ×0.85、质量 +3、进度款 +5%），
+// 那要让玩家在事件里做对选择才能拿到。
+export const TALK_AFFINITY = 1;
+export const TALK_AFF_CAP = 50;
+
 export const TALK_TEMPLATES = Object.freeze({
   memory_positive: '{mem}，我记着呢。',
   memory_negative: '{mem}……我没忘。',

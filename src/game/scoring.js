@@ -6,6 +6,8 @@ import { evalCond } from './cond.js';
 import { debtOutcome } from './finance.js';
 
 // 计分（满分 1000）
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+
 export function computeScore(state) {
   const finishDay = state.milestones.M4.day || state.day;
   // 工期 300
@@ -20,8 +22,9 @@ export function computeScore(state) {
   if (state.flags.bribe_exposed) quality += SCORE.bribePenalty;
   quality = Math.max(0, quality);
 
-  // 安全 200
-  const safety = Math.max(0, SCORE.safetyMax + SCORE.light * state.accidents.light + SCORE.severe * state.accidents.severe + SCORE.major * state.accidents.major);
+  // 安全 200：没有重伤和重大事故、轻伤不超过 lightFree 次就满分
+  const light = Math.max(0, state.accidents.light - (state.accidents.severe + state.accidents.major > 0 ? 0 : SCORE.lightFree));
+  const safety = Math.max(0, SCORE.safetyMax + SCORE.light * light + SCORE.severe * state.accidents.severe + SCORE.major * state.accidents.major);
 
   // 成本 150
   const totalIncome = state.received + (state.otherIncome || 0);
@@ -35,13 +38,13 @@ export function computeScore(state) {
   // 人心 100
   const avgMorale = state.acc.days > 0 ? state.acc.moraleSum / state.acc.days : 70;
   const avgAff = Object.values(state.npcs).reduce((a, n) => a + n.aff, 0) / 6;
-  const heart = SCORE.heartMax * (SCORE.moraleW * avgMorale / 100 + SCORE.affW * (avgAff + 100) / 200);
+  const heart = SCORE.heartMax * (SCORE.moraleW * clamp01(avgMorale / SCORE.moraleFull) + SCORE.affW * clamp01(avgAff / SCORE.affFull));
 
   const total = Math.round(duration + quality + safety + cost + heart);
   return { duration: Math.round(duration), quality: Math.round(quality), safety: Math.round(safety), cost: Math.round(cost), heart: Math.round(heart), total, profit };
 }
 
-// 评级
+// 评级。分数越高评级越好；欠债太多时最多到 B（finance.js 的 capGrade）。
 export function grade(score) {
   if (score >= SCORE.gradeS) return 'S';
   if (score >= SCORE.gradeA) return 'A';
@@ -66,12 +69,12 @@ export function ending(state) {
   // 3. 负债经营：竣工结算后欠债太多（03-DATA §8）。排在受贿和事故之后（那两件事更严重），
   //    排在 S、A 之前：一边欠着大笔的债，一边拿到最好的评价，说不过去。
   if (debtOutcome(state.cash).level === 'heavy') return { id: 'B', variant: 'debt' };
-  // 4. S：第 916 天前竣工，评分 >= 900，无重大事故
+  // 4. S：第 916 天前竣工，评分达到 S 线，无重大事故
   const finishDay = state.milestones.M4.day || state.day;
   const score = computeScore(state);
-  if (finishDay < SEMESTER_DAY && score.total >= 900 && state.accidents.major === 0) return { id: 'S' };
-  // 5. A：第 999 天前竣工，评分 >= 650
-  if (finishDay <= DEADLINE && score.total >= 650) return { id: 'A' };
+  if (finishDay < SEMESTER_DAY && score.total >= SCORE.gradeS && state.accidents.major === 0) return { id: 'S' };
+  // 5. A：第 999 天前竣工，评分达到 A 线
+  if (finishDay <= DEADLINE && score.total >= SCORE.gradeA) return { id: 'A' };
   // 6. B：其余
   if (finishDay > DEADLINE) return { id: 'B', variant: 'late' };
   return { id: 'B', variant: 'low' };

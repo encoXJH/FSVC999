@@ -74,7 +74,8 @@ import { FINANCE_TEXT } from './data/finance-text.js';
 import { materialsCutOff } from './finance.js';
 import { TYPHOON_PREP_SECONDS } from './data/config.js';
 import { allocate } from './alloc.js';
-import { nextDispatchReminder } from './dispatch-reminders.js';
+import { nextDispatchReminder, idleNotices, openFaces } from './dispatch-reminders.js';
+import { TRADES } from './data/trades.js';
 import { radio as localRadio } from './ai/radio.js';
 import { getActiveEvent, applyChoice, applyTask, check as checkEvents, eventById, enqueue, settleHandsOn } from './events.js';
 import { showTitle } from './ui/title.js';
@@ -951,6 +952,17 @@ async function startGame() {
   });
   hudMain.before(dispatchReminder.el);
 
+  // 引导条的说明：和调度提醒同一个说法——这个工种有几个工作面、已有几个、还缺几个
+  function guidanceMessage(trade, missing) {
+    const name = TRADES[trade].name;
+    if (trade === 'crane') return `有楼在盖主体，塔吊还缺 ${missing} 台。没有塔吊，主体施工的工效要打三折；到“现场调度”租，或点下面的按钮。`;
+    const where = { earth: '场平、开挖和室外工程', structure: '基础、主体和网架', finish: '外装' }[trade];
+    return `工地的${where}有活要干，${name}还缺 ${missing} 个（有工作面才需要，不会白养）。到“现场调度”招，或点下面的按钮。`;
+  }
+  // 引导按钮上的字：这次招几个
+  function guidanceAction(trade, n) {
+    return trade === 'crane' ? `租 ${n} 台塔吊并继续` : `招 ${n} 个${TRADES[trade].name}并继续`;
+  }
   function updateDispatchReminder() {
     const reminder = !chapterTrial && !stewardOn(state) && !modal.visible && !(state.events.active && !deferred()) && !siteGuidance.classList.contains('show')
       ? nextDispatchReminder(state) : null;
@@ -1709,6 +1721,36 @@ async function startGame() {
   let echoArriving = false, echoFocused = null;
   let progressWithheld = false;   // 上一次进度款是否被扣发，用来只在状态变化时播报
   let concreteShortSaid = false, rainPourSaid = false;   // 缺料和大雨浇筑各只提醒一次
+  // 队伍和塔吊多出来了、没活干却照付日费：李工对每种提醒一次（退掉之后又多出来才再提醒）。
+  // 资金一路透支最常见的原因：引导条按工作面补人，工作面只增不减，主体阶段结构队 14 个、塔吊 17 台，
+  // 之后大多数日子用不上这么多。提醒里直接带"退掉"的按钮，对讲收起时也点得到。
+  const idleSaid = new Set();
+  function dismissIdle(trade, n) {
+    const r = execute(state, trade === 'crane' ? { op: 'return_crane', n } : { op: 'dismiss', trade, n });
+    if (!r.ok) { toast.show(r.human); return r; }
+    toast.show(r.summary);
+    radio.addLine('system', fill(FINANCE_TEXT.idleDone, { n: r.n, trade: TRADES[trade].name, cost: Math.round(r.n * TRADES[trade].dailyCost * 10) / 10 }), { typewriter: true });
+    saveNow();
+    return r;
+  }
+  function updateIdleNotice(assignments) {
+    if (demoMode || stewardOn(state)) return;
+    const list = idleNotices(state, assignments);
+    // 不再多出来的工种：清掉"已经说过"，之后它再闲置还能再提醒
+    const live = new Set(list.map((idle) => idle.trade));
+    for (const trade of [...idleSaid]) if (!live.has(trade)) idleSaid.delete(trade);
+    for (const idle of list) {
+      if (idleSaid.has(idle.trade)) continue;
+      idleSaid.add(idle.trade);
+      radio.addLine('li', fill(FINANCE_TEXT.idle[idle.trade], { faces: idle.faces, have: idle.have, n: idle.extra, cost: idle.cost }), {
+        typewriter: true,
+        action: {
+          label: fill(idle.trade === 'crane' ? FINANCE_TEXT.idleAction.crane : FINANCE_TEXT.idleAction.crew, { n: idle.extra, trade: TRADES[idle.trade].name }),
+          run: () => dismissIdle(idle.trade, idle.extra),
+        },
+      });
+    }
+  }
   let concreteLowSaid = false;   // 快见底提醒：说过一次后，玩家补上料（或库存缓过来）才会再说
   // 混凝土快见底、又没有在途订单：李工提醒一次。原来只有停工之后才说，玩家根本注意不到顶栏那行字。
   // 下单（顶栏的"订一批"和提醒浮条里的按钮共用）：下单不扣钱，两天后进场
@@ -2001,7 +2043,10 @@ async function startGame() {
   function updateSiteGuidance() {
     if (state.tutorial.fastStart === true) return;
     // 托管开着时李工会自己补队伍，不再弹“等施工队伍”
-    const trade = stewardOn(state) ? null : missingWorkTrade(state);
+    // 引导和调度提醒用同一个判断：工地上有工作面却缺人（包括塔吊）。提示里带“还缺几个”。
+    // 原来只在“这个工种一个队都没有”时才提示，招到 2 / 4 / 4 个之后就再也不提示了。
+    const reminder = stewardOn(state) ? null : nextDispatchReminder(state);
+    const trade = reminder?.trade || null;
     if (guidanceSnooze.key !== trade) guidanceSnooze = { key: trade, until: 0 };
     const eventReady = !!state.events.fired.E01 || debug || demoMode;
     const visible = !!trade && eventReady && state.phase === 'play' && !modal.visible && state.day >= guidanceSnooze.until;
@@ -2009,22 +2054,29 @@ async function startGame() {
     if (!visible) return;
     if (siteGuidance.dataset.trade !== trade) {
       siteGuidance.dataset.trade = trade;
-      guidanceText.textContent = SITE_GUIDANCE[trade].text;
-      mobilizeButton.textContent = SITE_GUIDANCE[trade].action;
+      guidanceText.textContent = guidanceMessage(trade, reminder.missing);
+      mobilizeButton.textContent = guidanceAction(trade, guidanceCount(trade));
     }
     const shouldPause = guidancePause.key !== trade || state.day - guidancePause.day >= 30;
     if (!debug && !demoMode && speed > 0 && shouldPause) {
       guidancePause = { key: trade, day: state.day };
       changeSpeed(0);
       // 引导条本身已经写明要做什么：不再叠一条 toast、一条楼栋提示（同一时间只让一条提示占用画面上方）
-      radio.addLine('system', `${SITE_GUIDANCE.pause}${SITE_GUIDANCE[trade].text}`, { typewriter: true });
+      radio.addLine('system', `${SITE_GUIDANCE.pause}${guidanceMessage(trade, reminder.missing)}`, { typewriter: true });
     }
   }
 
+  // 引导按钮招多少人：按工地上实际的工作面算（一次最多招这么多）。
+  // 原来固定招 2 / 4 / 4 个：照着做，到第 1199 天进度只有 36%，必败。
+  function guidanceCount(trade) {
+    const faces = openFaces(state, trade).total;
+    return Math.max(SITE_GUIDANCE[trade]?.n || 1, Math.min(trade === 'crane' ? 6 : 4, faces));
+  }
   mobilizeButton.addEventListener('click', () => {
     const trade = siteGuidance.dataset.trade;
-    if (!SITE_GUIDANCE[trade]) return;
-    const result = execute(state, { op: 'hire', trade, n: SITE_GUIDANCE[trade].n });
+    if (!trade) return;
+    const n = guidanceCount(trade);
+    const result = execute(state, trade === 'crane' ? { op: 'rent_crane', n } : { op: 'hire', trade, n });
     if (!result.ok) { toast.show(result.human); return; }
     toast.show(result.summary);
     radio.addLine('system', SITE_GUIDANCE.arrive, { typewriter: true });
@@ -3077,6 +3129,7 @@ async function startGame() {
       updateSiteGuidance();
       updateDispatchReminder();
       updateConcreteNotice();
+      updateIdleNotice(assignments);
       objectives?.update(modal.visible || (!!state.events.active && !deferred()) || settingsPanel.visible);
       syncHudTopHeight();
       syncUiState();

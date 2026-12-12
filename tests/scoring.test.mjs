@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createState } from '../src/game/state.js';
 import { computeScore, grade, ending } from '../src/game/scoring.js';
+import { SCORE, SEMESTER_DAY, DEADLINE } from '../src/game/data/config.js';
 
 test('score boundaries', () => {
   const state = createState(1);
@@ -24,11 +25,57 @@ test('score boundaries', () => {
 });
 
 test('grade thresholds', () => {
-  assert.equal(grade(950), 'S');
-  assert.equal(grade(850), 'A');
-  assert.equal(grade(700), 'B');
-  assert.equal(grade(550), 'C');
-  assert.equal(grade(400), 'D');
+  // 评级线是数据（03-DATA §10）：每档的线上归上一档，线下归下一档
+  assert.equal(grade(SCORE.gradeS), 'S');
+  assert.equal(grade(SCORE.gradeS - 1), 'A');
+  assert.equal(grade(SCORE.gradeA), 'A');
+  assert.equal(grade(SCORE.gradeA - 1), 'B');
+  assert.equal(grade(SCORE.gradeB), 'B');
+  assert.equal(grade(SCORE.gradeB - 1), 'C');
+  assert.equal(grade(SCORE.gradeC), 'C');
+  assert.equal(grade(SCORE.gradeC - 1), 'D');
+  assert.equal(grade(1000), 'S');
+  assert.equal(grade(0), 'D');
+});
+
+// 结局线和评级线是同一条：S 结局读 SCORE.gradeS，A 结局读 SCORE.gradeA（原来写死 900 / 650，S 永不出现）
+function finished(day, score) {
+  const state = createState(1);
+  state.milestones.M4 = { done: true, day, onTime: day <= DEADLINE };
+  state.metrics.quality = 95;
+  state.acc.moraleSum = 90 * day;
+  state.acc.days = day;
+  state.received = state.contract * 0.97;
+  state.spent = { material: 5000, labor: 3000, equip: 500, overhead: 500, policy: 200, event: 0, penalty: 0, interest: 0 };
+  for (const n of Object.values(state.npcs)) n.aff = 70;
+  // 把总分凑到指定值：先按实际竣工日算出工期分，其余（质量分 250 封顶）用质量补
+  state.metrics.quality = 0;
+  const fixed = computeScore(state).total;
+  state.metrics.quality = Math.max(0, Math.min(100, 60 + 32 * (score - fixed) / SCORE.qualityMax));
+  return state;
+}
+
+test('S 结局的分数线和评级 S 是同一条；差一分就不是 S', () => {
+  const at = (score) => { const s = finished(880, score); s.cash = 5000; return s; };
+  assert.equal(computeScore(at(SCORE.gradeS)).total, SCORE.gradeS, '凑出来的分数正好在 S 线上');
+  assert.equal(ending(at(SCORE.gradeS)).id, 'S');
+  assert.equal(ending(at(SCORE.gradeS - 1)).id, 'A', '差一分：第 916 天前竣工但分数不够，是 A');
+});
+
+test('S 结局还要求第 916 天前竣工；过了这一天分数再高也是 A', () => {
+  const state = finished(SEMESTER_DAY, SCORE.gradeS);
+  state.cash = 5000;
+  assert.equal(ending(state).id, 'A');
+  const late = finished(DEADLINE + 1, SCORE.gradeS);
+  late.cash = 5000;
+  assert.equal(ending(late).variant, 'late');
+});
+
+test('A 结局的分数线和评级 A 是同一条；差一分就是 B-低分', () => {
+  const at = (score) => { const s = finished(950, score); s.cash = 5000; return s; };
+  assert.equal(computeScore(at(SCORE.gradeA)).total, SCORE.gradeA);
+  assert.equal(ending(at(SCORE.gradeA)).id, 'A');
+  assert.equal(ending(at(SCORE.gradeA - 1)).variant, 'low');
 });
 
 test('ending priority: fail > C > S > A > B', () => {

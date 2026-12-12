@@ -251,10 +251,15 @@ export const ACC_SAFETY_DIV = 25;
 export const ACC_SAFETY_MID = 70;
 export const SEVERE_RATE = 0.17;         // 重伤
 export const MAJOR_RATE = 0.03;          // 重大
-export const MAJOR_SAFE_MIN = 45;        // safety >= 45 时重大改判重伤
 // T22：安全长期低位时重大事故更容易发生（03-DATA §7）
 export const MAJOR_UNSAFE_RATE = 0.08;   // safety < MAJOR_UNSAFE_BELOW 时重大事故概率
 export const MAJOR_UNSAFE_BELOW = 40;
+// 重大事故的门槛：安全值低于此值才可能出重大事故，否则那次事故按重伤算。
+// 原来是 45：标准安全设置下安全值常年在 70、加强时 88，基础时也有 50（见 tmp/safety-survey.mjs），
+// 所以"基础安全"也没有重大事故，C 结局（重大事故）实际只能靠收红包触发。
+// 调到 60 后（最终代码，40 局实测）：基础安全（安全值约 50）每局约 0.2 次重大事故，约一成是 C 结局、5% 因两次重大事故失败；
+// 标准（70）和加强（88）仍然为 0。
+export const MAJOR_SAFE_MIN = 60;
 export const FAIL_MAJOR = 2;             // 累计重大事故达到此数即失败
 export const ZHOU_BONUS = 0.85;          // 小周好感 ≥60
 export const ZHOU_PENALTY = 1.2;         // 小周好感 ≤−30
@@ -326,10 +331,18 @@ export const MILESTONES = Object.freeze({
 export const SCORE = Object.freeze({
   durationMax: 300, durationEarly: 850, durationLate: 999, durationHard: 1199,
   qualityMax: 250, qualityBase: 60, qualityRange: 32, bribePenalty: -60,
-  safetyMax: 200, light: -15, severe: -50, major: -200,
-  costMax: 150, profitHigh: 0.10, profitLow: -0.10,
-  heartMax: 100, moraleW: 0.6, affW: 0.4,
-  gradeS: 900, gradeA: 800, gradeB: 650, gradeC: 500,
+  // 安全 200：没有重伤和重大事故、轻伤不超过 lightFree 次就满分；之后每次轻伤扣 25、重伤扣 80、重大扣 200。
+  // 原来是零事故才满分：一局近 900 天，事故按概率每天抽签，零事故只能靠运气。
+  safetyMax: 200, lightFree: 1, light: -25, severe: -80, major: -200,
+  // 成本 150：利润率 6% 满分（原 10%）。开创"创优"会把利润率拉到 0 左右，认真保质量的玩家不该在成本上被重罚。
+  costMax: 150, profitHigh: 0.06, profitLow: -0.10,
+  // 人心 100：0.6 看全程平均士气（90 满分），0.4 看六位工友的平均好感（35 满分）。
+  // 原来好感要接近 100 才满分，而一局里好感主要靠事件，实际平均只有 31（多和工友聊天能再往上走）。
+  heartMax: 100, moraleW: 0.6, affW: 0.4, moraleFull: 90, affFull: 50,
+  // 评级线同时是结局线：S 结局要 ≥ gradeS（第 916 天前竣工），A 结局要 ≥ gradeA（第 999 天前竣工）。
+  // 原来的 900 / 650 是拍脑袋定的：实测里 900 分一局都到不了（最高 896），所以 S 结局永不出现。
+  // 新线按实测分布定（2026-12-12，十种打法各 40 局，见 PROGRESS 日志）。
+  gradeS: 860, gradeA: 700, gradeB: 650, gradeC: 500,
 });
 
 // §13 AI 导演参数
