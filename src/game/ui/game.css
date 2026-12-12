@@ -1655,3 +1655,58 @@ summary {
 
 /* 原片镜头：游戏界面全部收起，只留画面、章节卡和底栏 */
 #game-ui.cine-mode > :not(#cine-overlay) { display: none !important; }
+
+/* 对讲：默认收起成底部的一个小按钮，新消息在按钮上方短暂浮现；点开才显示全部记录和输入框。
+   收起时整条栏脱离文档流（absolute），画面和两侧面板一直铺到屏幕底边。 */
+#radio-fold, #radio-toggle {
+  border: 1px solid var(--border); background: var(--bg-panel-light); color: var(--text-dim);
+  font: 13px var(--serif); cursor: pointer;
+}
+#radio-fold { flex-shrink: 0; padding: 8px 12px; }
+#radio-fold:hover, #radio-toggle:hover, #radio-fold:focus-visible, #radio-toggle:focus-visible { border-color: var(--gold); color: var(--gold); outline: none; }
+#radio-toggle, #radio-peek { display: none; }
+#hud-radio.folded {
+  position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 12;
+  padding: 0; border: 0; background: none; pointer-events: none;
+}
+#game-ui #hud-radio.folded { background: none; }
+#hud-radio.folded > :not(#radio-toggle):not(#radio-peek) { display: none; }
+#hud-radio.folded #radio-toggle {
+  display: inline-flex; align-items: center; pointer-events: auto;
+  padding: 7px 18px; border-color: var(--gold-dim); border-radius: 999px;
+  background: rgba(8, 12, 18, .9); color: var(--gold); font-size: 14px; letter-spacing: .12em;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .45);
+}
+#hud-radio.folded #radio-peek {
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%);
+  width: max-content; max-width: min(640px, calc(100vw - 32px)); pointer-events: none;
+}
+.radio-peek-line {
+  display: flex; gap: 8px; max-width: 100%; box-sizing: border-box;
+  padding: 7px 12px; border: 1px solid var(--border); border-left: 3px solid var(--gold); border-radius: 4px;
+  background: rgba(8, 12, 18, .88); font-size: 14px; line-height: 1.55; transition: opacity .4s;
+}
+.radio-peek-line.out { opacity: 0; }
+.radio-peek-line.hint { border-left-color: var(--gold-dim); color: var(--gold); }
+.radio-peek-line .avatar { flex-shrink: 0; }
+.radio-peek-line .speaker { color: var(--gold); margin-right: 4px; }
+/* 动手玩法和需要玩家注意的卡片出现时，浮条让开（记录本来就被这些状态隐藏） */
+#game-ui.st-handson #radio-peek, #game-ui.scene-focus #radio-peek { display: none; }
+/* 对讲收起后没有那一大条底栏了：通知可以贴近底边（按钮上方） */
+#game-ui.radio-folded #toast-container { bottom: 62px; }
+@media (max-width: 900px) {
+  /* 窄屏上浮条和通知会撞在一起：通知挪到浮条上方 */
+  #game-ui.radio-folded #toast-container { bottom: 150px; }
+}
+@media (max-width: 600px) {
+  /* 窄屏上左下角是指派小卡：按钮靠右放，不压在小卡上 */
+  #hud-radio.folded { left: auto; right: 12px; transform: none; }
+  #hud-radio.folded #radio-peek { left: auto; right: 0; transform: none; }
+}
+
+/* 对讲收起的补充：浮条里可能有按钮，可以点；鼠标停在上面时先不淡出。
+   事件卡等弹层在场时浮条让开（弹层居中，浮条在底部会压到它的下沿）；动手玩法期间整条对讲不显示。 */
+#hud-radio.folded .radio-peek-line { pointer-events: auto; }
+#game-ui.st-overlay #radio-peek { display: none; }
+#game-ui.st-handson #hud-radio { visibility: hidden; }

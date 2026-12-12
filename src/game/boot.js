@@ -1007,6 +1007,7 @@ async function startGame() {
     // 不能用 handsOnActive() 判断：调用它的 start*For 已经把自己的会话变量设好了。
     if (!handsOnResume) handsOnResume = { speed, revision: manualSpeedRevision };
     changeSpeed(0);
+    radio.collapse();   // 动手玩法期间对讲收起来，不占画面
   }
   function resumeAfterHandsOn() {
     if (handsOnResume && manualSpeedRevision === handsOnResume.revision) changeSpeed(handsOnResume.speed);
@@ -1942,6 +1943,16 @@ async function startGame() {
       if (arrivalDay !== null && speed === 0) radio.setHint(SITE_GUIDANCE.resumeHint.replace('{day}', arrivalDay));
     }
   }, () => roster.toggle(), audio);
+  if (demoMode) radio.setSticky(true);   // 无人演示：对讲一直展开，观众要看得到对话
+  // Enter 打开对讲机。焦点在控件上时留给控件；焦点在画布上时留给寻迹的"Enter 检视"；动手玩法期间不抢按键。
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (radio.expanded || handsOnActive() || homeVisible || endingStarted || echoTrial) return;
+    if (e.target === canvas || e.target.closest?.('input,textarea,select,button,summary,a,.crew-row,[contenteditable="true"]')) return;
+    e.preventDefault();
+    radio.expand();
+    radio.inputEl.focus();
+  });
   clearRadioHint = () => radio.setHint('');
   const demo = demoMode ? createDemo({
     state,
@@ -3034,6 +3045,7 @@ async function startGame() {
     if (uiAcc >= 0.1) {
       uiAcc = 0;
       audio.update(state);
+      radio.update();   // 对讲空闲到点收起；收起的消息浮条到点淡出
       trailView?.update(trailSceneStatus(state));
       gardenView.update(getConsequence(state, 'guyu'), state.day);
       hud.update();
@@ -3060,8 +3072,8 @@ async function startGame() {
           highlightTutorial(compactPanels.metricsButton);
         } else {
           radio.addLine('li', g.text, { typewriter: true });
-          const selectors = { radio: '#radio-input-row', speed: '#hud-top .speed', packages: '#hud-packages', cash: '#hud-top', term: '#hud-top .term', steward: '#hud-steward' };
-          if (g.highlight) highlightTutorial(document.querySelector(selectors[g.highlight]));
+          const selectors = { radio: '#radio-input-row, #radio-toggle', speed: '#hud-top .speed', packages: '#hud-packages', cash: '#hud-top', term: '#hud-top .term', steward: '#hud-steward' };
+          if (g.highlight) for (const node of document.querySelectorAll(selectors[g.highlight])) highlightTutorial(node);
         }
       }
       while (state.events.replies?.length) {

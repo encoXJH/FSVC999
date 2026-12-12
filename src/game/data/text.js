@@ -2,7 +2,7 @@
 import { ECHO_CHAPTER } from './echo-trial.js';
 
 export const TUTORIAL = Object.freeze([
-  { id: 'G1', trigger: 'E01_end', text: '经理，场地交给你了。对讲机里说“招两个土方队，开始场地准备”，或者到「现场调度」的土方队那一行点两次 ＋。队伍不会马上到，行里会写最早哪天进场。', dispatch: 'earth' },
+  { id: 'G1', trigger: 'E01_end', text: '经理，场地交给你了。点底部的「对讲」（或按回车键）说“招两个土方队，开始场地准备”，或者到「现场调度」的土方队那一行点两次 ＋。队伍不会马上到，行里会写最早哪天进场。', dispatch: 'earth' },
   { id: 'G2', trigger: 'first_radio', text: '时间可以按空格暂停，按 1、2、3 调速度：1× 每秒过一天，4× 最快。', highlight: 'speed' },
   { id: 'G3', trigger: 'earth_arrive', text: '挖机到了。你看左边，每个工程包都有进度条，鼠标放到楼上也能看。', highlight: 'packages' },
   { id: 'G4', trigger: 'E02_end', text: '场地清出来了，下一步靠结构队做基础、盖主体。先在「现场调度」给结构队点 ＋ 招人、塔吊点 ＋ 租设备，都要等进场。进场以后点右边「调度」里的待办，或者直接点楼，把队伍指派给它：指派过的满效率，自己找活的只有九成。场调度的「使用说明」里有用工参考。', dispatch: 'structure' },
@@ -356,3 +356,11 @@ export const FILM_TEXT = Object.freeze({
 });
 
 export const BANNED = Object.freeze(['傻逼', '草泥马', '妈的', '他妈的']);
+
+// 对讲栏（ui/radio.js）：默认收起成底部的一个小按钮，新消息在按钮上方短暂浮现；点开才显示全部记录和输入框
+export const RADIO_TEXT = Object.freeze({
+  open: '对讲',
+  openTitle: '打开对讲机（Enter）',
+  fold: '收起',
+  foldTitle: '收起对讲机（Esc）',
+});
