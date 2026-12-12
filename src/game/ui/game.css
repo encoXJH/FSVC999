@@ -140,9 +140,16 @@
   overflow-y: auto;
   padding: 8px;
   display: none;
+  /* 滚动条：金色细条，贴在左边（原来是浏览器默认的灰色宽条、带上下箭头，在右边）。
+     做法：容器按从右往左排（direction: rtl），浏览器就把竖向滚动条放到左边；条目再恢复从左往右，文字和布局不变。 */
+  direction: rtl;
+  color-scheme: dark;
+  scrollbar-width: thin;
+  scrollbar-color: var(--gold) transparent;
 }
 #hud-main[data-packages="open"] #hud-packages { display: block; }
 .pkg-item {
+  direction: ltr;
   padding: 6px 8px;
   margin-bottom: 4px;
   background: var(--bg-panel-light);
@@ -1605,6 +1612,14 @@ summary {
   #cine-overlay .cine-chapter { left: 16px; top: 28%; }
   #cine-overlay .cine-caption { left: 16px; right: 16px; bottom: 150px; }
   #cine-overlay .cine-slogan { right: 16px; }
+  /* 侧栏展开时，影片文字让到面板旁边，不压在面板的文字上（和宽屏一样的做法：宽屏上章节卡在面板右边 290 像素处）。
+     面板宽度与 734 行附近窄屏规则里的 min(252px, calc(100vw - 32px))、min(280px, …) 保持一致。 */
+  #game-ui.st-packages #cine-overlay :is(.cine-chapter, .cine-caption) { left: calc(min(252px, 100vw - 32px) + 14px); }
+  #game-ui.st-metrics #cine-overlay :is(.cine-caption, .cine-slogan) { right: calc(min(280px, 100vw - 32px) + 14px); }
+}
+@media (max-width: 600px) {
+  /* 再窄就没有地方让了：侧栏展开时影片文字先收起 */
+  #game-ui:is(.st-packages, .st-metrics) #cine-overlay :is(.cine-chapter, .cine-caption, .cine-slogan) { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .cine-chapter.show .bar { animation: none; width: 260px; } }
 
