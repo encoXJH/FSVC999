@@ -341,8 +341,9 @@ export const SCORE = Object.freeze({
   heartMax: 100, moraleW: 0.6, affW: 0.4, moraleFull: 90, affFull: 50,
   // 评级线同时是结局线：S 结局要 ≥ gradeS（第 916 天前竣工），A 结局要 ≥ gradeA（第 999 天前竣工）。
   // 原来的 900 / 650 是拍脑袋定的：实测里 900 分一局都到不了（最高 896），所以 S 结局永不出现。
-  // 新线按实测分布定（2026-12-12，十种打法各 40 局，见 PROGRESS 日志）。
-  gradeS: 860, gradeA: 700, gradeB: 650, gradeC: 500,
+  // S 线 860、A 线 700 按实测分布定（2026-12-12）；2026-12-13 用户要求评级分布为
+  // S 11%、A 22%、B 31%、C 23%、D 12%，A 线调到 785（14 种打法各 100 局，见 PROGRESS 日志的 T32）。
+  gradeS: 860, gradeA: 785, gradeB: 650, gradeC: 500,
 });
 
 // §13 AI 导演参数
