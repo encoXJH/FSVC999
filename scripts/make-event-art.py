@@ -25,19 +25,71 @@ def mix(a, b, t):
     return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
 
 
-def canvas(top, bottom, horizon=0.55):
-    """天空渐变 + 地面。horizon 是地平线在画面高度的比例。"""
+def canvas(top, bottom, horizon=0.55, clouds=5, hills=True, seed=3):
+    """天空：渐变 + 云层 + 远处的山影。horizon 是地平线在画面高度的比例。
+    clouds 是云团数（0 就是阴天或夜景，不画）；hills=False 时不画山。"""
     img = Image.new('RGB', (W, H))
     d = ImageDraw.Draw(img)
     hy = int(H * horizon)
     for y in range(hy):
         d.line([(0, y), (W, y)], fill=mix(top, bottom, y / max(1, hy)))
+    rng = random.Random(seed)
+    light = mix(bottom, (255, 255, 255), 0.35)
+    dark = mix(top, bottom, 0.5)
+    for _ in range(clouds):
+        cx = rng.randint(-80, W + 80)
+        cy = rng.randint(int(hy * 0.08), int(hy * 0.7))
+        for k in range(rng.randint(4, 7)):          # 一朵云由几团椭圆叠成
+            ox = cx + rng.randint(-120, 120)
+            oy = cy + rng.randint(-14, 14)
+            rw = rng.randint(70, 170)
+            rh = rng.randint(16, 34)
+            d.ellipse([ox - rw, oy - rh, ox + rw, oy + rh], fill=mix(dark, light, rng.uniform(0.35, 0.9)))
+    if hills:
+        hill = mix(bottom, top, 0.45)
+        pts = [(0, hy)]
+        x = 0
+        while x <= W:
+            pts.append((x, hy - rng.randint(10, 46)))
+            x += rng.randint(60, 140)
+        pts.append((W, hy))
+        d.polygon(pts, fill=hill)
+        pts2 = [(0, hy)]
+        x = 0
+        while x <= W:
+            pts2.append((x, hy - rng.randint(4, 22)))
+            x += rng.randint(40, 90)
+        pts2.append((W, hy))
+        d.polygon(pts2, fill=mix(hill, bottom, 0.4))
     return img, d, hy
 
 
-def ground(d, hy, near, far, rng=None):
+def ground(d, hy, near, far, rng=None, texture=True, seed=5):
+    """地面：近深远浅的渐变 + 车辙 + 碎石。texture=False 时只画渐变（室内地板、水面）。"""
     for y in range(hy, H):
         d.line([(0, y), (W, y)], fill=mix(far, near, (y - hy) / max(1, H - hy)))
+    if not texture:
+        return
+    rng = rng or random.Random(seed)
+    rut = mix(near, (0, 0, 0), 0.22)
+    ridge = mix(near, (255, 255, 255), 0.12)
+    for i in range(6):                               # 几道由远及近的车辙
+        y = hy + 14 + i * (H - hy) / 6 + rng.randint(-6, 6)
+        w = 2 + i
+        pts = [(0, y + rng.randint(-8, 8))]
+        x = 0
+        while x < W:
+            x += rng.randint(160, 320)
+            pts.append((x, y + rng.randint(-10, 10)))
+        d.line(pts, fill=rut, width=w)
+        d.line([(px, py + w) for px, py in pts], fill=ridge, width=max(1, w - 1))
+    for _ in range(90):                              # 碎石
+        x = rng.randint(0, W)
+        y = rng.randint(hy + 6, H)
+        r = 1 + int((y - hy) / max(1, H - hy) * 4)
+        c = mix(far, near, (y - hy) / max(1, H - hy))
+        d.ellipse([x, y, x + r * 2, y + r], fill=mix(c, (0, 0, 0), 0.3))
+        d.ellipse([x + r, y - 1, x + r * 2, y + r - 1], fill=mix(c, (255, 255, 255), 0.25))
 
 
 def glow(img, cx, cy, r, color, strength=1.0):
@@ -81,7 +133,16 @@ def grain(img, amount=6, seed=7):
     noise = Image.new('L', (W // 2, H // 2))
     noise.putdata([128 + rng.randint(-amount, amount) for _ in range((W // 2) * (H // 2))])
     noise = noise.resize((W, H), Image.BILINEAR)
-    return Image.blend(img, Image.merge('RGB', (noise, noise, noise)), 0.05)
+    out = Image.blend(img, Image.merge('RGB', (noise, noise, noise)), 0.05)
+    # 暗角：四角压暗一点，视线往画面中间收
+    vig = Image.new('L', (W, H), 0)
+    vd = ImageDraw.Draw(vig)
+    for i in range(36):
+        t = i / 36
+        inset = int(min(W, H) * 0.5 * t * 0.9)
+        vd.rectangle([inset, inset, W - inset, H - inset], outline=int(110 * (1 - t)), width=max(2, H // 36))
+    vig = vig.filter(ImageFilter.GaussianBlur(H * 0.09))
+    return Image.composite(Image.new('RGB', (W, H), (6, 8, 12)), out, vig.point(lambda v: min(255, int(v * 0.45))))
 
 
 def P(d, pts, fill):
@@ -144,19 +205,33 @@ def excavator(d, x, y, s=1.0, color=(236, 178, 50)):
 
 
 def building(d, x, y, w, h, floors, color=(196, 188, 172), scaffold=False, windows=True, top_out=False):
-    """一栋在建的楼：楼体 + 楼层线 + 窗洞。y 是地面。"""
+    """一栋楼：楼体、背光侧、女儿墙、楼层线、带窗框和反光的窗、底层门洞、壁柱、墙脚。y 是地面。"""
     shade = mix(color, (40, 44, 52), 0.28)
     P(d, [(x, y), (x, y - h), (x + w, y - h), (x + w, y)], color)
     P(d, [(x + w * 0.62, y), (x + w * 0.62, y - h), (x + w, y - h), (x + w, y)], shade)
+    R(d, (x - 3, y - h - 7, x + w + 3, y - h), mix(color, (255, 255, 255), 0.18))     # 女儿墙
+    L(d, [(x - 3, y - h - 7), (x + w + 3, y - h - 7)], mix(color, (0, 0, 0), 0.25), 2)
     fh = h / floors
     for i in range(1, floors):
         L(d, [(x, y - i * fh), (x + w, y - i * fh)], shade, 2)
+    cols = max(3, int(w / 34))
+    bay = (w - 24) / cols
+    for j in range(0, cols + 1, max(1, cols // 4)):                                   # 壁柱
+        xx = x + 12 + j * bay - 3
+        L(d, [(xx, y), (xx, y - h)], mix(color, (0, 0, 0), 0.12), 2)
     if windows:
-        cols = max(3, int(w / 34))
         for i in range(floors):
             for j in range(cols):
-                wx = x + 12 + j * (w - 24) / cols
-                R(d, (wx, y - (i + 1) * fh + fh * 0.28, wx + (w - 24) / cols * 0.55, y - i * fh - fh * 0.14), (56, 68, 84))
+                wx = x + 12 + j * bay
+                wy0 = y - (i + 1) * fh + fh * 0.28
+                wy1 = y - i * fh - fh * 0.14
+                glass = (40, 50, 64) if wx + bay * 0.55 > x + w * 0.62 else (56, 68, 84)   # 背光侧的窗更暗
+                R(d, (wx, wy0, wx + bay * 0.55, wy1), glass)
+                d.rectangle((wx, wy0, wx + bay * 0.55, wy1), outline=mix(color, (255, 255, 255), 0.3), width=1)
+                L(d, [(wx + 2, wy0 + 2), (wx + bay * 0.3, wy0 + 2)], mix(glass, (255, 255, 255), 0.45), 1)   # 玻璃反光
+                L(d, [(wx + bay * 0.275, wy0), (wx + bay * 0.275, wy1)], mix(color, (0, 0, 0), 0.2), 1)       # 窗棂
+        R(d, (x + w * 0.44, y - fh * 0.8, x + w * 0.56, y), (46, 52, 62))             # 底层门洞
+    R(d, (x - 2, y - 4, x + w + 2, y), mix(color, (0, 0, 0), 0.35))                    # 墙脚
     if scaffold:
         sc = (120, 138, 150)
         for j in range(0, int(w) + 1, max(18, int(w / 12))):
@@ -170,64 +245,91 @@ def building(d, x, y, w, h, floors, color=(196, 188, 172), scaffold=False, windo
 
 
 def worker(d, x, y, h=92, hat=(246, 200, 60), shirt=(70, 96, 140), vest=None, skin=(214, 170, 134), facing=1, arm=None, squat=False):
-    """一个工人：安全帽 + 头 + 身体。y 是脚底。facing 是朝向（1 右 / -1 左）。"""
+    """一个工人：安全帽、脸、脖子、身体、手臂、手、腿、鞋，脚下一道影子。y 是脚底。"""
     if squat:
         h = h * 0.66
     head_r = h * 0.13
     top = y - h
-    # 腿
     leg = mix(shirt, (30, 30, 36), 0.5)
+    shoe = (40, 38, 40)
+    E(d, (x - h * 0.24, y - h * 0.025, x + h * 0.24, y + h * 0.03), mix(leg, (0, 0, 0), 0.55))   # 影子
     if squat:
         R(d, (x - h * 0.16, y - h * 0.34, x + h * 0.16, y - h * 0.08), leg, int(h * 0.05))
         R(d, (x - h * 0.2, y - h * 0.12, x + h * 0.2, y), leg, int(h * 0.05))
+        R(d, (x - h * 0.22, y - h * 0.05, x + h * 0.22, y), shoe, int(h * 0.02))
     else:
-        R(d, (x - h * 0.11, y - h * 0.46, x - h * 0.01, y), leg)
-        R(d, (x + h * 0.01, y - h * 0.46, x + h * 0.11, y), leg)
-    # 身体
+        R(d, (x - h * 0.11, y - h * 0.46, x - h * 0.01, y - h * 0.03), leg)
+        R(d, (x + h * 0.01, y - h * 0.46, x + h * 0.11, y - h * 0.03), leg)
+        R(d, (x - h * 0.13, y - h * 0.05, x, y), shoe, int(h * 0.02))
+        R(d, (x, y - h * 0.05, x + h * 0.13, y), shoe, int(h * 0.02))
     body_top = top + head_r * 2 + h * 0.03
-    R(d, (x - h * 0.17, body_top, x + h * 0.17, y - h * 0.42), shirt, int(h * 0.05))
+    body_bottom = y - h * 0.42
+    R(d, (x - h * 0.17, body_top, x + h * 0.17, body_bottom), shirt, int(h * 0.05))
+    R(d, (x + h * 0.05, body_top + h * 0.02, x + h * 0.17, body_bottom), mix(shirt, (0, 0, 0), 0.22), int(h * 0.05))   # 背光侧
     if vest:
-        R(d, (x - h * 0.17, body_top, x - h * 0.07, y - h * 0.42), vest)
-        R(d, (x + h * 0.07, body_top, x + h * 0.17, y - h * 0.42), vest)
+        R(d, (x - h * 0.17, body_top, x - h * 0.07, body_bottom), vest)
+        R(d, (x + h * 0.07, body_top, x + h * 0.17, body_bottom), mix(vest, (0, 0, 0), 0.15))
         R(d, (x - h * 0.17, y - h * 0.62, x + h * 0.17, y - h * 0.57), (236, 236, 220))
-    # 手臂
+    P(d, [(x - h * 0.06, body_top), (x + h * 0.06, body_top), (x, body_top + h * 0.06)], mix(shirt, (255, 255, 255), 0.25))   # 领口
     if arm == 'up':
-        L(d, [(x + facing * h * 0.14, body_top + h * 0.06), (x + facing * h * 0.3, body_top - h * 0.16)], shirt, max(3, int(h * 0.07)))
+        end = (x + facing * h * 0.3, body_top - h * 0.16)
+        L(d, [(x + facing * h * 0.14, body_top + h * 0.06), end], shirt, max(3, int(h * 0.07)))
     elif arm == 'forward':
-        L(d, [(x + facing * h * 0.12, body_top + h * 0.1), (x + facing * h * 0.34, body_top + h * 0.14)], shirt, max(3, int(h * 0.07)))
+        end = (x + facing * h * 0.34, body_top + h * 0.14)
+        L(d, [(x + facing * h * 0.12, body_top + h * 0.1), end], shirt, max(3, int(h * 0.07)))
     else:
-        L(d, [(x + facing * h * 0.15, body_top + h * 0.05), (x + facing * h * 0.18, body_top + h * 0.3)], shirt, max(3, int(h * 0.07)))
-    # 头和帽子（不戴安全帽的画头发）
+        end = (x + facing * h * 0.18, body_top + h * 0.3)
+        L(d, [(x + facing * h * 0.15, body_top + h * 0.05), end], shirt, max(3, int(h * 0.07)))
+    E(d, (end[0] - h * 0.035, end[1] - h * 0.035, end[0] + h * 0.035, end[1] + h * 0.035), skin)   # 手
+    R(d, (x - head_r * 0.4, top + head_r * 2.2, x + head_r * 0.4, body_top + h * 0.03), mix(skin, (0, 0, 0), 0.15))   # 脖子   # 脖子
     E(d, (x - head_r, top + head_r * 0.9, x + head_r, top + head_r * 2.9), skin)
+    ex = x + facing * head_r * 0.35
+    E(d, (ex - head_r * 0.16, top + head_r * 1.75, ex + head_r * 0.16, top + head_r * 2.07), (40, 32, 28))   # 眼睛
     if hat:
         E(d, (x - head_r * 1.15, top, x + head_r * 1.15, top + head_r * 1.9), hat)
         R(d, (x - head_r * 1.35, top + head_r * 1.45, x + head_r * 1.35 + facing * head_r * 0.5, top + head_r * 1.85), mix(hat, (40, 30, 20), 0.25))
+        L(d, [(x - head_r * 0.7, top + head_r * 0.5), (x - head_r * 0.1, top + head_r * 0.2)], mix(hat, (255, 255, 255), 0.4), max(1, int(h * 0.02)))   # 帽顶高光
     else:
         E(d, (x - head_r * 1.05, top + head_r * 0.3, x + head_r * 1.05, top + head_r * 1.9), (52, 46, 44))
         R(d, (x - head_r * 1.0, top + head_r * 1.2, x + head_r * 1.0, top + head_r * 1.7), skin)
+        E(d, (ex - head_r * 0.16, top + head_r * 1.75, ex + head_r * 0.16, top + head_r * 2.07), (40, 32, 28))
 
 
 def person(d, x, y, h=100, coat=(60, 70, 92), skin=(226, 190, 160), hair=(50, 46, 46), facing=1, arm=None, hat=None):
-    """不戴安全帽的人（甲方、家长、学生）。"""
+    """不戴安全帽的人（甲方、家长、学生）：影子、腿、鞋、外套、手、脖子、头发、眼睛。"""
     head_r = h * 0.12
     top = y - h
     leg = mix(coat, (20, 20, 26), 0.6)
-    R(d, (x - h * 0.1, y - h * 0.48, x - h * 0.01, y), leg)
-    R(d, (x + h * 0.01, y - h * 0.48, x + h * 0.1, y), leg)
+    shoe = (36, 34, 36)
+    E(d, (x - h * 0.22, y - h * 0.025, x + h * 0.22, y + h * 0.03), mix(leg, (0, 0, 0), 0.55))
+    R(d, (x - h * 0.1, y - h * 0.48, x - h * 0.01, y - h * 0.03), leg)
+    R(d, (x + h * 0.01, y - h * 0.48, x + h * 0.1, y - h * 0.03), leg)
+    R(d, (x - h * 0.12, y - h * 0.05, x, y), shoe, int(h * 0.02))
+    R(d, (x, y - h * 0.05, x + h * 0.12, y), shoe, int(h * 0.02))
     body_top = top + head_r * 2 + h * 0.03
-    R(d, (x - h * 0.16, body_top, x + h * 0.16, y - h * 0.44), coat, int(h * 0.06))
+    body_bottom = y - h * 0.44
+    R(d, (x - h * 0.16, body_top, x + h * 0.16, body_bottom), coat, int(h * 0.06))
+    R(d, (x + h * 0.05, body_top + h * 0.02, x + h * 0.16, body_bottom), mix(coat, (0, 0, 0), 0.22), int(h * 0.06))
+    P(d, [(x - h * 0.07, body_top), (x + h * 0.07, body_top), (x, body_top + h * 0.09)], mix(coat, (255, 255, 255), 0.35))
     if arm == 'forward':
-        L(d, [(x + facing * h * 0.12, body_top + h * 0.1), (x + facing * h * 0.36, body_top + h * 0.16)], coat, max(3, int(h * 0.07)))
+        end = (x + facing * h * 0.36, body_top + h * 0.16)
+        L(d, [(x + facing * h * 0.12, body_top + h * 0.1), end], coat, max(3, int(h * 0.07)))
     elif arm == 'up':
-        L(d, [(x + facing * h * 0.13, body_top + h * 0.06), (x + facing * h * 0.26, body_top - h * 0.2)], coat, max(3, int(h * 0.07)))
+        end = (x + facing * h * 0.26, body_top - h * 0.2)
+        L(d, [(x + facing * h * 0.13, body_top + h * 0.06), end], coat, max(3, int(h * 0.07)))
     else:
-        L(d, [(x + facing * h * 0.14, body_top + h * 0.05), (x + facing * h * 0.17, body_top + h * 0.3)], coat, max(3, int(h * 0.07)))
+        end = (x + facing * h * 0.17, body_top + h * 0.3)
+        L(d, [(x + facing * h * 0.14, body_top + h * 0.05), end], coat, max(3, int(h * 0.07)))
+    E(d, (end[0] - h * 0.035, end[1] - h * 0.035, end[0] + h * 0.035, end[1] + h * 0.035), skin)
+    R(d, (x - head_r * 0.4, top + head_r * 2.2, x + head_r * 0.4, body_top + h * 0.03), mix(skin, (0, 0, 0), 0.15))   # 脖子
     E(d, (x - head_r, top + head_r * 0.9, x + head_r, top + head_r * 2.9), skin)
+    ex = x + facing * head_r * 0.35
     if hat:
         E(d, (x - head_r * 1.15, top, x + head_r * 1.15, top + head_r * 1.9), hat)
     else:
-        E(d, (x - head_r * 1.05, top + head_r * 0.2, x + head_r * 1.05, top + head_r * 1.9), hair)
-        R(d, (x - head_r * 1.05, top + head_r * 0.9, x + head_r * 1.05, top + head_r * 1.5), skin)
+        E(d, (x - head_r * 1.08, top + head_r * 0.15, x + head_r * 1.08, top + head_r * 1.95), hair)
+        R(d, (x - head_r * 1.0, top + head_r * 1.15, x + head_r * 1.0, top + head_r * 1.75), skin)
+    E(d, (ex - head_r * 0.16, top + head_r * 1.75, ex + head_r * 0.16, top + head_r * 2.07), (40, 32, 28))
 
 
 def fence(d, y, color=(70, 110, 160), h=46):
@@ -302,7 +404,7 @@ def groundbreaking():
 
 
 def blueprint():
-    img, d, hy = canvas((46, 52, 62), (30, 34, 42), 0.2)
+    img, d, hy = canvas((46, 52, 62), (30, 34, 42), 0.2, clouds=0, hills=False)
     # 集装箱办公室内壁
     for x in range(0, W, 64):
         L(d, [(x, 0), (x, H)], (58, 66, 78), 2)
@@ -362,7 +464,7 @@ def old_well():
 
 
 def typhoon():
-    img, d, hy = canvas((46, 52, 62), (96, 104, 112), 0.56)
+    img, d, hy = canvas((46, 52, 62), (96, 104, 112), 0.56, clouds=0, hills=False)
     # 乌云压顶
     rng = random.Random(4)
     for _ in range(26):
@@ -415,8 +517,8 @@ def heat():
 
 
 def envelope():
-    img, d, hy = canvas((60, 50, 70), (150, 96, 80), 0.5)
-    ground(d, hy, (40, 38, 44), (66, 60, 66))
+    img, d, hy = canvas((60, 50, 70), (150, 96, 80), 0.5, clouds=3, hills=False)
+    ground(d, hy, (40, 38, 44), (66, 60, 66), texture=False)
     # 车窗外塔吊的剪影
     for x, h in ((700, 260), (860, 320), (1040, 240)):
         crane(d, x, hy + 6, h, jib=130, color=(36, 32, 44), flip=(x % 2 == 0))
@@ -440,8 +542,8 @@ def envelope():
 
 
 def flooded_pit():
-    img, d, hy = canvas((84, 92, 104), (130, 138, 148), 0.44)
-    ground(d, hy, (86, 80, 72), (110, 102, 92))
+    img, d, hy = canvas((84, 92, 104), (130, 138, 148), 0.44, clouds=0, hills=False)
+    ground(d, hy, (86, 80, 72), (110, 102, 92), texture=False)
     P(d, [(100, hy + 50), (1000, hy + 50), (1130, H), (0, H)], (92, 80, 66))
     P(d, [(160, 480), (920, 480), (1040, 700), (50, 700)], (118, 104, 82))      # 坑里的浑水
     for i in range(5):
@@ -491,7 +593,7 @@ def spring_festival():
 
 
 def wage_protest():
-    img, d, hy = canvas((176, 184, 196), (226, 222, 214), 0.5)
+    img, d, hy = canvas((176, 184, 196), (226, 222, 214), 0.5, clouds=4, hills=True)
     ground(d, hy, (150, 146, 140), (186, 182, 174))
     # 项目部板房
     R(d, (120, 230, 900, hy + 20), (214, 210, 200))
@@ -535,7 +637,7 @@ def steel_price():
 
 
 def change_order():
-    img, d, hy = canvas((204, 214, 224), (232, 232, 226), 0.3)
+    img, d, hy = canvas((204, 214, 224), (232, 232, 226), 0.3, clouds=3, hills=False)
     # 窗外正在长高的教学楼
     R(d, (700, 80, 1180, 380), (196, 214, 226))
     building(d, 760, 380, 360, 230, 6, scaffold=True, color=(206, 198, 182))
@@ -565,7 +667,7 @@ def change_order():
 
 
 def inspection():
-    img, d, hy = canvas((176, 188, 200), (214, 220, 224), 0.36)
+    img, d, hy = canvas((176, 188, 200), (214, 220, 224), 0.36, clouds=2, hills=True)
     ground(d, hy, (150, 152, 154), (190, 192, 194))
     # 混凝土柱
     R(d, (420, 60, 560, 640), (176, 178, 180))
@@ -585,8 +687,8 @@ def inspection():
 
 
 def night_noise():
-    img, d, hy = canvas((16, 20, 36), (40, 46, 70), 0.5)
-    ground(d, hy, (20, 22, 30), (30, 32, 44))
+    img, d, hy = canvas((16, 20, 36), (40, 46, 70), 0.5, clouds=0, hills=False)
+    ground(d, hy, (20, 22, 30), (30, 32, 44), texture=False)
     # 工地塔吊亮着刺眼的灯
     for x, h in ((620, 300), (860, 360), (1060, 280)):
         crane(d, x, hy + 10, h, jib=150, color=(70, 76, 96), lit=True)
@@ -610,7 +712,7 @@ def night_noise():
 
 def accident():
     """只画物件：摔裂的黄色安全帽、警示带、远处救护车灯光。不出现任何人物。"""
-    img, d, hy = canvas((70, 78, 90), (120, 128, 138), 0.46)
+    img, d, hy = canvas((70, 78, 90), (120, 128, 138), 0.46, clouds=0, hills=False)
     ground(d, hy, (150, 150, 148), (176, 176, 172))
     # 远处的救护车灯光（虚化）
     img = glow(img, 980, 300, 150, (255, 80, 70), 0.8)
@@ -633,7 +735,7 @@ def accident():
 
 
 def checklist():
-    img, d, hy = canvas((30, 30, 38), (20, 20, 26), 0.2)
+    img, d, hy = canvas((30, 30, 38), (20, 20, 26), 0.2, clouds=0, hills=False)
     R(d, (0, 0, W, 200), (40, 40, 48))
     # 桌子
     P(d, [(80, 330), (1200, 330), (1280, 720), (0, 720)], (112, 84, 60))
@@ -723,7 +825,7 @@ def truss():
 
 
 def apprentice():
-    img, d, hy = canvas((70, 60, 48), (110, 92, 66), 0.3)
+    img, d, hy = canvas((70, 60, 48), (110, 92, 66), 0.3, clouds=0, hills=False)
     # 木工棚：木柱和顶
     for x in range(0, W, 150):
         R(d, (x, 0, x + 22, H), (86, 64, 44))
@@ -822,7 +924,7 @@ def first_students():
 
 
 def humid_wall():
-    img, d, hy = canvas((190, 196, 200), (214, 218, 218), 0.2)
+    img, d, hy = canvas((190, 196, 200), (214, 218, 218), 0.2, clouds=0, hills=False)
     # 窗外灰蒙蒙的湿雾
     R(d, (700, 90, 1180, 420), (200, 206, 208))
     d.rectangle((700, 90, 1180, 420), outline=(150, 156, 160), width=8)
@@ -856,7 +958,7 @@ def humid_wall():
 
 
 def cold():
-    img, d, hy = canvas((16, 24, 44), (44, 58, 90), 0.5)
+    img, d, hy = canvas((16, 24, 44), (44, 58, 90), 0.5, clouds=0, hills=False)
     ground(d, hy, (40, 46, 60), (60, 68, 86))
     for x, h in ((980, 240), (1130, 200)):
         crane(d, x, hy + 6, h, jib=120, color=(60, 70, 96), lit=True)
@@ -883,7 +985,7 @@ def cold():
 
 
 def urging():
-    img, d, hy = canvas((214, 208, 196), (196, 190, 178), 0.2)
+    img, d, hy = canvas((214, 208, 196), (196, 190, 178), 0.2, clouds=0, hills=False)
     R(d, (0, 0, W, H), (216, 210, 198))
     for x in range(0, W, 90):
         L(d, [(x, 0), (x, H)], (204, 198, 186), 2)

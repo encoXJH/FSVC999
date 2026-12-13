@@ -6,6 +6,7 @@
 画面里不出现文字、水印、校名或校徽。
 用法：python scripts/make-portraits.py
 """
+import random
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFilter
 
@@ -20,24 +21,58 @@ SKIN = {'light': (236, 200, 170), 'mid': (214, 170, 134), 'tan': (176, 128, 96),
 SKIN_SHADE = {'light': (212, 172, 142), 'mid': (188, 144, 110), 'tan': (150, 106, 78), 'dark': (124, 88, 68)}
 
 
+def mix(a, b, t):
+    """两种颜色按比例混合。"""
+    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
+
+
 def scaled(value):
     """按 512 基准缩放：坐标和粗细都写成 512 下的像素。"""
     return value * SIZE / 512
 
 
-def bg(draw, top, bottom):
+def bg(draw, top, bottom, seed=1):
+    """背景：渐变 + 远处工地的模糊剪影（塔吊、楼）。"""
     for y in range(SIZE):
         t = y / (SIZE - 1)
         draw.line([(0, y), (SIZE, y)], fill=tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3)))
+    rng = random.Random(seed)
+    sil = mix(top, (0, 0, 0), 0.42)
+    for x in (rng.randint(20, 130), rng.randint(380, 470)):
+        h = rng.randint(170, 250)
+        line(draw, [(x, 430), (x, 430 - h)], sil, 3)
+        line(draw, [(x - 46, 430 - h + 8), (x + 70, 430 - h + 8)], sil, 3)
+        line(draw, [(x, 430 - h - 22), (x + 56, 430 - h + 8)], sil, 2)
+        for k in range(6):
+            y0 = 430 - k * (h / 6)
+            line(draw, [(x - 6, y0), (x + 6, y0 - h / 6)], sil, 2)
+    for x in (rng.randint(150, 230), rng.randint(270, 350)):
+        w = rng.randint(50, 90)
+        h = rng.randint(70, 140)
+        poly(draw, [(x, 430), (x, 430 - h), (x + w, 430 - h), (x + w, 430)], sil)
+    poly(draw, [(0, 430), (SIZE, 430), (SIZE, SIZE), (0, SIZE)], mix(bottom, (0, 0, 0), 0.3))
 
 
 def soft_light(img, cx, cy, radius, color, strength):
-    """在画面上加一团柔光（侧光）。"""
+    """侧光 + 暗角 + 细颗粒：让平涂有空气感，不是塑料。"""
     layer = Image.new('RGB', img.size, (0, 0, 0))
     d = ImageDraw.Draw(layer)
     d.ellipse([cx - radius, cy - radius, cx + radius, cy + radius], fill=tuple(int(c * strength) for c in color))
     layer = layer.filter(ImageFilter.GaussianBlur(radius * 0.45))
-    return Image.composite(Image.new('RGB', img.size, color), img, layer.convert('L').point(lambda v: min(255, int(v * 0.9))))
+    out = Image.composite(Image.new('RGB', img.size, color), img, layer.convert('L').point(lambda v: min(255, int(v * 0.9))))
+    vig = Image.new('L', img.size, 0)
+    vd = ImageDraw.Draw(vig)
+    for i in range(40):
+        t = i / 40
+        inset = int(SIZE * 0.5 * t * 0.9)
+        vd.rectangle([inset, inset, SIZE - inset, SIZE - inset], outline=int(96 * (1 - t)), width=max(2, SIZE // 40))
+    vig = vig.filter(ImageFilter.GaussianBlur(SIZE * 0.09))
+    out = Image.composite(Image.new('RGB', img.size, (8, 10, 14)), out, vig.point(lambda v: min(255, int(v * 0.4))))
+    rng = random.Random(3)
+    noise = Image.new('L', (SIZE // 2, SIZE // 2))
+    noise.putdata([128 + rng.randint(-7, 7) for _ in range((SIZE // 2) * (SIZE // 2))])
+    noise = noise.resize(img.size, Image.BILINEAR)
+    return Image.blend(out, Image.merge('RGB', (noise, noise, noise)), 0.05)
 
 
 def ellipse(draw, box, fill, outline=None, width=0):
@@ -73,6 +108,11 @@ def body(draw, color, shade, collar=None, vest=None, apron=None):
         poly(draw, [(296, 366), (306, 366), (308, 400), (298, 400)], apron)
     if collar:
         poly(draw, [(214, 340), (256, 384), (298, 340), (286, 330), (256, 362), (226, 330)], collar)
+        line(draw, [(214, 340), (256, 384), (298, 340)], mix(collar, (0, 0, 0), 0.3), 3)
+    line(draw, [(96, 400), (176, 352), (240, 342)], mix(color, (255, 255, 255), 0.22), 4)
+    line(draw, [(120, 512), (150, 430)], mix(color, (0, 0, 0), 0.22), 3)
+    line(draw, [(392, 512), (366, 436)], mix(color, (0, 0, 0), 0.28), 3)
+    line(draw, [(256, 384), (256, 512)], mix(color, (0, 0, 0), 0.18), 2)
 
 
 def neck(draw, skin, shade):
@@ -108,30 +148,46 @@ def widen(img, cx, cy, rx, top, ry, skin, shade):
 
 def ear(draw, cx, cy, skin, shade, side):
     x = cx + side * 88
-    ellipse(draw, (x - 14, cy - 10, x + 14, cy + 30), shade if side > 0 else skin)
-    ellipse(draw, (x - 7, cy - 2, x + 7, cy + 22), skin if side > 0 else shade)
+    ellipse(draw, (x - 15, cy - 12, x + 15, cy + 32), shade if side > 0 else skin)
+    ellipse(draw, (x - 8, cy - 4, x + 8, cy + 24), skin if side > 0 else shade)
+    line(draw, [(x - side * 4, cy - 4), (x + side * 5, cy + 6), (x - side * 2, cy + 18)], mix(shade, (60, 40, 34), 0.4), 2)
+
+
+def cheek(img, cx, cy, color, amount=0.3, side=-1):
+    """颧骨上的一团红晕：模糊后叠上去。"""
+    layer = Image.new('L', img.size, 0)
+    ImageDraw.Draw(layer).ellipse([scaled(cx + side * 50 - 30), scaled(cy + 8), scaled(cx + side * 50 + 30), scaled(cy + 44)], fill=int(255 * amount))
+    img.paste(Image.new('RGB', img.size, color), (0, 0), layer.filter(ImageFilter.GaussianBlur(scaled(16))))
 
 
 def eyes(draw, cx, cy, color=(40, 32, 28), glasses=None, squint=False, bags=False):
+    """眼睛：眼白、虹膜、瞳孔、高光、上眼睑、睫毛。squint 是笑眯眯的一条弧。"""
     for side in (-1, 1):
         ex = cx + side * 36
         ey = cy - 8
-        if squint:   # 笑眯眯：一条弧线
-            line(draw, [(ex - 16, ey + 2), (ex - 6, ey - 5), (ex + 6, ey - 5), (ex + 16, ey + 2)], color, 5)
+        if squint:
+            line(draw, [(ex - 18, ey + 3), (ex - 8, ey - 6), (ex + 8, ey - 6), (ex + 18, ey + 3)], color, 5)
+            line(draw, [(ex - 20, ey + 8), (ex - 6, ey + 12), (ex + 8, ey + 12), (ex + 20, ey + 8)], SKIN_SHADE['tan'], 2)
         else:
-            ellipse(draw, (ex - 15, ey - 8, ex + 15, ey + 8), (248, 244, 236))
-            ellipse(draw, (ex - 7, ey - 7, ex + 7, ey + 7), color)
-            ellipse(draw, (ex - 3, ey - 5, ex + 1, ey - 1), (255, 255, 255))
-            line(draw, [(ex - 17, ey - 9), (ex, ey - 13), (ex + 17, ey - 9)], color, 3)
+            poly(draw, [(ex - 19, ey + 1), (ex - 10, ey - 8), (ex + 4, ey - 10), (ex + 17, ey - 4), (ex + 19, ey + 2), (ex + 8, ey + 8), (ex - 8, ey + 8)], (250, 247, 240))
+            ellipse(draw, (ex - 8, ey - 9, ex + 8, ey + 7), color)
+            ellipse(draw, (ex - 4, ey - 5, ex + 4, ey + 3), (18, 14, 14))
+            ellipse(draw, (ex + 1, ey - 7, ex + 5, ey - 3), (255, 255, 255))
+            ellipse(draw, (ex - 5, ey + 2, ex - 3, ey + 4), (190, 170, 150))
+            line(draw, [(ex - 21, ey + 1), (ex - 11, ey - 9), (ex + 4, ey - 11), (ex + 18, ey - 5), (ex + 21, ey + 2)], mix(color, (20, 14, 12), 0.4), 4)
+            line(draw, [(ex + side * 18, ey - 4), (ex + side * 25, ey - 9)], mix(color, (20, 14, 12), 0.4), 3)
+            line(draw, [(ex - 16, ey + 8), (ex, ey + 11), (ex + 16, ey + 7)], SKIN_SHADE['mid'], 2)
         if bags:
-            line(draw, [(ex - 16, ey + 14), (ex, ey + 19), (ex + 16, ey + 14)], SKIN_SHADE['tan'], 3)
+            line(draw, [(ex - 18, ey + 15), (ex - 6, ey + 21), (ex + 8, ey + 21), (ex + 18, ey + 14)], SKIN_SHADE['tan'], 3)
+            line(draw, [(ex - 14, ey + 20), (ex, ey + 25), (ex + 14, ey + 19)], SKIN_SHADE['tan'], 2)
         if glasses == 'thin':
-            rounded(draw, (ex - 26, ey - 20, ex + 26, ey + 18), 10, None)
-            draw.rounded_rectangle([scaled(ex - 26), scaled(ey - 20), scaled(ex + 26), scaled(ey + 18)], radius=scaled(10), outline=(60, 54, 50), width=max(1, int(scaled(3))))
+            draw.rounded_rectangle([scaled(ex - 27), scaled(ey - 21), scaled(ex + 27), scaled(ey + 19)], radius=scaled(11), outline=(52, 48, 46), width=max(1, int(scaled(3))))
+            line(draw, [(ex - 20, ey - 14), (ex - 6, ey - 17)], (255, 255, 255), 2)
         elif glasses == 'gold':
-            draw.rounded_rectangle([scaled(ex - 28), scaled(ey - 20), scaled(ex + 28), scaled(ey + 18)], radius=scaled(12), outline=(206, 170, 92), width=max(1, int(scaled(4))))
+            draw.rounded_rectangle([scaled(ex - 29), scaled(ey - 21), scaled(ex + 29), scaled(ey + 19)], radius=scaled(13), outline=(208, 172, 94), width=max(1, int(scaled(4))))
+            line(draw, [(ex - 20, ey - 14), (ex - 6, ey - 17)], (255, 250, 230), 2)
     if glasses:
-        line(draw, [(cx - 10, cy - 10), (cx + 10, cy - 10)], (60, 54, 50) if glasses == 'thin' else (206, 170, 92), 3)
+        line(draw, [(cx - 10, cy - 12), (cx + 10, cy - 12)], (52, 48, 46) if glasses == 'thin' else (208, 172, 94), 3)
 
 
 def brows(draw, cx, cy, color, tilt=0, thick=7):
@@ -141,17 +197,33 @@ def brows(draw, cx, cy, color, tilt=0, thick=7):
 
 
 def nose(draw, cx, cy, shade):
-    line(draw, [(cx + 4, cy - 6), (cx + 12, cy + 30), (cx - 4, cy + 34)], shade, 5)
+    """鼻子：鼻梁的受光面、鼻底的阴影、两个鼻孔。"""
+    poly(draw, [(cx - 3, cy - 12), (cx + 5, cy - 12), (cx + 13, cy + 26), (cx + 2, cy + 32)], tuple(min(255, c + 16) for c in shade))
+    line(draw, [(cx + 5, cy - 12), (cx + 14, cy + 24), (cx + 10, cy + 34)], shade, 4)
+    line(draw, [(cx - 8, cy + 34), (cx + 2, cy + 38), (cx + 14, cy + 33)], mix(shade, (60, 40, 34), 0.35), 4)
+    ellipse(draw, (cx - 9, cy + 30, cx - 1, cy + 37), mix(shade, (50, 32, 28), 0.5))
+    ellipse(draw, (cx + 5, cy + 30, cx + 13, cy + 37), mix(shade, (50, 32, 28), 0.5))
 
 
 def mouth(draw, cx, cy, color=(150, 84, 72), smile=0, width=44):
+    """嘴：上唇、唇线、下唇和下唇的高光。smile>0 上扬，<0 下撇。"""
     y = cy + 62
+    half = width / 2
+    lift = smile * 5
+    upper = mix(color, (90, 40, 40), 0.25)
+    lower = mix(color, (255, 220, 210), 0.18)
+    poly(draw, [(cx - half, y - lift), (cx - half * 0.4, y - 7), (cx, y - 4), (cx + half * 0.4, y - 7), (cx + half, y - lift), (cx, y + 1)], upper)
+    poly(draw, [(cx - half * 0.9, y - lift + 1), (cx, y + 1), (cx + half * 0.9, y - lift + 1), (cx + half * 0.5, y + 9 + abs(smile)), (cx - half * 0.5, y + 9 + abs(smile))], lower)
     if smile > 0:
-        line(draw, [(cx - width / 2, y - smile * 4), (cx - width / 4, y + smile * 8), (cx + width / 4, y + smile * 8), (cx + width / 2, y - smile * 4)], color, 6)
+        line(draw, [(cx - half - 2, y - lift - 1), (cx - half * 0.4, y + 1), (cx + half * 0.4, y + 1), (cx + half + 2, y - lift - 1)], mix(color, (40, 20, 20), 0.5), 3)
     elif smile < 0:
-        line(draw, [(cx - width / 2, y + 6), (cx, y - 2), (cx + width / 2, y + 6)], color, 6)
+        line(draw, [(cx - half, y - lift + 4), (cx, y + 2), (cx + half, y - lift + 4)], mix(color, (40, 20, 20), 0.5), 3)
     else:
-        line(draw, [(cx - width / 2, y), (cx + width / 2, y)], color, 6)
+        line(draw, [(cx - half, y), (cx, y + 1), (cx + half, y)], mix(color, (40, 20, 20), 0.5), 3)
+    line(draw, [(cx - half * 0.35, y + 5), (cx + half * 0.35, y + 5)], mix(lower, (255, 255, 255), 0.45), 2)
+    line(draw, [(cx - half * 0.5, y + 12 + abs(smile)), (cx + half * 0.5, y + 12 + abs(smile))], SKIN_SHADE['mid'], 2)
+    for side in (-1, 1):
+        ellipse(draw, (cx + side * half - 3, y - lift - 3, cx + side * half + 3, y - lift + 3), mix(color, (40, 20, 20), 0.55))
 
 
 def wrinkles(draw, cx, cy, shade, count=3, strong=False):
@@ -166,13 +238,26 @@ def wrinkles(draw, cx, cy, shade, count=3, strong=False):
         line(draw, [(cx + side * 26, cy + 28), (cx + side * 34, cy + 58)], shade, w)
 
 
-def stubble(draw, cx, cy, color=(150, 150, 150)):
-    for i in range(46):
-        x = cx - 62 + (i * 37) % 124
-        y = cy + 44 + (i * 53) % 62
-        if abs(x - cx) < 16 and y < cy + 62:
+def stubble(draw, cx, cy, color=(150, 150, 150), jaw=1.0):
+    """胡茬：只画在下巴和上唇周围、脸形之内。jaw 是下巴收窄系数（瘦脸更窄）。"""
+    rng = random.Random(9)
+    half = 62 * jaw
+    for _ in range(170):
+        x = cx + rng.uniform(-half, half)
+        y = cy + rng.uniform(40, 104)
+        # 脸形：下巴往下收窄；嘴唇周围留空
+        depth = (y - (cy + 40)) / 64
+        if abs(x - cx) > half * (1 - 0.45 * depth):
             continue
-        draw.ellipse([scaled(x), scaled(y), scaled(x + 3), scaled(y + 3)], fill=color)
+        if abs(x - cx) < 24 and cy + 54 < y < cy + 78:
+            continue
+        r = rng.choice((2, 2, 3))
+        draw.ellipse([scaled(x), scaled(y), scaled(x + r), scaled(y + r)], fill=tuple(int(c * rng.uniform(0.85, 1.1)) for c in color))
+    # 上唇的一小片
+    for _ in range(26):
+        x = cx + rng.uniform(-20, 20)
+        y = cy + rng.uniform(44, 52)
+        draw.ellipse([scaled(x), scaled(y), scaled(x + 2), scaled(y + 2)], fill=color)
 
 
 def hard_hat(draw, cx, top, color, shade, brim=True, tilt=0, stripe=None):
@@ -186,6 +271,8 @@ def hard_hat(draw, cx, top, color, shade, brim=True, tilt=0, stripe=None):
     if brim:
         poly(draw, [(cx - 112, top + 92), (cx + 112, top + 92), (cx + 124 + tilt, top + 112), (cx - 100 + tilt, top + 112)], shade)
         poly(draw, [(cx - 112, top + 92), (cx + 112, top + 92), (cx + 116, top + 100), (cx - 108, top + 100)], color)
+        poly(draw, [(cx - 80, top + 112), (cx + 84, top + 112), (cx + 78, top + 128), (cx - 74, top + 128)], (0, 0, 0))
+    line(draw, [(cx - 60, top + 34), (cx - 34, top + 16), (cx - 6, top + 10)], tuple(min(255, c + 40) for c in color), 4)
 
 
 def hair(draw, cx, cy, color, sides='short', fringe=True):
@@ -206,6 +293,10 @@ def hair(draw, cx, cy, color, sides='short', fringe=True):
         poly(draw, [(cx - 90, cy - 30), (cx - 94, cy - 80), (cx - 72, cy - 118), (cx - 24, cy - 136), (cx + 28, cy - 134), (cx + 74, cy - 114), (cx + 94, cy - 76), (cx + 90, cy - 30), (cx + 76, cy - 62), (cx + 36, cy - 72), (cx - 14, cy - 62), (cx - 56, cy - 72), (cx - 78, cy - 58)], color)
     if fringe:
         line(draw, [(cx - 46, cy - 80), (cx - 12, cy - 72), (cx + 30, cy - 82)], dark, 5)
+    light = tuple(min(255, c + 34) for c in color)
+    for i in range(-4, 5):
+        x = cx + i * 17
+        line(draw, [(x, cy - 122 + abs(i) * 5), (x + i * 2, cy - 92 + abs(i) * 4)], light if i % 2 else dark, 2)
 
 
 def li():
@@ -252,7 +343,10 @@ def chen():
     eyes(d, cx, cy, squint=True)
     nose(d, cx, cy, SKIN_SHADE['tan'])
     mouth(d, cx, cy, color=(130, 70, 60), smile=2, width=58)
-    poly(d, [(cx - 26, cy + 66), (cx + 26, cy + 66), (cx + 20, cy + 78), (cx - 20, cy + 78)], (246, 244, 238))   # 笑出来的牙
+    poly(d, [(cx - 22, cy + 58), (cx + 22, cy + 58), (cx + 16, cy + 66), (cx - 16, cy + 66)], (246, 244, 238))   # 笑出来的牙：贴着唇线
+    line(d, [(cx - 22, cy + 58), (cx + 22, cy + 58)], (120, 60, 50), 2)
+    for k in (-11, 0, 11):
+        line(d, [(cx + k, cy + 59), (cx + k, cy + 65)], (214, 210, 200), 1)
     hard_hat(d, cx, 44, (246, 200, 60), (206, 160, 40))
     # 脖子上挂着对讲机
     line(d, [(212, 352), (256, 430), (300, 352)], (40, 40, 44), 5)
