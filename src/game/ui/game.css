@@ -1163,7 +1163,7 @@
 #game-ui.scene-focus #hud-main[data-packages="open"] #hud-packages,
 #game-ui.scene-focus #hud-main[data-metrics="open"] #hud-right,
 #game-ui.scene-focus #hud-main :is(#hud-packages,#hud-right,.compact-panels,#dispatch-reminder),
-#game-ui.scene-focus :is(#site-objectives,#site-guidance,#hud-radio .collapse-target,#dispatch-panel,#dispatch-todo) { display: none; }
+#game-ui.scene-focus :is(#site-objectives,#site-guidance,#hud-radio .collapse-target,#dispatch-panel) { display: none; }
 #game-ui.scene-focus #hud-radio { background: rgba(8,12,18,.63); }
 #game-ui.scene-focus.st-overlay #command-badge { visibility: hidden; }
 #game-ui.scene-focus .consequence-card { box-sizing: border-box; left: clamp(18px,5vw,76px); bottom: 83px; width: min(385px,44vw); transform: none; }
@@ -1191,31 +1191,9 @@
 .project-credits pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.7 var(--serif); color: var(--text-dim); }
 @media (max-width: 700px) { .project-shot-image { aspect-ratio: 4 / 3; } }
 
-/* 工地调度（T24）：画面优先。
-   待办是贴在画面左沿的一列小标牌，没有待办时整列不显示；
-   指派是小卡，只在点了楼或待办时出现；混凝土条并入顶栏。 */
-#dispatch-todo {
-  position: absolute; left: 14px; top: 14px; width: 236px; display: flex; flex-direction: column; gap: 6px;
-  pointer-events: none; z-index: 2;
-}
-#dispatch-todo[hidden] { display: none; }
-.dispatch-need {
-  display: grid; grid-template-columns: auto 1fr; gap: 1px 8px; align-items: baseline;
-  padding: 7px 10px 8px; text-align: left; cursor: pointer; pointer-events: auto;
-  background: rgba(8, 12, 18, .86); border: 1px solid var(--border); border-left: 3px solid var(--gold-dim);
-  color: var(--text); font: 13px/1.45 var(--serif);
-}
-.dispatch-need.empty { border-left-color: #ef9185; }
-.dispatch-need.short { border-left-color: #f0a868; }
-.dispatch-need.idle { border-left-color: var(--gold-dim); }
-.dispatch-need:hover, .dispatch-need:focus-visible { border-color: var(--gold); background: rgba(8, 12, 18, .96); outline: none; }
-.dispatch-need-level { color: var(--gold); font-size: 11px; letter-spacing: .08em; }
-.dispatch-need-name { font-weight: 600; }
-.dispatch-need-text { grid-column: 1 / -1; font-size: 12px; color: var(--text-dim); }
-/* "还有 N 处"那行原来只有文字阴影，压在浅色地面上几乎看不见；给它和上面几条标牌一样的深色底 */
-.dispatch-more { padding: 4px 10px; font-size: 11px; color: var(--text-dim); background: rgba(8, 12, 18, .86); border: 1px solid var(--border); border-left: 3px solid var(--gold-dim); }
-
-/* 指派小卡：没有待办时贴在左沿；有待办时贴在左下角 */
+/* 工地调度（T24）：画面优先。指派是小卡，只在点了楼时出现；混凝土条并入顶栏。
+   调度待办不再画成贴在画面左沿的一列标牌：用户要求整体像看一场电影。 */
+/* 指派小卡：点了楼才出现，贴在画面左下角 */
 #dispatch-panel {
   position: absolute; left: 14px; bottom: 14px; width: 262px; max-height: calc(100% - 28px); overflow-y: auto; padding: 8px 12px 12px;
   pointer-events: auto; background: rgba(8, 12, 18, .93); border: 1px solid var(--gold-dim);
@@ -1259,7 +1237,7 @@
    - 目标条在第一行；楼栋提示出现时排到它下面一行。
    - 招人引导出现时，楼栋提示、toast、调度提醒、待办标牌都让位（引导条本身已经写明要做什么）。 */
 #game-ui.st-judge #command-badge { top: 58px; }
-#game-ui.st-guidance :is(#command-badge, #toast-container, #dispatch-reminder, #dispatch-todo) { display: none; }
+#game-ui.st-guidance :is(#command-badge, #toast-container, #dispatch-reminder) { display: none; }
 /* 目标条常驻顶部：招人引导出现时排到它下面一行，不互相遮挡 */
 #game-ui.st-judge.st-guidance #site-guidance { top: 116px; }
 /* 侧栏展开时，toast 让到浮层旁边，不盖在它上面；窄屏上浮层几乎占满屏幕，toast 直接收起。
@@ -1268,10 +1246,9 @@
 #game-ui.st-packages #toast-container { right: 18px; }
 #game-ui.st-metrics #toast-container { right: calc(var(--dispatch-width, 272px) + 30px); }
 /* 左栏展开时收起待办标牌：它贴在画面左沿，会盖住左栏最上面几行。右栏展开时不动（标牌在左边，离右栏很远）。 */
-#game-ui.st-packages #dispatch-todo { display: none; }
 @media (max-width: 900px) {
   /* 窄屏上浮层几乎占满屏幕：toast 和待办标牌都收起来，不和浮层抢位置 */
-  #game-ui:is(.st-packages, .st-metrics) :is(#toast-container, #dispatch-todo) { display: none; }
+  #game-ui:is(.st-packages, .st-metrics) #toast-container { display: none; }
 }
 /* 右栏展开时，工具栏标签落进它的顶部（浮层顶部已留出 46px），算作浮层的一部分而不是重叠 */
 /* 两个侧栏都展开时，工具栏标签留在最右边（现场调度浮层的右上角） */
@@ -1466,7 +1443,6 @@
 @media (max-width: 1100px) {
   #judge-bar { top: 104px; width: min(560px, calc(100vw - 24px)); }
   /* 待办标牌紧跟顶栏下面；窄屏上目标条、楼栋提示、toast、招人引导依次往下排，待办让到它们下面 */
-  #dispatch-todo { top: 104px; }
   #dispatch-panel { bottom: 14px; max-height: calc(100vh - 360px); }
 }
 /* 工程包或现场调度浮层展开时，评委章节的目标条让位（浮层从 top 41 铺到底，会盖住目标条） */
@@ -1485,7 +1461,6 @@
 @media (max-width: 560px) {
   .compact-panels { top: 7px; justify-content: flex-start; }
   #judge-bar { top: 168px; }
-  #dispatch-todo { top: 154px; }
   #dispatch-concrete { order: 5; flex-basis: 100%; }
   #command-badge { top: 154px; }
   #game-ui.st-judge #command-badge { top: 204px; }
@@ -1495,7 +1470,6 @@
   /* 指派小卡在手机上贴着对讲栏上方；楼栋提示排在待办标牌下面一行（两者都指着同一块工地，不叠） */
   #dispatch-panel { bottom: 150px; max-height: 40vh; }
   #game-ui.st-judge #command-badge { top: 160px; }
-  #game-ui.st-todo #command-badge { top: 218px; }
 }
 
 /* 宽屏上两个侧栏同时展开时各自贴边：左栏 232px、右栏 272px，中间留给画面。

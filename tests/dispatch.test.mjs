@@ -207,7 +207,7 @@ test('同种子、同样的指派得到完全一致的结果', () => {
 
 void DISPATCH_IDLE_CRANE;
 
-// 调度面板：只显示规则层给的待办，把玩家的加减回调出去，不自己判定。
+// 调度面板：点楼弹出指派小卡，把玩家的加减回调出去，不自己判定。调度待办（needs.js）只留在规则层，面板不画标牌。
 // 这里的假 DOM 只实现面板用到的那几样（创建元素、文本、类名、属性、事件、替换子节点）。
 import { createDispatchPanel } from '../src/game/ui/dispatch.js';
 
@@ -273,36 +273,20 @@ function installDom(t) {
   return { root, document };
 }
 
-test('调度面板：待办标牌列出待办，点一条弹出指派小卡，加减回调出指令', (t) => {
+test('调度面板：不画待办标牌；点楼弹出指派小卡，加减回调出指令', (t) => {
   const { root } = installDom(t);
   const s = site(6);
   const a = allocate(s);
-  const located = [], assigned = [];
-  const panel = createDispatchPanel(root, s, {
-    onLocate: (id) => located.push(id),
-    onAssign: (command) => assigned.push(command),
-  });
+  const assigned = [];
+  const panel = createDispatchPanel(root, s, { onAssign: (command) => assigned.push(command) });
   panel.update(a);
-  // 场景里共 8 条待办（6 条缺人、2 条未指派）：标牌只显示最要紧的 5 条，其余提示"还有 N 处"
-  const items = root.querySelectorAll('.dispatch-need');
-  assert.equal(items.length, 5, '最多显示 5 条');
-  assert.match(root.querySelector('.dispatch-more').textContent, /还有 3 处/);
-  // 第一条是缺人的（排序：缺人 > 缺塔吊 > 未指派）
-  assert.equal(items[0].querySelector('.dispatch-need-level').textContent, '缺人');
-  assert.equal(items[0].title, '要从别处调');
+  // 场景里规则层有 8 条待办（6 条缺人、2 条未指派）：面板不往画面上画任何标牌（用户要求像看一场电影）
+  assert.equal(listNeeds(s, a).length, 8, '场景自检：规则层确实有待办');
+  assert.equal(root.querySelector('#dispatch-todo'), null, '不创建标牌容器');
+  assert.equal(root.querySelectorAll('.dispatch-need').length, 0, '不画标牌');
   // 没点之前指派小卡不出现
   assert.equal(root.querySelector('#dispatch-panel').hidden, true);
-  // 点了楼（面板的 open）也能弹出小卡
   panel.open('P02');
-  assert.equal(root.querySelector('#dispatch-panel').hidden, false);
-  panel.close();
-  assert.equal(root.querySelector('#dispatch-panel').hidden, true);
-  // 点标牌：弹出小卡并定位。P02 是"未指派"那类，被截在 5 条之外，所以这里点第一条
-  items[0].click();
-  assert.equal(panel.openPkg, items[0].dataset.pkg);
-  // 再点楼（和游戏里点三维楼栋走同一条路）：切到教学主楼
-  panel.open('P02');
-  assert.equal(panel.openPkg, 'P02');
   assert.equal(root.querySelector('#dispatch-panel').hidden, false);
   assert.equal(root.querySelector('.dispatch-pkg').textContent, '教学主楼');
   // 结构队一行：在干 3（都是自己找活的）、闲置 2、已指派 0。
@@ -321,13 +305,16 @@ test('调度面板：待办标牌列出待办，点一条弹出指派小卡，�
   // 塔吊：基础阶段不用塔吊，加号不可用
   const crane = rows.find((row) => row.querySelector('.dispatch-label').textContent.startsWith('塔吊'));
   assert.equal(crane.querySelectorAll('.dispatch-step')[1].disabled, true);
+  // 换一栋楼：小卡切过去
+  panel.open('P03');
+  assert.equal(root.querySelector('.dispatch-pkg').textContent, '图书馆');
   // 关闭
   root.querySelector('.dispatch-close').click();
   assert.equal(panel.openPkg, null);
   assert.equal(root.querySelector('#dispatch-panel').hidden, true);
 });
 
-test('调度面板：施工推进时指派小卡和待办标牌不重建，按钮还是同一个节点', (t) => {
+test('调度面板：施工推进时指派小卡不重建，按钮还是同一个节点', (t) => {
   const { root } = installDom(t);
   const s = site(6);
   const assigned = [];
@@ -336,7 +323,6 @@ test('调度面板：施工推进时指派小卡和待办标牌不重建，按�
   panel.open('P02');
   const structRow = () => root.querySelectorAll('.dispatch-row').find((row) => row.querySelector('.dispatch-label').textContent.startsWith('结构队'));
   const plusBefore = structRow().querySelectorAll('.dispatch-step')[1];
-  const needBefore = root.querySelectorAll('.dispatch-need')[0];
 
   // 施工在推进：进度变了、闲置数变了。浏览器只在按下和松开落在同一个元素上时才触发点击，
   // 元素被换掉的话这次点击就丢了，所以刷新前后必须是同一个节点。
@@ -345,23 +331,27 @@ test('调度面板：施工推进时指派小卡和待办标牌不重建，按�
   panel.update(allocate(s));
 
   assert.equal(structRow().querySelectorAll('.dispatch-step')[1], plusBefore, '加号还是同一个节点');
-  assert.equal(root.querySelectorAll('.dispatch-need')[0], needBefore, '待办标牌还是同一个节点');
   // 文字照常更新
   assert.match(structRow().querySelector('.dispatch-label').textContent, /闲置 1/);
   assert.match(root.querySelector('.dispatch-phase').textContent, /基础/);
   // 节点没换，绑定的点击仍然有效，并且读的是当前值
   plusBefore.click();
   assert.deepEqual(assigned, [{ op: 'lock', pkg: 'P02', trade: 'structure', n: 1 }]);
+  // 刷新前后都不画标牌
+  assert.equal(root.querySelectorAll('.dispatch-need').length, 0);
 });
 
-test('调度面板：没有待办时整列不显示', (t) => {
+test('调度面板：没有打开指派小卡时不占画面；全部完工时也不能打开', (t) => {
   const { root } = installDom(t);
   const s = createState(1);
   for (const pkg of Object.values(s.packages)) pkg.doneDay = 1;
   const panel = createDispatchPanel(root, s);
   panel.update(allocate(s));
-  assert.equal(root.querySelectorAll('.dispatch-need').length, 0);
-  assert.equal(root.querySelector('#dispatch-todo').hidden, true, '没有待办就不占画面');
+  assert.equal(root.querySelector('#dispatch-todo'), null, '没有标牌容器');
+  assert.equal(root.querySelector('#dispatch-panel').hidden, true, '指派小卡不出现');
+  panel.open('P02');
+  assert.equal(root.querySelector('#dispatch-panel').hidden, false, '点了楼才出现');
+  panel.close();
   assert.equal(root.querySelector('#dispatch-panel').hidden, true);
 });
 

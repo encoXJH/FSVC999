@@ -3,7 +3,7 @@
 // 界面里有七十多处按钮，不去逐个改：这里用一个全局监听器处理波纹和声音，
 // 按下时的动画由 game.css 里一条通用规则（.clickable:active）负责。
 // 不接入任何在线服务；点击音是项目里已有的原创合成音效 sfx_radio_click.mp3。
-const CLICKABLE = 'button, [role="button"], summary, .dispatch-need, .almanac-cell, .modal-option, .term-option, .title-chapter-card, .stone-candidate';
+const CLICKABLE = 'button, [role="button"], summary, .almanac-cell, .modal-option, .term-option, .title-chapter-card, .stone-candidate';
 
 // 找到被点的元素：从事件目标往上找，直到遇到可点击的元素。
 // 遇到禁用的按钮就返回 null：它点了没反应，给它反馈会误导人。

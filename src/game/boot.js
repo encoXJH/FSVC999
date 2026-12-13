@@ -863,7 +863,7 @@ async function startGame() {
   // 界面状态类：样式规则靠这些类决定各提示的位置和显隐。
   // 不用 :has() 选择器——它作用于整个界面根节点，界面里任何一处 DOM 变化都会让浏览器
   // 重新检查整棵树，实测造成 0.8–2.3 秒的卡顿。这里每 0.1 秒同步一次，只在变化时改类名。
-  const uiStateNames = ['st-almanac', 'st-book', 'st-objectives', 'st-overlay', 'st-judge', 'st-guidance', 'st-metrics', 'st-packages', 'st-handson', 'st-todo', 'st-reminder'];
+  const uiStateNames = ['st-almanac', 'st-book', 'st-objectives', 'st-overlay', 'st-judge', 'st-guidance', 'st-metrics', 'st-packages', 'st-handson', 'st-reminder'];
   const uiState = { current: '' };
   function syncUiState() {
     const flags = {
@@ -876,7 +876,6 @@ async function startGame() {
       'st-metrics': hudMain.dataset.metrics === 'open',
       'st-packages': hudMain.dataset.packages === 'open',
       'st-handson': !!document.querySelector('#typhoon-prep:not([hidden]), #truss-lift:not([hidden]), #inspection:not([hidden]), #concrete-pour:not([hidden]), #pit-pump:not([hidden]), #tower-crane:not([hidden]), #excavator:not([hidden])'),
-      'st-todo': (() => { const n = document.querySelector('#dispatch-todo'); return !!n && !n.hidden; })(),
       'st-reminder': !!dispatchReminder && !dispatchReminder.el.hidden,
     };
     const next = uiStateNames.filter((name) => flags[name]).join(' ');
@@ -891,9 +890,8 @@ async function startGame() {
     syncUiState();
   }
 
-  // 工地调度（T24）：待办列表 + 点楼指派。指派走 commands.execute，和对讲里的指令同一套规则。
+  // 工地调度（T24）：点楼指派。指派走 commands.execute，和对讲里的指令同一套规则。
   const dispatchPanel = createDispatchPanel(hudMain, state, {
-    onLocate: (pkgId) => focusPackage(pkgId, 150),
     onAssign(command) {
       const r = execute(state, command);
       toast.show(r.ok ? r.summary : r.human);

@@ -1,20 +1,19 @@
-// src/game/ui/dispatch.js — 工地调度（T24）：待办标牌 + 指派小卡 + 顶栏的混凝土条
+// src/game/ui/dispatch.js — 工地调度（T24）：指派小卡 + 顶栏的混凝土条
 // 所有文字用 textContent 写入，来自 data/dispatch-text.js；界面不判定任何规则，只把玩家的操作回调出去。
-// 布局原则：画面优先。待办是贴在画面左沿的一列小标牌，没有待办时整列不显示；
-// 指派是小卡，只在玩家点了楼或待办时出现；混凝土库存并入顶栏，不占面板。
+// 布局原则：画面优先（用户要求"像看一场电影"）。指派是小卡，只在玩家点了楼时出现；
+// 混凝土库存并入顶栏，不占面板。调度待办（needs.js）只留在规则层，不再画成贴在画面左沿的一列标牌。
 import { PACKAGES, PHASES } from '../data/packages.js';
 import { TRADES } from '../data/trades.js';
 import { DISPATCH_IDLE } from '../data/config.js';
 import { phaseWu } from '../effects.js';
 import { DISPATCH_TEXT as T } from '../data/dispatch-text.js';
-import { listNeeds, idleResources } from '../needs.js';
+import { idleResources } from '../needs.js';
 import { phaseTrades } from '../alloc.js';
 import { concreteStatus } from '../concrete.js';
 import { CONCRETE_LEAD_DAYS, CONCRETE_MAX_ORDERS } from '../data/config.js';
 
 const CREW_TRADES = ['earth', 'structure', 'finish'];
 const LOCK_MAX = 5;   // commands.js 对单条指派的上限
-const NEEDS_SHOWN = 5;   // 待办标牌最多同时显示几条
 const fill = (template, values) => template.replace(/\{(\w+)\}/g, (_, key) => values[key] ?? '');
 
 function el(tag, className, text) {
@@ -24,13 +23,7 @@ function el(tag, className, text) {
   return node;
 }
 
-export function createDispatchPanel(root, state, { onLocate, onAssign, onOrder, onPriority } = {}) {
-  // 待办：贴在画面左沿的一列小标牌
-  const todo = el('div', 'dispatch-todo');
-  todo.id = 'dispatch-todo';
-  todo.setAttribute('role', 'status');
-  root.appendChild(todo);
-
+export function createDispatchPanel(root, state, { onAssign, onOrder, onPriority } = {}) {
   // 顶栏里的混凝土条：库存、够用几天、下单
   const concrete = el('div', 'dispatch-concrete');
   concrete.id = 'dispatch-concrete';
@@ -41,7 +34,7 @@ export function createDispatchPanel(root, state, { onLocate, onAssign, onOrder, 
   concrete.append(concreteText, order);
   root.appendChild(concrete);
 
-  // 指派小卡：点了楼或待办才出现
+  // 指派小卡：点了楼才出现
   const card = el('div', 'dispatch-card-pop');
   card.id = 'dispatch-panel';
   card.hidden = true;
@@ -59,10 +52,9 @@ export function createDispatchPanel(root, state, { onLocate, onAssign, onOrder, 
   const refresh = () => render(latest);
 
   // 浏览器只在按下和松开落在同一个元素上时才触发点击。面板每 0.1 秒刷新一次，
-  // 施工推进时进度和闲置数一直在变，所以可点的元素（待办标牌、加减按钮）不能每次刷新都重建：
-  // 结构（哪些待办、哪些工种行）变了才重建，其余只原地改文字和禁用状态。
-  let todoKey = '', cardKey = '';
-  const todoItems = [];   // 当前显示的待办标牌，按顺序
+  // 施工推进时进度和闲置数一直在变，所以可点的元素（加减按钮）不能每次刷新都重建：
+  // 结构（哪些工种行）变了才重建，其余只原地改文字和禁用状态。
+  let cardKey = '';
   let cardParts = null;   // 指派小卡里会变的节点
 
   // 建一行加减器。onChange(delta) 用的是点击时的最新值（见 updateStepper）。
@@ -143,7 +135,6 @@ export function createDispatchPanel(root, state, { onLocate, onAssign, onOrder, 
 
   // assignments 由主循环在每次刷新时传进来（分配器的结果）；界面自己不调用规则层
   function render(assignments = null) {
-    const needs = assignments ? listNeeds(state, assignments) : [];
     const cs = concreteStatus(state);
 
     // 顶栏混凝土条
@@ -162,37 +153,6 @@ export function createDispatchPanel(root, state, { onLocate, onAssign, onOrder, 
     order.classList.toggle('urgent', cs.low && cs.canOrder);   // 紧张时"订一批"变成实心按钮
     concrete.classList.toggle('out', cs.stock <= 0);
 
-    // 待办标牌：没待办时整列不显示。列表里是哪些待办、什么级别没变就只改文字。
-    todo.hidden = !needs.length;
-    const shown = needs.slice(0, NEEDS_SHOWN);
-    const structure = JSON.stringify([shown.map((n) => [n.id, n.level, n.fix]), needs.length > NEEDS_SHOWN]);
-    if (structure !== todoKey) {
-      todoKey = structure;
-      todo.replaceChildren();
-      todoItems.length = 0;
-      for (const need of shown) {
-        const item = el('button', `dispatch-need ${need.level}`);
-        item.type = 'button';
-        item.dataset.pkg = need.id;
-        const textEl = el('span', 'dispatch-need-text', need.text);
-        item.append(
-          el('span', 'dispatch-need-level', T.level[need.level]),
-          el('span', 'dispatch-need-name', PACKAGES[need.id].name),
-          textEl,
-        );
-        item.title = T.fix[need.fix];
-        const entry = { item, textEl, need };
-        // 读的是当前显示的待办：标牌被换成同一位置的另一条时，点的就是新的那条
-        item.addEventListener('click', () => { openPkg = entry.need.id; refresh(); onLocate?.(openPkg); });
-        todo.appendChild(item);
-        todoItems.push(entry);
-      }
-      if (needs.length > NEEDS_SHOWN) todo.appendChild(el('div', 'dispatch-more', `还有 ${needs.length - NEEDS_SHOWN} 处，点楼查看`));
-    }
-    for (const entry of todoItems) {
-      entry.need = needs.find((n) => n.id === entry.need.id) || entry.need;
-      entry.textEl.textContent = entry.need.text;
-    }
     renderCard(assignments);
   }
 
@@ -201,9 +161,8 @@ export function createDispatchPanel(root, state, { onLocate, onAssign, onOrder, 
     open(pkgId) { if (PACKAGES[pkgId]) { openPkg = pkgId; refresh(); } },
     close() { openPkg = null; refresh(); },
     get openPkg() { return openPkg; },
-    // 动手玩法期间把待办和小卡收起来，不挡画面
+    // 动手玩法期间把小卡收起来，不挡画面
     setVisible(next) {
-      todo.style.display = next ? '' : 'none';
       card.style.display = next ? '' : 'none';
       concrete.style.display = next ? '' : 'none';
     },
