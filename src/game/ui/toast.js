@@ -1,4 +1,6 @@
 // src/game/ui/toast.js — 通知
+// 画面要像看电影：右下角同时最多 3 条，再多就挤掉最早的。重要的提示（材料断供等）传 longer 停留更久。
+const MAX_TOASTS = 3;
 export function createToast(root) {
   const container = document.createElement('div');
   container.id = 'toast-container';
@@ -27,7 +29,7 @@ export function createToast(root) {
       }, duration),
     ];
     el.__toastTimers = timers;
-    while (container.children.length > 5) removeToast(container.firstChild);
+    while (container.children.length > MAX_TOASTS) removeToast(container.firstChild);
   }
 
   return { show };

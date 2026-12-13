@@ -10,6 +10,7 @@ import { showCredits } from '../src/game/ui/credits.js';
 import { createMetricsPanel } from '../src/game/ui/metrics.js';
 import { createViewerTools } from '../src/game/ui/viewer.js';
 import { createDispatchReminder } from '../src/game/ui/dispatch-reminder.js';
+import { createToast } from '../src/game/ui/toast.js';
 import { createSiteObjectives } from '../src/game/ui/site-objectives.js';
 import { SITE_OBJECTIVE_BRIEFS } from '../src/game/data/site-objectives.js';
 import { createAudio } from '../src/game/audio.js';
@@ -1210,6 +1211,33 @@ test('校园志列出 16 个工程包：校名、校训、总图编号；落成�
   assert.equal(cine, 1);
 });
 
+test('影片文字：章节卡亮着时只留它自己（字幕、标语让开，外部也收到通知）；收起或清空后恢复', (t) => {
+  const { root } = installDom(t);
+  const cards = [];
+  const overlay = createCineOverlay(root, { onCard: (on) => cards.push(on) });
+  const layer = root.querySelector('#cine-overlay');
+  const only = () => layer.classList.contains('card-only');
+  assert.equal(only(), false);
+
+  overlay.showChapter(CHAPTERS[1], 60);
+  assert.equal(only(), true, '章节卡亮着：这一层只留章节卡');
+  assert.deepEqual(cards, [true], '外部也收到通知（顶栏标签让开）');
+  // 章节卡亮着时新来的字幕照常记下内容，只是被样式藏住
+  overlay.showCaption({ zh: '正门 · 城门上的校名' });
+  assert.equal(layer.querySelector('.cine-caption').classList.contains('show'), true);
+  assert.equal(only(), true, '字幕亮着但章节卡还在：仍然只留章节卡');
+
+  overlay.hideChapter();
+  assert.equal(only(), false, '章节卡提前收起：字幕恢复显示');
+  assert.deepEqual(cards, [true, false]);
+
+  overlay.showChapter(CHAPTERS[2], 60);
+  assert.equal(only(), true);
+  overlay.clear();
+  assert.equal(only(), false, '清空后恢复');
+  assert.deepEqual(cards, [true, false, true, false]);
+});
+
 test('影片文字：章节卡和插曲卡、字幕、竖排标语分两列；收起后还能再显示', (t) => {
   const { root } = installDom(t);
   const overlay = createCineOverlay(root);
@@ -1375,4 +1403,17 @@ test('安全巡检面板：隐患全找到只显示"继续"；限时到了没找
   assert.equal(nextOf(late.host).textContent, '就这样结算');
   retryOf(late.host).dispatchEvent({ type: 'click' });
   assert.equal(late.seen.retried, 1);
+});
+
+test('通知同时最多 3 条：连弹 7 条只留最新的 3 条；同样文字不重复堆', (t) => {
+  const { root } = installDom(t);
+  const toast = createToast(root);
+  const texts = () => root.querySelector('#toast-container').querySelectorAll('.toast').map((n) => n.textContent);
+  for (let i = 1; i <= 7; i++) toast.show(`提示 ${i}`, 60000);
+  assert.deepEqual(texts(), ['提示 5', '提示 6', '提示 7'], '画面上只剩最新的 3 条');
+  // 同样的文字再弹一次：换掉旧的那条，不加一条
+  toast.show('提示 7', 60000);
+  assert.deepEqual(texts(), ['提示 5', '提示 6', '提示 7']);
+  toast.show('提示 8', 60000);
+  assert.deepEqual(texts(), ['提示 6', '提示 7', '提示 8']);
 });

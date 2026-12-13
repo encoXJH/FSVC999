@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { resolveEntry } from './entry-route.js';
 import { createState, dateOf } from './state.js';
 import { stepDay } from './sim.js';
+import { oralUnlockText, oralUnlockNotice } from './npc.js';
 import { targetVday, siteDay, envFromState, smoothVday, builtHeight } from './visual-bridge.js';
 import { pushCameraOut } from './camera-guard.js';
 import { PACKAGES } from './data/packages.js';
@@ -781,7 +782,8 @@ async function startGame() {
   gameUi.appendChild(echoCue);
   document.body.appendChild(gameUi);
   // 影片式的画面文字（章节卡、字幕、竖排标语、原片镜头的底栏）。只显示，不改任何数值。
-  const cineOverlay = createCineOverlay(gameUi);
+  // 章节卡亮着的几秒里只留它自己：左下字幕和顶部标签都让开，三处文字不同屏
+  const cineOverlay = createCineOverlay(gameUi, { onCard: (on) => gameUi.classList.toggle('cine-card', on) });
   // 点击反馈：界面上所有按钮和可点击的元素，按下时缩小变亮，点击时有一圈波纹和一声"嗒"。
   // 监听器装在 document.body 上：事件卡、结局页、评分页这些弹层有的直接挂在 body 下，不在 gameUi 里面。
   const clickFeedback = installClickFeedback(document.body, audio);
@@ -1718,6 +1720,7 @@ async function startGame() {
   let consequenceResume = null;
   let echoArriving = false, echoFocused = null;
   let progressWithheld = false;   // 上一次进度款是否被扣发，用来只在状态变化时播报
+  const oralUnlocked = [];        // 这一帧解锁的口述，先攒着，汇成一条提示
   let concreteShortSaid = false, rainPourSaid = false;   // 缺料和大雨浇筑各只提醒一次
   // 队伍和塔吊多出来了、没活干却照付日费：李工对每种提醒一次（退掉之后又多出来才再提醒）。
   // 资金一路透支最常见的原因：引导条按工作面补人，工作面只增不减，主体阶段结构队 14 个、塔吊 17 台，
@@ -3156,10 +3159,12 @@ async function startGame() {
         const line = state.npcLines.shift();
         radio.addLine(line.speaker, line.text, { typewriter: true });
       }
-      while (state.npcUnlocks?.length) {
-        const unlock = state.npcUnlocks.shift();
-        toast.show(unlock.text);
-        radio.addLine('system', unlock.text);
+      // 口述解锁：几个工友同时解锁时右下角会叠一摞，这里汇成一条提示，详情留在对讲记录里
+      while (state.npcUnlocks?.length) oralUnlocked.push(oralUnlockText(state.npcUnlocks.shift()));
+      if (oralUnlocked.length) {
+        for (const text of oralUnlocked) radio.addLine('system', text);
+        toast.show(oralUnlockNotice(oralUnlocked));
+        oralUnlocked.length = 0;
       }
     }
 

@@ -9,7 +9,7 @@ function el(tag, className, text) {
   return node;
 }
 
-export function createCineOverlay(root) {
+export function createCineOverlay(root, { onCard } = {}) {
   const layer = el('div');
   layer.id = 'cine-overlay';
   layer.setAttribute('aria-hidden', 'true');
@@ -57,6 +57,8 @@ export function createCineOverlay(root) {
   const cancel = (key) => { if (timers[key]) { clearTimeout(timers[key]); timers[key] = 0; } };
   const later = (key, fn, ms) => { cancel(key); timers[key] = setTimeout(() => { timers[key] = 0; fn(); }, ms); };
   const show = (node, on) => node.classList.toggle('show', on);
+  // 章节卡亮着的几秒里只留它自己：字幕和标语让开（样式在 game.css 的 .card-only）；外部的顶栏标签也一并通知
+  const setCardOnly = (on) => { layer.classList.toggle('card-only', on); onCard?.(on); };
   // 原片镜头里这些方法每帧都会被调用：内容没变就不碰 DOM。
   const cache = { caption: null, slogan: null, hud: null };
 
@@ -71,11 +73,13 @@ export function createCineOverlay(root) {
       show(chapter, false);
       void chapter.offsetWidth;   // 重新触发金线的展开动画：同一张卡连着出两次也能再展开一次
       show(chapter, true);
-      later('chapter', () => show(chapter, false), seconds * 1000);
+      setCardOnly(true);
+      later('chapter', () => { show(chapter, false); setCardOnly(false); }, seconds * 1000);
     },
     hideChapter() {
       cancel('chapter');
       show(chapter, false);
+      setCardOnly(false);
     },
     // 字幕：item 为空就收起。先清掉定时显示留下的定时器。
     setCaption(item) {
@@ -128,6 +132,7 @@ export function createCineOverlay(root) {
       // 缓存一并清掉：收起之后，同样的字幕和标语还能再显示出来
       cache.caption = cache.slogan = cache.hud = null;
       for (const node of [chapter, caption, slogan]) show(node, false);
+      setCardOnly(false);
       api.setHud();
     },
   };

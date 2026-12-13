@@ -479,14 +479,15 @@
   transition: opacity .2s, transform .2s;
 }
 #command-badge.show { opacity: 1; transform: translate(-50%, 0); }
+#game-ui.cine-card #command-badge { opacity: 0; }
 
 /* toast 通知 */
-/* toast 放右下角、对讲栏上方：顶部留给目标条和楼栋提示 */
+/* toast 放右下角、对讲栏上方：顶部留给目标条和楼栋提示。同时最多 3 条（见 toast.js） */
 #toast-container {
   position: fixed;
   bottom: 190px;
   right: 18px;
-  max-width: min(360px, calc(100vw - 32px));
+  max-width: min(300px, calc(100vw - 32px));
   width: max-content;
   pointer-events: none;
   z-index: 15;
@@ -1565,7 +1566,7 @@ summary {
 .cine-chapter .bar { height: 3px; width: 0; margin-top: 20px; background: var(--gold); }
 .cine-chapter.show .bar { animation: cine-bar 1.4s ease .3s forwards; }
 @keyframes cine-bar { from { width: 0; } to { width: 260px; } }
-#cine-overlay .cine-caption { position: absolute; left: 290px; bottom: 214px; opacity: 0; transition: opacity .8s ease; font-family: var(--serif); font-size: clamp(18px, 3.15vh, 34px); letter-spacing: .18em; text-shadow: 0 2px 14px rgba(0, 0, 0, .6); }
+#cine-overlay .cine-caption { position: absolute; left: 290px; bottom: 214px; opacity: 0; transition: opacity .5s ease; font-family: var(--serif); font-size: clamp(18px, 3.15vh, 34px); letter-spacing: .18em; text-shadow: 0 2px 14px rgba(0, 0, 0, .6); }
 #cine-overlay .cine-caption.show { opacity: 1; }
 .cine-caption small { display: block; margin-top: 8px; font-size: clamp(12px, 1.6vh, 17px); letter-spacing: .24em; opacity: .75; font-family: Georgia, serif; }
 .cine-caption small[hidden] { display: none; }
@@ -1575,6 +1576,8 @@ summary {
 .cine-slogan span + span { margin-right: .5em; }
 /* 事件卡、动手玩法挡住画面时，影片文字先让开 */
 #cine-overlay.quiet > * { visibility: hidden; }
+/* 章节卡亮着时只留章节卡：左下字幕和顶部标签都让开，三处文字不同屏 */
+#cine-overlay.card-only > :not(.cine-chapter) { visibility: hidden; }
 /* 原片镜头的底栏：只在镜头里显示，落在黑边里 */
 #cine-overlay :is(.cine-hud, .cine-prog, .cine-hint) { opacity: 0; }
 #cine-overlay.active :is(.cine-hud, .cine-prog) { opacity: 1; }
@@ -1663,13 +1666,24 @@ summary {
 #hud-radio.folded #radio-peek {
   display: flex; flex-direction: column; align-items: center; gap: 6px;
   position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%);
-  width: max-content; max-width: min(640px, calc(100vw - 32px)); pointer-events: none;
+  width: max-content; max-width: min(520px, calc(100vw - 32px)); pointer-events: none;
 }
 .radio-peek-line {
   display: flex; gap: 8px; max-width: 100%; box-sizing: border-box;
-  padding: 7px 12px; border: 1px solid var(--border); border-left: 3px solid var(--gold); border-radius: 4px;
-  background: rgba(8, 12, 18, .88); font-size: 14px; line-height: 1.55; transition: opacity .4s;
+  padding: 6px 12px; border: 1px solid var(--border); border-left: 3px solid var(--gold); border-radius: 4px;
+  background: rgba(8, 12, 18, .88); font-size: 13px; line-height: 1.5; transition: opacity .4s;
 }
+/* 浮条只占一行高：长的句子（闲聊、播报）截断，完整内容在对讲记录里。
+   带按钮的那条（闲置提醒、订混凝土）不能截断——按钮和数字都要看得见，最多两行。 */
+.radio-peek-line .words {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.radio-peek-line.has-action .words { -webkit-line-clamp: 2; }
+/* 带按钮的浮条：文字在左、按钮在右，同一行 */
+.radio-peek-line .text { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.radio-peek-line .words { flex: 1 1 auto; min-width: 0; }
+.radio-peek-line .dispatch-locate { flex-shrink: 0; margin: 0; white-space: nowrap; }
 .radio-peek-line.out { opacity: 0; }
 .radio-peek-line.hint { border-left-color: var(--gold-dim); color: var(--gold); }
 .radio-peek-line .avatar { flex-shrink: 0; }

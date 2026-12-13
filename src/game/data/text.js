@@ -31,6 +31,14 @@ export const STEWARD_TEXT = Object.freeze({
   report: '排工：{list}。',
 });
 
+// 工友口述解锁（好感跨过 20 / 50 / 80 各解锁一段）。规则在 src/game/npc.js。
+// {name} 工友的称呼，{no} 第几段（①②③），{n} 这一帧一共解锁了几段（多个工友同时解锁时合并成一条提示）。
+export const ORAL_UNLOCK_TEXT = Object.freeze({
+  one: '{name}的口述 {no} 已解锁',
+  merged: '{n} 段新口述已解锁',
+  marks: Object.freeze(['①', '②', '③']),
+});
+
 export const SITE_GUIDANCE = Object.freeze({
   title: '工地正在等施工队伍',
   pause: '已暂停时间：先让对应工种进场，校园才会真正开始生长。',

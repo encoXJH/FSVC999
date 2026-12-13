@@ -1,5 +1,5 @@
 // src/game/npc.js — 好感、口述解锁与工友闲话
-import { CHATTER } from './data/text.js';
+import { CHATTER, ORAL_UNLOCK_TEXT } from './data/text.js';
 import { NPCS } from './data/npcs.js';
 import { PACKAGES } from './data/packages.js';
 import { CHATTER_RULES } from './data/config.js';
@@ -25,6 +25,16 @@ export function changeAffinity(state, npc, delta, { talk = false } = {}) {
   return n.aff - before;
 }
 
+// 一条解锁记录对应的提示语，例如"老陈的口述 ② 已解锁"
+export function oralUnlockText({ npc, count }) {
+  return ORAL_UNLOCK_TEXT.one.replace('{name}', NPCS[npc].call).replace('{no}', ORAL_UNLOCK_TEXT.marks[count - 1]);
+}
+
+// 这一帧解锁了 n 段：一条就照实写，多条合并成一句（右下角不叠一摞）
+export function oralUnlockNotice(texts) {
+  return texts.length > 1 ? ORAL_UNLOCK_TEXT.merged.replace('{n}', texts.length) : texts[0];
+}
+
 function checkOralUnlocks(state, npc, before) {
   const n = state.npcs[npc];
   let count = 0;
@@ -32,7 +42,7 @@ function checkOralUnlocks(state, npc, before) {
   if (count > (n.unlocked || 0)) {
     n.unlocked = count;
     if (!state.npcUnlocks) state.npcUnlocks = [];
-    state.npcUnlocks.push({ npc, count, text: `${NPCS[npc].call}的口述 ${['①', '②', '③'][count - 1]} 已解锁` });
+    state.npcUnlocks.push({ npc, count });   // 只记事实；给玩家看的句子由 oralUnlockText 拼
   }
 }
 

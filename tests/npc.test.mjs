@@ -1,9 +1,10 @@
 // tests/npc.test.mjs — 工友记忆、好感、聊天与闲话
 import { describe, it } from 'node:test';
+import { readFile } from 'node:fs/promises';
 import assert from 'node:assert';
 import { createState } from '../src/game/state.js';
 import { addMemory, relevantMemories } from '../src/game/memory.js';
-import { changeAffinity, npcLine } from '../src/game/npc.js';
+import { changeAffinity, npcLine, oralUnlockText, oralUnlockNotice } from '../src/game/npc.js';
 import { talkToNpc } from '../src/game/ai/talk.js';
 import { CHATTER, TALK_LINES } from '../src/game/data/text.js';
 import { CHATTER_RULES } from '../src/game/data/config.js';
@@ -38,7 +39,20 @@ describe('npc & memory', () => {
     changeAffinity(s, 'chen', 35);
     assert.equal(s.npcs.chen.unlocked, 3);
     assert.equal(s.npcUnlocks.length, 3);
-    assert.ok(s.npcUnlocks[2].text.includes('③'));
+    // 记录只存事实（谁、第几段）；给玩家看的句子由规则层拼
+    assert.deepEqual(s.npcUnlocks.map((u) => [u.npc, u.count]), [['chen', 1], ['chen', 2], ['chen', 3]]);
+    assert.deepEqual(s.npcUnlocks.map(oralUnlockText), ['老陈的口述 ① 已解锁', '老陈的口述 ② 已解锁', '老陈的口述 ③ 已解锁']);
+    // 一个人解锁一段：照实写；几个人同时解锁：合并成一句
+    assert.equal(oralUnlockNotice(['老陈的口述 ① 已解锁']), '老陈的口述 ① 已解锁');
+    assert.equal(oralUnlockNotice(['老陈的口述 ① 已解锁', '李工的口述 ① 已解锁']), '2 段新口述已解锁');
+  });
+
+  it('boot.js 调用的口述提示函数都已导入（漏导入时浏览器里一解锁就报错，单元测试测不到）', async () => {
+    const source = await readFile(new URL('../src/game/boot.js', import.meta.url), 'utf8');
+    const imported = new Set([...source.matchAll(/^import \{([^}]*)\} from/gm)].flatMap((m) => m[1].split(',').map((n) => n.trim().split(/\s+as\s+/).pop())));
+    for (const name of ['oralUnlockText', 'oralUnlockNotice']) {
+      assert.ok(source.includes(`import { ${name}`) || imported.has(name), `${name} 没有从 npc.js 导入`);
+    }
   });
 
   it('对话好感同一天累计不超过 ±5', () => {

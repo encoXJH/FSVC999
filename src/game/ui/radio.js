@@ -127,14 +127,19 @@ export function createRadio(root, state, onSend, onAvatar, audio = null) {
   // 一条对讲消息的浮条（带它自己的按钮）；返回计时记录，打字机同步文字时写 item.content
   function addPeek(speaker, text, opts = {}) {
     const line = document.createElement('div');
-    line.className = 'radio-peek-line';
+    // 带按钮的浮条不截断文字（最多两行）：数字和按钮都要看得见
+    line.className = opts.action ? 'radio-peek-line has-action' : 'radio-peek-line';
     const textEl = document.createElement('div');
     textEl.className = 'text';
+    // 截断只作用在文字上：说话人和内容放进一个内层元素，按钮留在外面，不会被裁掉
+    const words = document.createElement('span');
+    words.className = 'words';
     const speakerEl = document.createElement('span');
     speakerEl.className = 'speaker';
     speakerEl.textContent = (NPC_NAMES[speaker] || speaker) + '：';
     const content = document.createElement('span');
-    textEl.append(speakerEl, content);
+    words.append(speakerEl, content);
+    textEl.append(words);
     line.append(peekAvatar(speaker), textEl);
     const typing = !!opts.typewriter && text.length > 0;
     if (!typing) content.textContent = text;
@@ -308,7 +313,7 @@ export function createRadio(root, state, onSend, onAvatar, audio = null) {
     logEl.appendChild(line);
     logEl.scrollTop = logEl.scrollHeight;
     const peekLine = document.createElement('div');
-    peekLine.className = 'radio-peek-line';
+    peekLine.className = 'radio-peek-line has-action';
     const peekText = document.createElement('div');
     peekText.className = 'text';
     peekText.appendChild(make());
