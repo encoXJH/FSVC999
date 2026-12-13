@@ -2,15 +2,20 @@
 import { MANAGER_DECISION_TEXT as DECISION } from '../data/manager-decisions.js';
 
 let assetManifest = { img: [], portraits: [] };
+let manifestLoaded = false;
 let manifestPromise = null;
 const warnedAssets = new Set();
+const manifestListeners = new Set();
 
+// 素材清单是异步取的。章节试玩直接跳进游戏时，第一张事件卡可能在清单回来之前就弹出来了
+// （原来是同步读清单：清单没到就判成"素材缺失"，插画区只显示首字）。取回后通知正在显示的卡片补图。
 function loadManifest() {
   if (!manifestPromise) {
     manifestPromise = fetch('/assets/game/manifest.json')
       .then((r) => r.ok ? r.json() : assetManifest)
       .then((m) => { assetManifest = m; })
-      .catch(() => {});
+      .catch(() => {})
+      .then(() => { manifestLoaded = true; for (const fn of [...manifestListeners]) fn(); });
   }
   return manifestPromise;
 }
@@ -30,21 +35,31 @@ export function createModal(root, onChoice) {
     // 左边：插画 → 人物头像 → 名字首字。素材清单不存在的文件不发起 404 请求。
     const art = document.createElement('div');
     art.id = 'modal-art';
-    const hasArt = event.art && assetManifest.img.includes(event.art);
-    const hasPortrait = event.speaker && assetManifest.portraits.includes(event.speaker);
-    card.classList.toggle('no-art', !hasArt && !hasPortrait);
-    if (hasArt || hasPortrait) {
-      const img = document.createElement('img');
-      img.src = hasArt ? `/assets/game/img/${event.art}.webp` : `/assets/game/portraits/${event.speaker}.webp`;
-      img.onerror = () => { img.remove(); art.textContent = (event.speaker || '事')[0]; };
-      art.appendChild(img);
-    } else {
-      art.textContent = (event.speaker || '事')[0];
-      const missing = event.art || event.speaker;
-      if (missing && !warnedAssets.has(missing)) {
-        warnedAssets.add(missing);
-        console.warn(`[modal] 素材缺失，使用人物首字: ${missing}`);
+    // 清单已取回：按清单判断。还没取回：先用首字占位，清单回来后由 onManifest 补图
+    const fillArt = () => {
+      const hasArt = !!event.art && assetManifest.img.includes(event.art);
+      const hasPortrait = !!event.speaker && assetManifest.portraits.includes(event.speaker);
+      card.classList.toggle('no-art', !hasArt && !hasPortrait);
+      art.replaceChildren();
+      if (hasArt || hasPortrait) {
+        const img = document.createElement('img');
+        img.src = hasArt ? `/assets/game/img/${event.art}.webp` : `/assets/game/portraits/${event.speaker}.webp`;
+        img.onerror = () => { img.remove(); art.textContent = (event.speaker || '事')[0]; };
+        art.appendChild(img);
+      } else {
+        art.textContent = (event.speaker || '事')[0];
+        // 清单还没到不算缺失：等它回来再判断，那时如果仍没有才提示
+        const missing = event.art || event.speaker;
+        if (manifestLoaded && missing && !warnedAssets.has(missing)) {
+          warnedAssets.add(missing);
+          console.warn(`[modal] 素材缺失，使用人物首字: ${missing}`);
+        }
       }
+    };
+    fillArt();
+    if (!manifestLoaded) {
+      const onManifest = () => { manifestListeners.delete(onManifest); if (card.isConnected) fillArt(); };
+      manifestListeners.add(onManifest);
     }
 
     // 右边：正文和选项

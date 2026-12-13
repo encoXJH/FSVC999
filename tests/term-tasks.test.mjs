@@ -3,8 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createState } from '../src/game/state.js';
 import { stepDay } from '../src/game/sim.js';
-import { TERM_TASKS } from '../src/game/data/term-tasks.js';
-import { TERM_EVENTS, termSummary } from '../src/game/term-cards.js';
+import { TERM_TASKS, TERM_TASK_TEXT } from '../src/game/data/term-tasks.js';
+import { TERM_EVENTS, termEventId, termSummary } from '../src/game/term-cards.js';
 import { TERM_CARD_RULES } from '../src/game/data/solar-terms.js';
 import { applyChoice, applyTask, enqueue, getActiveEvent } from '../src/game/events.js';
 import { getConsequence } from '../src/game/term-consequences.js';
@@ -27,7 +27,7 @@ test('卡面数据不含答案：事件卡面只有器材和端子，规则表�
   const card = TERM_EVENTS.J_jingzhe.card.task;
   assert.deepEqual(Object.keys(card).sort(), ['goal', 'kind', 'terminals', 'tools']);
   assert.equal(taskFor('jingzhe').solution.ground, 'earth');
-  assert.equal(taskFor('mangzhong'), null);
+  assert.equal(taskFor('mangzhong'), null, '芒种是滑块题');
   assert.equal(getActiveEvent(taskState()).card.task.terminals.length, 3);
 });
 
@@ -147,4 +147,101 @@ test('惊蛰试玩：接线后雨里的现场回响、小周的记忆和纪念�
   assert.equal(getConsequence(miss, 'jingzhe').outcome, 'miss');
   assert.match(echoTrialExcerpt(miss).fact.text, /出了事故/);
   assert.equal(echoTrialChoice(miss).rescueDay, null);
+});
+
+// ── 2026-12-13：动手题从 1 道加到 6 道（惊蛰接线 + 5 道"配到该去的位置"）──
+const MATCH_TERMS = ['qingming', 'xiaoshu', 'liqiu', 'lidong', 'daxue'];
+
+test('6 张卡是动手题：卡面只有 kind / goal / 位置 / 东西，没有答案', () => {
+  assert.deepEqual(Object.keys(TERM_TASKS).sort(), ['daxue', 'jingzhe', 'lidong', 'liqiu', 'qingming', 'xiaoshu']);
+  for (const term of MATCH_TERMS) {
+    const def = TERM_TASKS[term];
+    const card = TERM_EVENTS[termEventId(term)].card.task;
+    assert.deepEqual(Object.keys(card).sort(), ['goal', 'kind', 'terminals', 'tools'], `${term} 卡面字段`);
+    assert.equal(card.kind, 'match');
+    assert.equal(card.terminals.length, 3);
+    assert.equal(card.tools.length, 3);
+    assert.equal('solution' in card, false, `${term} 卡面不带答案`);
+    assert.equal('faults' in card, false, `${term} 卡面不带错接说明`);
+  }
+  // 其余 18 张卡没有 task
+  const others = Object.keys(TERM_EVENTS).filter((id) => !TERM_TASKS[TERM_EVENTS[id].card.term]).length;
+  assert.equal(others, 18);
+});
+
+test('每道配位题：一样东西一个位置，每个错误位置都有说明；界面按类型取文字', () => {
+  for (const term of MATCH_TERMS) {
+    const def = TERM_TASKS[term];
+    const placed = Object.values(def.solution);
+    assert.equal(new Set(placed).size, 3, `${term} 三个位置各用一次`);
+    for (const tool of def.tools) {
+      assert.ok(def.solution[tool.id], `${term} 的 ${tool.label} 有正确位置`);
+      for (const terminal of def.terminals) {
+        if (def.solution[tool.id] === terminal.id) continue;
+        assert.ok(def.faults[tool.id]?.[terminal.id]?.length > 10, `${term}：${tool.label} 放在 ${terminal.label} 要有说明`);
+      }
+    }
+    assert.ok(def.ok.length > 10, `${term} 有全对的说明`);
+    assert.equal(TERM_TASK_TEXT.wiring.incomplete, '还有端子空着，先接完再通电。');
+    assert.equal(TERM_TASK_TEXT.match.incomplete, '还有位置空着，先配完再提交。');
+    assert.equal(TERM_TASK_TEXT.wiring.tools, '器材');
+    assert.equal(TERM_TASK_TEXT.match.tools, '要安排的东西');
+  }
+});
+
+test('配位题的判定和结算与选项完全相同：全对顺时、有错逆时、没配完不结算', () => {
+  for (const term of MATCH_TERMS) {
+    const def = TERM_TASKS[term];
+    const at = (seed) => {
+      const state = createState(seed);
+      state.day = TERM_EVENTS[termEventId(term)].trigger.day;
+      enqueue(state, termEventId(term));
+      return state;
+    };
+    // 全对
+    const ok = at(5);
+    const right = applyTask(ok, termEventId(term), { ...def.solution });
+    assert.equal(right.ok, true, term);
+    assert.equal(right.quiz.correct, true, term);
+    assert.equal(right.quiz.task.faults.length, 0, term);
+    assert.deepEqual(ok.prodModifiers, [{ trade: 'all', mult: TERM_CARD_RULES.okProd, until: ok.day + TERM_CARD_RULES.days - 1 }], term);
+    assert.equal(ok.events.active, null, term);
+    assert.equal(ok.termTasks[term].correct, true, term);
+    assert.match(ok.termTasks[term].label, /→/, term);
+
+    // 有错：把第一样东西和第二样东西的位置对调（仍然每样一个位置）
+    const miss = at(5);
+    const [a, b] = Object.keys(def.solution);
+    const wrong = { ...def.solution, [a]: def.solution[b], [b]: def.solution[a] };
+    const bad = applyTask(miss, termEventId(term), wrong);
+    assert.equal(bad.ok, true, term);
+    assert.equal(bad.quiz.correct, false, term);
+    assert.deepEqual(bad.quiz.task.faults.map((f) => f.tool).sort(), [a, b].sort(), term);
+    assert.equal(bad.quiz.task.summary, def.faults[a][def.solution[b]] + def.faults[b][def.solution[a]], term);
+    assert.deepEqual(miss.prodModifiers, [{ trade: 'all', mult: TERM_CARD_RULES.missProd, until: miss.day + TERM_CARD_RULES.days - 1 }], term);
+
+    // 没配完：不结算，事件保持待答，报错用配位题的说法
+    const part = at(5);
+    const partial = applyTask(part, termEventId(term), { [a]: def.solution[a] });
+    assert.deepEqual([partial.ok, partial.incomplete, partial.error], [false, true, '还有位置空着，先配完再提交。'], term);
+    assert.equal(part.events.active, termEventId(term), term);
+    assert.equal(termSummary(part).answered, 0, term);
+
+    // 和按选项键作答的结果一致（无人演示、机器人仍按选项走）
+    const byOption = at(5);
+    const option = TERM_EVENTS[termEventId(term)].options.find((item) => item.correct);
+    assert.equal(applyChoice(byOption, termEventId(term), option.key).quiz.correct, true, term);
+    assert.equal(byOption.termTasks, undefined, `${term} 按选项作答不写配位记录`);
+  }
+});
+
+test('文字对讲不能代替配位题：只收到提示，事件保持待答', async () => {
+  const state = createState(4);
+  state.day = TERM_EVENTS.J_liqiu.trigger.day;
+  enqueue(state, 'J_liqiu');
+  const result = await radio(state, '选 A');
+  assert.equal(result.valid, false);
+  assert.match(result.text, /亲手做/);
+  assert.match(result.text, /节气卡上/);
+  assert.equal(state.events.active, 'J_liqiu');
 });

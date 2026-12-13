@@ -692,20 +692,20 @@ test('顶栏显示当前节气、序号和距下个节气的天数，托管按�
 test('选择题：选项不带答案，作答后在卡上显示顺时/逆时与讲解，点继续才关闭', (t) => {
   const { root } = installDom(t);
   const state = createState(1);
-  state.day = 36;
-  enqueue(state, 'J_qingming');
+  state.day = 797;
+  enqueue(state, 'J_lixia');
   let closed = 0;
   const card = createTermCard(root, (id, key) => applyChoice(state, id, key), { onClose: () => { closed++; } });
   card.show(getActiveEvent(state));
   assert.equal(card.visible, true);
-  assert.equal(root.querySelector('.term-name').textContent, '清明');
-  assert.equal(root.querySelector('.term-no').textContent, '第 3 / 66 个节气');
-  assert.equal(root.querySelector('.term-subject').textContent, '地理');
+  assert.equal(root.querySelector('.term-name').textContent, '立夏');
+  assert.equal(root.querySelector('.term-no').textContent, '第 53 / 66 个节气');
+  assert.equal(root.querySelector('.term-subject').textContent, '数学');
   const options = root.querySelectorAll('.term-option');
   assert.equal(options.length, 3);
-  options.find((button) => button.textContent.includes('截水沟')).click();
+  options.find((button) => button.textContent.includes('96 分钟')).click();
   assert.equal(root.querySelector('.term-verdict').textContent, '顺时');
-  assert.match(root.querySelector('.term-explain').textContent, /边坡|排水/);
+  assert.match(root.querySelector('.term-explain').textContent, /240.*16.*15.*8.*12.*96/s);
   assert.equal(root.querySelectorAll('.term-option').length, 0, '作答后不能再选');
   assert.equal(state.terms.correct, 1);
   assert.equal(card.visible, true, '讲解期间仍然暂停');
@@ -717,8 +717,8 @@ test('选择题：选项不带答案，作答后在卡上显示顺时/逆时与�
 test('稍后选择：卡片缩成小窗、不再挡住界面；点开可继续作答，答完正常结算', (t) => {
   const { root } = installDom(t);
   const state = createState(1);
-  state.day = 36;
-  enqueue(state, 'J_qingming');
+  state.day = 797;
+  enqueue(state, 'J_lixia');
   const deferred = [];
   let closed = 0;
   const card = createTermCard(root, (id, key) => applyChoice(state, id, key), {
@@ -737,9 +737,9 @@ test('稍后选择：卡片缩成小窗、不再挡住界面；点开可继续�
   assert.equal(card.visible, true, '卡片还在（小窗）');
   assert.equal(card.minimized, true);
   assert.equal(chip.hidden, false, '小窗显示出来');
-  assert.equal(chip.querySelector('.term-chip-name').textContent, '清明');
-  assert.deepEqual(deferred, ['J_qingming'], '通知主循环');
-  assert.equal(state.events.active, 'J_qingming', '事件保持待答');
+  assert.equal(chip.querySelector('.term-chip-name').textContent, '立夏');
+  assert.deepEqual(deferred, ['J_lixia'], '通知主循环');
+  assert.equal(state.events.active, 'J_lixia', '事件保持待答');
   assert.equal(root.querySelector('#term-mask').classList.contains('minimized'), true);
 
   // 点小窗：恢复成完整卡片
@@ -754,7 +754,7 @@ test('稍后选择：卡片缩成小窗、不再挡住界面；点开可继续�
   card.expand();
   assert.equal(card.minimized, false);
   assert.equal(chip.hidden, true);
-  root.querySelectorAll('.term-option').find((button) => button.textContent.includes('截水沟')).click();
+  root.querySelectorAll('.term-option').find((button) => button.textContent.includes('96 分钟')).click();
   assert.equal(root.querySelector('.term-verdict').textContent, '顺时');
   assert.equal(state.terms.correct, 1);
   assert.equal(card.visible, true, '讲解期间仍然显示');
@@ -883,6 +883,92 @@ test('惊蛰动手题：接错位置为逆时并说明看到的现象；没接�
   assert.match(root.querySelector('.term-task-status').textContent, /可以通电/);
   root.querySelector('.term-next').click();
   assert.equal(root.querySelector('.term-verdict').textContent, '顺时');
+});
+
+// 配位题（清明、小暑、立秋、立冬、大雪）：就在卡片上做，用"东西 / 位置 / 提交"的说法
+function match(root, pairs) {
+  const tools = root.querySelectorAll('.term-task-tool');
+  const terminals = root.querySelectorAll('.term-task-terminal');
+  for (const [tool, terminal] of pairs) {
+    tools.find((button) => button.querySelector('strong').textContent === tool).click();
+    terminals.find((button) => button.querySelector('strong').textContent === terminal).click();
+  }
+}
+
+test('配位题：卡片留在画面中间（不收起侧栏），用"东西 / 位置 / 提交"的说法，没有稍后选择', (t) => {
+  const { root } = installDom(t);
+  const state = createState(1);
+  state.day = 36;
+  enqueue(state, 'J_qingming');
+  let closed = 0;
+  const card = createTermCard(root, (id, key) => applyChoice(state, id, key), { onClose: () => { closed++; }, onTask: (id, wiring) => applyTask(state, id, wiring) });
+  const shown = getActiveEvent(state);
+  card.show(shown);
+  assert.equal(card.visible, true);
+  assert.equal(root.querySelector('.term-name').textContent, '清明', '侧栏还在：节气名可见');
+  assert.equal(root.querySelector('#term-mask').classList.contains('task-open'), false, '不收起侧栏：只有接线题才退到一侧');
+  assert.equal(root.querySelector('#term-card').classList.contains('on-card'), true);
+  assert.equal(root.querySelector('.term-task-label').textContent, '要安排的东西');
+  assert.equal(root.querySelectorAll('.term-task-label')[1].textContent, '位置');
+  assert.equal(root.querySelector('.term-next').textContent, '提交');
+  assert.equal(root.querySelectorAll('.term-task-undo')[0].textContent, '撤回最后一处');
+  assert.equal(root.querySelector('.term-defer'), null, '动手题没有稍后选择');
+  assert.equal(root.querySelectorAll('.term-option').length, 0, '不再出选项');
+  // 卡面数据里没有答案
+  assert.deepEqual(Object.keys(shown.card.task).sort(), ['goal', 'kind', 'terminals', 'tools']);
+  assert.equal(shown.card.task.kind, 'match');
+  // 没配完不能提交
+  const submit = root.querySelector('.term-next');
+  assert.equal(submit.disabled, true);
+  match(root, [['截水沟', '坑顶'], ['集水井', '坑底']]);
+  assert.match(root.querySelector('.term-task-status').textContent, /还有 1 个位置空着/);
+  submit.click();
+  assert.equal(state.events.active, 'J_qingming', '没配完不结算');
+  assert.match(root.querySelector('.term-task-status').textContent, /还有位置空着，先配完再提交/);
+  // 配完提交：顺时
+  match(root, [['挖出的土', '远离坑边']]);
+  assert.match(root.querySelector('.term-task-status').textContent, /三处都配好了，可以提交/);
+  submit.click();
+  assert.equal(root.querySelector('.term-verdict').textContent, '顺时');
+  assert.match(root.querySelector('.term-picked').textContent, /截水沟→坑顶.*集水井→坑底.*挖出的土→远离坑边/);
+  assert.match(root.querySelector('.term-task-summary').textContent, /三处都配对了/);
+  assert.match(root.querySelector('.term-explain').textContent, /滑塌|排水/);
+  assert.equal(state.terms.correct, 1);
+  assert.equal(state.termTasks.qingming.correct, true);
+  root.querySelector('.term-next').click();
+  assert.equal(card.visible, false);
+  assert.equal(closed, 1);
+});
+
+test('配位题：配错位置为逆时，说明错在哪里', (t) => {
+  const { root } = installDom(t);
+  const state = createState(1);
+  state.day = 36;
+  enqueue(state, 'J_qingming');
+  const card = createTermCard(root, (id, key) => applyChoice(state, id, key), { onTask: (id, wiring) => applyTask(state, id, wiring) });
+  card.show(getActiveEvent(state));
+  // 截水沟挖在坑底、集水井留在远处、挖出的土堆在坑顶：三样东西各占一个位置，且都放错了
+  match(root, [['截水沟', '坑底'], ['集水井', '远离坑边'], ['挖出的土', '坑顶']]);
+  root.querySelector('.term-next').click();
+  assert.equal(root.querySelector('.term-verdict').textContent, '逆时');
+  assert.match(root.querySelector('.term-task-summary').textContent, /雨水早就顺着坑壁流进来了/);
+  assert.match(root.querySelector('.term-task-summary').textContent, /坑里的水得等它自己流过去/);
+  assert.match(root.querySelector('.term-task-summary').textContent, /坑壁被压得更容易滑塌/);
+  assert.match(root.querySelector('.term-task-summary').textContent, /土吸饱了水又重又软，坑壁被压得更容易滑塌/);
+  assert.equal(state.termTasks.qingming.correct, false);
+  assert.equal(state.terms.log.qingming.ok, false);
+});
+
+test('配位题：后放的顶掉先放的，并说明换了什么', (t) => {
+  const { root } = installDom(t);
+  const state = createState(1);
+  state.day = 36;
+  enqueue(state, 'J_qingming');
+  const card = createTermCard(root, (id, key) => applyChoice(state, id, key), { onTask: (id, wiring) => applyTask(state, id, wiring) });
+  card.show(getActiveEvent(state));
+  match(root, [['截水沟', '坑顶']]);
+  match(root, [['集水井', '坑顶']]);
+  assert.match(root.querySelector('.term-task-notice').textContent, /坑顶上原来放的是截水沟，已换成集水井/);
 });
 
 test('惊蛰动手题：三维配电箱上的点选与面板按钮等效', (t) => {

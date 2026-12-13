@@ -10,6 +10,7 @@ import { WEATHER } from './data/climate.js';
 import { restoreRng, monthOf } from './state.js';
 import { QUIZ_EVENTS, recordQuiz } from './term-cards.js';
 import { taskFor, judgeWiring, wiringLabel } from './term-tasks.js';
+import { TERM_TASK_TEXT as TASK_TEXT } from './data/term-tasks.js';
 import { settleRemedy } from './acceptance.js';
 
 // 剧本事件只读；AI 自定义事件同时写入 state，避免读档后注册表丢失
@@ -477,7 +478,7 @@ export function applyTask(state, eventId, wiring) {
   if (!task) return { ok: false, error: '这张卡不是动手题' };
   if (events.active !== eventId) return { ok: false, error: '现在没有这道题' };
   const judged = judgeWiring(task, wiring && typeof wiring === 'object' ? wiring : {});
-  if (!judged.ok) return { ok: false, incomplete: true, error: '还有端子空着，先接完再通电。' };
+  if (!judged.ok) return { ok: false, incomplete: true, error: TASK_TEXT[task.kind === 'wiring' ? 'wiring' : 'match'].incomplete };
   const options = Array.isArray(events.activeOptions) ? events.activeOptions : event.options;
   const option = options.find((item) => item.correct === judged.correct);
   if (!option) return { ok: false, error: '选项不存在' };

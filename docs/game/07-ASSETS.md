@@ -267,7 +267,8 @@ slow 72 bpm, heartfelt, documentary ending song, building to an emotional final 
 
 | 文件 | 类型 | 来源或工具 | 作者或账号 | 授权 | 链接 | 备注 |
 |---|---|---|---|---|---|---|
-| `assets/game/portraits/li.webp` | 头像 | 即梦（示例） | 本人生成 | 按工具服务条款，生成内容归使用者 | — | 参考图：无 |
+| `assets/game/portraits/*.webp`（9 张） | 头像 | 原创绘制 `scripts/make-portraits.py` | 本项目生成 | 原创，可自由使用 | — | 512×512，WebP 质量 82；扁平插画，不是生图模型或照片 |
+| `assets/game/img/*.webp`（25 张） | 插画 | 原创绘制 `scripts/make-event-art.py` | 本项目生成 | 原创，可自由使用 | — | 1280×720，WebP 质量 82；扁平场景插画，按第 3 节的画面描述绘制 |
 | `assets/game/audio/sfx_radio_click.mp3` | 音效 | Freesound | {作者名} | CC0 | {链接} | 已裁剪 |
 | `assets/game/audio/song_ending.mp3` | 歌曲 | Suno（示例） | 本人生成，歌词原创 | 需付费订阅才能商用，**提交前确认** | — | 歌词见 07 第 5.1 节 |
 | `assets/game/audio/bgm_title.mp3` | 音乐 | 原创合成 `scripts/make-audio.mjs` | 本项目生成 | 原创，可自由使用 | — | 70 BPM，钢琴与弦乐，219.5 秒循环 |

@@ -19,7 +19,7 @@ const bare = (text) => String(text || '').replace(/[。！!]+$/, '');
 
 const decisionReply = (text = DECISION.clarify) => ({ speaker: 'li', text, lines: [{ speaker: 'li', text }], actions: [], valid: false, executed: 0 });
 // 动手题不能靠"选 A"或说出选项文字来答，必须到配电箱上亲手接。
-const taskReply = () => decisionReply(TERM_TASK_TEXT.radio);
+const taskReply = (kind) => decisionReply(TERM_TASK_TEXT[kind === 'wiring' ? 'wiring' : 'match'].radio);
 
 function confirmManagerChoice(state, clean) {
   const event = getActiveEvent(state);
@@ -40,7 +40,8 @@ export async function radio(state, playerInput) {
   if (!clean) return decisionReply('经理，信号不好，没听清。');
 
   if (isManagerDecision(state.events.active)) return confirmManagerChoice(state, clean);
-  if (taskFor(getActiveEvent(state)?.card?.term)) return taskReply();
+  const activeTask = taskFor(getActiveEvent(state)?.card?.term);
+  if (activeTask) return taskReply(activeTask.kind);
 
   const { actions, clarify } = parseOffline(clean, state);
   const lines = [];

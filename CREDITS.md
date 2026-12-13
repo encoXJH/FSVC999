@@ -30,6 +30,8 @@
 |---|---|---|
 | `assets/icon.svg` | 项目内绘制的“999”标识 | 不使用校徽或外部图像 |
 | `assets/game/img/readme-campus.png` | 本作 `?demo=1` 实际运行截图 | 游戏画面含原项目模型与航拍背景，随上述原素材授权范围使用 |
+| `assets/game/portraits/*.webp`（9 张） | `scripts/make-portraits.py` 用 Pillow 原创绘制 | 扁平插画风格，非照片、非 AI 生成；人物均为虚构，特征取自 `docs/game/07-ASSETS.md` 第 2 节 |
+| `assets/game/img/*.webp`（25 张事件插画） | `scripts/make-event-art.py` 用 Pillow 原创绘制 | 扁平场景插画，画面按 `docs/game/07-ASSETS.md` 第 3 节的描述绘制；不含文字、校名、校徽、真实人物 |
 | `assets/game/demo-saves/*.json` | balanced 规则机器人生成 | 项目状态数据，无外部素材 |
 | `assets/game/manifest.json` | 项目素材清单 | 记录游戏实际加载的音频与图片文件 |
 | `assets/game/audio/*.mp3`（26 个） | 23 个由 `scripts/make-audio.mjs` 原创合成；`sfx_event.mp3`、`sfx_alarm.mp3`、`sfx_type.mp3` 来自 Freesound | 原创合成的背景音乐、工地环境声、界面音效、网架吊装现场声、混凝土浇筑与基坑抽水现场声不含外部采样或 AI 演唱。三个通知音是 2026-12-04 从 Freesound 下载的 CC0 素材（作者 Qvantor、MichaelAtOz、Jummit，链接与处理方式见 `docs/game/07-ASSETS.md` 第 7 节）；页面标注 CC0，发布前由项目方复核 |
