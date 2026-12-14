@@ -7,6 +7,20 @@ export function taskFor(term) {
   return TERM_TASKS[term] || null;
 }
 
+// 卡面上给界面的部分：东西一列按定义顺序，位置一列按"答案顺序"轮换 1 到 n-1 位，
+// 这样没有任何一行是"上下相连"（第 i 样东西的答案不在第 i 个位置）。
+// 顺序由节气名决定：固定、可复现。判定看 id，不看顺序；卡面里不带答案和错接说明。
+export function taskCard(term) {
+  const task = TERM_TASKS[term];
+  if (!task) return null;
+  const n = task.tools.length;
+  const seed = [...term].reduce((sum, ch) => sum + ch.codePointAt(0), 0);
+  const shift = n > 1 ? 1 + (seed % (n - 1)) : 0;
+  const byAnswer = task.tools.map((tool) => task.terminals.find((terminal) => terminal.id === task.solution[tool.id]));
+  const terminals = byAnswer.map((_, index) => byAnswer[(index + shift) % n]).map((terminal) => ({ ...terminal }));
+  return { kind: task.kind, goal: task.goal, terminals, tools: task.tools.map((tool) => ({ ...tool })) };
+}
+
 // 接线状态：{ 器材 id: 端子 id }。一个端子只接一样器材，后接的会把先接的顶掉。
 export function placeTool(task, wiring, toolId, terminalId) {
   if (!task.tools.some((tool) => tool.id === toolId) || !task.terminals.some((terminal) => terminal.id === terminalId)) return { ...wiring };

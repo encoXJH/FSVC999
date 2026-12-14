@@ -911,10 +911,10 @@ async function startGame() {
     onOrder: () => orderConcrete(),
   });
 
-  // 混凝土条并入顶栏，不占面板
-  hud.el.appendChild(document.getElementById('dispatch-concrete'));
-
   const compactPanels = addCompactPanelControls(gameUi, hudMain);
+  // 混凝土条放在右上角那排面板按钮的左边（"工程包""现场调度"旁边）：
+  // 玩家找工地信息会看那一排；放在顶栏最右端时和"主页""设置"挤在一起，没人会去那里找库存（用户指出）。
+  document.querySelector('.compact-panels').prepend(document.getElementById('dispatch-concrete'));
   // 校园志：这所学校里将来有什么。只读工程包的完工状态，不判定规则。
   const campusBook = createCampusBook({
     toolbar: gameUi.querySelector('.compact-panels'),

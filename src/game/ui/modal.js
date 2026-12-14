@@ -40,6 +40,8 @@ export function createModal(root, onChoice) {
       const hasArt = !!event.art && assetManifest.img.includes(event.art);
       const hasPortrait = !!event.speaker && assetManifest.portraits.includes(event.speaker);
       card.classList.toggle('no-art', !hasArt && !hasPortrait);
+      // 有插画：卡片加宽，插画在上方整幅显示（样式在 game.css 的 #modal-card.has-art）
+      card.classList.toggle('has-art', hasArt);
       art.replaceChildren();
       if (hasArt || hasPortrait) {
         const img = document.createElement('img');

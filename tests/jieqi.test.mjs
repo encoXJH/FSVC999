@@ -87,12 +87,27 @@ test('24 个节气各有一张互动卡，全部落在合同期内，内容字�
   assert.equal(Object.keys(QUIZ_EVENTS).length, 24 + TRAIL_CLUES.length);
 });
 
-test('正确项的位置分散，不集中在同一个按钮上', () => {
-  const counts = { A: 0, B: 0, C: 0 };
+test('正确项永远不排第 1 个按钮，第 2、3 位都有；玩家实际看到的顺序也是这样', () => {
+  // 用户要求把节气选项打乱：原来 18 张选择题里 17 张的正确项排在第 1 个（term-cards.js 轮换一次、events.js 又按同一算式轮换一次，互相抵消）。
+  // 现在只轮换一次，且正确项只落在第 2 或第 3 位。
+  const defined = { A: 0, B: 0, C: 0 };
+  const shown = { A: 0, B: 0, C: 0 };
   for (const event of Object.values(TERM_EVENTS)) {
-    if (!event.card.widget) counts[event.options.find((option) => option.correct).key]++;
+    if (event.card.widget || event.card.task) continue;
+    defined[event.options.find((option) => option.correct).key]++;
+    // 玩家实际看到的顺序：按规则层的事件系统激活一次
+    const state = createState(1);
+    state.day = event.trigger.day;
+    enqueue(state, event.id);
+    const right = event.options.find((option) => option.correct).label;
+    const position = getActiveEvent(state).options.findIndex((option) => option.label === right);
+    assert.notEqual(position, 0, `${event.id} 的正确项排在了第 1 个`);
+    shown['ABC'[position]]++;
   }
-  for (const key of ['A', 'B', 'C']) assert.ok(counts[key] >= 4, JSON.stringify(counts));
+  assert.equal(defined.A, 0, JSON.stringify(defined));
+  assert.equal(shown.A, 0, JSON.stringify(shown));
+  assert.ok(shown.B >= 4 && shown.C >= 4, `第 2、3 位都要有：${JSON.stringify(shown)}`);
+  assert.deepEqual(shown, defined, '看到的顺序和定义一致（没有被第二次轮换转回去）');
 });
 
 test('滑块题的三个区间首尾相接，正确区间与讲解一致', () => {

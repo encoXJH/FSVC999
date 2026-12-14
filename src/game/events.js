@@ -251,10 +251,16 @@ export function optionOrder(eventId, fireCount) {
   return sum;
 }
 
+// 节气卡和寻迹线索的选项顺序已在 term-cards.js 里按题目标识定好（三个位置机会均等），这里不再轮换：
+// 再转一次会把它转回去（两次位移用的是同一个字符和）。
 function rotateOptions(options, eventId, fireCount) {
-  if (options.length < 2) return options;
+  if (options.length < 2 || isQuizEvent(eventId)) return options;
   const shift = optionOrder(eventId, fireCount) % options.length;
   return options.map((_, index) => options[(index + shift) % options.length]);
+}
+
+function isQuizEvent(eventId) {
+  return eventId.startsWith('J_') || eventId.startsWith('X');
 }
 
 // 激活事件；无选项的事件立即结算，绝不留下零按钮的活跃状态

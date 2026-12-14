@@ -5,22 +5,32 @@ import { TRAIL_CLUES, TRAIL_RULES, TRAIL_TEXT } from './data/trail.js';
 import { TERM_SCHEDULE, CONTRACT_TERMS, cardOccurrence, currentTerm, nextTerm } from './solar-terms.js';
 import { recordTermAnswer } from './term-consequences.js';
 import { TERM_CONSEQUENCES } from './data/term-consequences.js';
-import { TERM_TASKS } from './data/term-tasks.js';
+import { taskCard } from './term-tasks.js';
 import { PACKAGES } from './data/packages.js';
 
 const KEYS = ['A', 'B', 'C'];
 export const termEventId = (key) => `J_${key}`;
 
-// 正确项的位置由题目标识决定：固定、可复现，又不会总在同一个位置
+// 正确项的位置由题目标识决定：固定、可复现，并且永远不排第 1 位（落在第 2 或第 3 位）。
+// 背景：这里原先按"标识字符和 mod 3"轮换一次，events.js 激活事件时又按同一算式（事件标识同样是 J_xxx）再轮换一次，
+// 两次位移互相抵消，18 张选择题里 17 张的正确项回到第 1 位（用户指出"每一个有关于节气的选项都是第一个"）。
+// 只轮换一次后又发现：字符和是 3 的倍数的卡（春分、谷雨、小满、夏至、大暑、处暑）正确项仍在第 1 位，
+// 所以改成"第 2 或第 3 位"：正确项放第 2 位还是第 3 位按"字符和除以 3 的商"的奇偶来分，
+// 两个错误选项谁在前按字符和的奇偶来分——两位互不相关，四种排法都会出现。
+// （第一版两处都看字符和的奇偶，结果 20 张全落在第 2 位，猜"中间那个"就全对。）
+// events.js 对节气卡和寻迹线索不再重复轮换（见 rotateOptions）。
 function seedOf(text) {
   let sum = 0;
   for (const ch of text) sum += ch.codePointAt(0);
   return sum;
 }
 
+// items[0] 是正确项，其余是错误项。返回正确项位于第 2 或第 3 位的排列。
 function rotated(items, seed) {
-  const shift = seed % items.length;
-  return items.map((_, index) => items[(index + items.length - shift) % items.length]);
+  if (items.length < 3) return items;
+  const [right, ...wrong] = items;
+  const pair = seed % 2 === 1 ? [wrong[1], wrong[0]] : wrong;
+  return Math.floor(seed / 3) % 2 === 1 ? [pair[0], pair[1], right] : [pair[0], right, pair[1]];
 }
 
 const pct = (mult) => Math.round(Math.abs(mult - 1) * 100);
@@ -56,7 +66,7 @@ function buildTermEvent(key) {
   const when = cardOccurrence(key);
   const id = termEventId(key);
   const effectsFor = (correct) => termEffects(card, correct);
-  const task = TERM_TASKS[key] || null;
+  const task = taskCard(key);   // 卡面只给东西和位置（显示顺序已打乱），答案留在规则层
   return {
     id, title: term.name, kind: 'term', quiet: true, once: true,
     speaker: card.speaker, trigger: { day: when.day }, text: card.prompt, explain: card.explain,
@@ -66,7 +76,7 @@ function buildTermEvent(key) {
       widget: card.widget ? { ...card.widget } : null,
       // 动手题的卡面只给器材和端子；正确接法与错接现象留在规则层，界面读不到。
       // 三个选项照旧保留：无人演示、平衡机器人和调试快进按选项键作答，行为与数值都不变。
-      task: task ? { kind: task.kind, goal: task.goal, terminals: task.terminals.map((t) => ({ ...t })), tools: task.tools.map((t) => ({ ...t })) } : null,
+      task,
       consequence: TERM_CONSEQUENCES[key] || null,
     },
     options: card.widget ? widgetOptions(card.widget, effectsFor) : choiceOptions(id, card.options, effectsFor),
