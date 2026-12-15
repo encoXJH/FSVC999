@@ -101,8 +101,8 @@ export const EPILOGUES = Object.freeze({
   ],
   chen: [
     { if: 'xiaoyu_enrolled && M3_onTime', text: '老陈去了厦门的下一个工地，还是开塔吊。每个周末，小雨都会给他打视频电话："爸，我宿舍窗外，能看到你吊的那块楼板。"' },
-    { if: 'xiaoyu_enrolled && !M3_onTime', text: '小雨开学时宿舍还没交付。老陈帮她把行李搬进临时宿舍，说："等着，爸盖的那栋马上就好。"' },
-    { if: 'chen_leave==denied', text: '小雨去了外省读书。老陈后来说，那年六月七号，他在驾驶室里把对讲机关了一会儿。' },
+    { if: 'xiaoyu_enrolled && !M3_onTime', text: '小雨开学时校园还没整体交付。老陈帮她把行李搬进临时宿舍，说："等着，爸盖的那栋马上就好。"' },
+    { if: 'chen_leave==denied', text: '小雨去了外省读书。老陈后来说，那年六月七号，他在工地上把对讲机关了一会儿。' },
     { if: 'aff.chen<=-30', text: '老陈没等项目结束就走了，去了别的工地。' },
     { if: 'default', text: '老陈去了下一个工地。还是四十米高，还是看不清人的脸。' },
   ],
@@ -114,12 +114,12 @@ export const EPILOGUES = Object.freeze({
   huang: [
     { if: 'apprentice', text: '小陆出师了，现在是木工班组长。黄师傅偶尔去他的工地转转，背着手，什么也不说，看一会儿就走。', tag: 'apprentice' },
     { if: 'well==protected || well==moved', text: '古井边的木牌，是黄师傅亲手刻的。傍晚他常来坐一会儿，看学生们在井边拍照。', tag: 'well' },
-    { if: 'well==buried', text: '黄师傅退休回了村里。他说，那口井就在宿舍底下，现在没人知道了。', tag: 'well' },
+    { if: 'well==buried', text: '黄师傅退休回了村里。他说，当年那口井回填了，现在很少有人知道了。', tag: 'well' },
     { if: 'default', text: '黄师傅还在干活。他说，等干不动了，就去学校门口看看那些尖顶。' },
   ],
   zhou: [
     { if: 'coverup', text: '小周离开了这个行业。她日志的最后一页写着："我应该坚持的。"' },
-    { if: 'zero_accident', text: '小周的本子画满了九百多个勾。后来她考下了注册安全工程师。到新工地的第一天，她又在公告栏上贴了一张照片。' },
+    { if: 'zero_accident', text: '小周的本子上，一页页都是平安的勾。后来她考下了注册安全工程师。到新工地的第一天，她又在公告栏上贴了一张照片。' },
     { if: 'has_accident && aff.zhou>=0', text: '小周把那次事故写进了培训教材。每一届新来的安全员，都会听她讲那一天。' },
     { if: 'default', text: '小周调去了别的项目。临走前，她把那摞没签字的整改单留在了你桌上。' },
   ],
@@ -222,7 +222,7 @@ export const CHRONICLE = Object.freeze({
 九百多个早晨，对讲机里一声"起"——
 一层，一层，
 托起了一座校园。`,
-  weatherTyphoon: '两场台风过境，塔吊都低下了头。',
+  weatherTyphoon: '两场台风过境，工地都停了下来。',
   weatherRain: '雨下了 {rainDays} 天，又停了。',
   farewells: {
     li: { close: '经理，慢就是快。你做到了。', normal: '经理，保重。下个项目，图纸看仔细点。', cold: '……保重。' },

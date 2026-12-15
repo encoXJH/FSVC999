@@ -29,7 +29,7 @@ export const POLICIES = Object.freeze({
   rain: {
     key: 'rain', name: '雨天',
     options: {
-      stop:     { value: 'stop',     name: '停工避雨', dailyCost: 0, rainBonus: 0,    quality: 0,   safety: 0 },
+      stop:     { value: 'stop',     name: '雨天减速', dailyCost: 0, rainBonus: 0,    quality: 0,   safety: 0 },
       continue: { value: 'continue', name: '冒雨施工', dailyCost: 0, rainBonus: 0.25, quality: -10, safety: -15 },
     },
     default: 'stop',

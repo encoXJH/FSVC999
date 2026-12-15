@@ -1,9 +1,15 @@
 // src/game/data/truss-lift-text.js — 网架吊装的面向玩家文字（T24）
 // 规则与数值在 data/config.js；判定在 src/game/truss-lift.js；这里只有屏幕上的句子。
+export function trussReport(score, key) {
+  const method = { A: '整体提升', B: '高空散装', C: '分块吊装' }[key];
+  const change = key !== score.result ? '分块吊装条件未满足，改用' : '后续采用';
+  return `试吊完成 ${score.placed}/${score.total} 段，碰撞 ${score.bumps} 次。${change}${method}。`;
+}
+
 export const TRUSS_LIFT_TEXT = Object.freeze({
   title: '网架吊装',
   // 开场对讲只一句：玩法说明在面板上，玩家此刻要动手操作。
-  brief: '网架交给你吊了。',
+  brief: '先试吊六段网架，再定后续施工方案。',
   keys: '← → ↑ ↓ 移动吊钩 · Q 升 · E 降 · 鼠标拖动转视角 · R 视角复位',
   timeLeft: '剩 {s} 秒',
   progress: '已放稳 {placed}/{total}',
@@ -35,9 +41,9 @@ export const TRUSS_LIFT_TEXT = Object.freeze({
   }),
   // 结果：按换算出的原选项给一句话
   result: Object.freeze({
-    A: '6 段全部稳稳放好，一次没碰。整体提升。',
-    C: '放满了，但碰了几次。分块吊装，老陈指挥。',
-    B: '时间到了，没放满。改成高空散装。',
+    A: '6 段全部就位，零碰撞。',
+    C: '6 段全部就位，过程中有碰撞。',
+    B: '时间到，网架未全部就位。',
   }),
   next: '继续',
   auto: '（自动）按整体提升处理。',

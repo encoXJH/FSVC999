@@ -233,11 +233,28 @@ export function createAudio(settings) {
     lastPlay.clear();
     if (activeSpeech || speechQueue.length) stopSpeech();
   }
+  // Four soft, overlapping notes with a short metallic overtone.
+  function schoolBell() {
+    if (!ctx || !buses) return;
+    [659.25, 523.25, 587.33, 392].forEach((hz, i) => {
+      const at = ctx.currentTime + 0.25 + i * 0.62;
+      for (const partial of [1, 2.01, 3.98]) {
+        const tone = ctx.createOscillator(), level = ctx.createGain();
+        tone.frequency.value = hz * partial;
+        level.gain.setValueAtTime(0, at);
+        level.gain.linearRampToValueAtTime(0.105 / (partial * partial), at + 0.014);
+        level.gain.exponentialRampToValueAtTime(0.00001, at + 3.2 / partial);
+        tone.connect(level).connect(buses.sfx);
+        tone.start(at);
+        tone.stop(at + 3.3 / partial);
+      }
+    });
+  }
   function setScene(next) {
     if (scene !== next) {
-      const wasViewer = scene === 'viewer';
+      const wasAmbient = scene === 'viewer' || scene === 'title';
       scene = next;
-      if (scene !== 'build' || wasViewer) stopSiteAudio();
+      if (scene !== 'build' || wasAmbient) stopSiteAudio();
       if (scene === 'title' || !Object.hasOwn(MUSIC, scene)) {
         for (const node of musicNodes) stopMusic(node);
         currentMusic = null;
@@ -247,6 +264,11 @@ export function createAudio(settings) {
     if (!ctx) return;
     void updateMusic();
     if (scene === 'viewer') mixViewerWeather();
+    if (scene === 'title') mixTitle();
+  }
+  function mixTitle() {
+    void setAmbient('amb_wind.mp3', 0.055);
+    void setAmbient('amb_site_day.mp3', 0.08);
   }
   async function setAmbient(key, target) {
     if (target <= 0) {
@@ -271,17 +293,20 @@ export function createAudio(settings) {
     viewerSound = enabled;
     if (ctx || (viewerSound && WEATHER[weather].env.rain > 0 && ensure())) mixViewerWeather();
   }
-  function update(state) {
+  function update(state, machinery, assignments) {
     if (!ctx || !siteAudioEnabled()) return;
     const crews = Object.values(state.crews).reduce((a, c) => a + c.n, 0);
-    const phases = Object.entries(state.packages).map(([id, p]) => PACKAGES[id]?.phases[p.phaseIdx]);
+    const active = !machinery?.stopped && crews > 0;
+    const jobs = Object.entries(assignments || {});
+    const digging = jobs.some(([id, a]) => a.earth && PACKAGES[id]?.phases[state.packages[id].phaseIdx] === 'EX');
+    const hoisting = jobs.reduce((n, [, a]) => n + (a.structure ? a.cranes : 0), 0) > Number(!!machinery?.pausedForRepair);
     const weather = state.weather.today.type;
-    void setAmbient('amb_site_day.mp3', crews > 0 ? 0.3 : 0);
-    void setAmbient('amb_excavator.mp3', phases.includes('EX') && crews > 0 ? 0.45 : 0);
+    void setAmbient('amb_site_day.mp3', active ? 0.3 : 0);
+    void setAmbient('amb_excavator.mp3', active && digging ? 0.45 : 0);
     void setAmbient('amb_rain.mp3', ['light_rain', 'heavy_rain', 'storm', 'typhoon'].includes(weather) ? 0.55 : 0);
     void setAmbient('amb_wind.mp3', weather === 'typhoon' ? 0.65 : 0);
     void setAmbient('amb_night_insects.mp3', state.policies.shift === 'night' && state.day % 4 === 0 ? 0.3 : 0);
-    if (phases.includes('ST') && state.cranes.n > 0 && ctx.currentTime - (lastPlay.get('amb_crane_beep.mp3') || -20) > 12) play('amb_crane_beep.mp3', 'ambience', 0.35);
+    if (active && hoisting && !machinery?.preparing && state.cranes.n > 0 && ctx.currentTime - (lastPlay.get('amb_crane_beep.mp3') || -20) > 12) play('amb_crane_beep.mp3', 'ambience', 0.35);
     const tense = weather === 'typhoon' || (state.director?.T || 0) > 70;
     const nextMusic = tense ? 'tension' : 'build';
     if (desiredMusic !== nextMusic) { desiredMusic = nextMusic; void updateMusic(); }
@@ -394,7 +419,10 @@ export function createAudio(settings) {
     if (!desiredMusic && scene !== 'viewer') return;
     if (!ensure()) return;
     if (scene === 'viewer') mixViewerWeather();
-    else void updateMusic();
+    else {
+      if (scene === 'title') mixTitle();
+      void updateMusic();
+    }
   }, { once: true });
 
   // 限时动手玩法里的机械运转声：按 level 淡入淡出（0 停），玩法结束时调用者传 0。
@@ -421,7 +449,7 @@ export function createAudio(settings) {
   }
 
   return {
-    play, update, setScene, setViewerWeather, speak, stopSpeech, setFilmActive, applySettings, motor,
+    play, update, schoolBell, setScene, setViewerWeather, speak, stopSpeech, setFilmActive, applySettings, motor,
     getDebug() {
       return {
         unlocked: !!ctx, state: ctx?.state || 'uninitialized', desiredMusic, currentMusic,

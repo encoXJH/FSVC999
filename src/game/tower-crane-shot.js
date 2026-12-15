@@ -33,10 +33,13 @@ const DEFAULT_INSETS = Object.freeze({ left: 0.012, right: 0.32, top: 0.065, bot
 // 求默认机位。fov、aspect 是相机的视场角和宽高比；insets 是四边被界面占掉的宽度 / 高度占视口的比例（0..1）。
 // 返回 { position, target, distance }。
 export function fitCraneShot(fov, aspect, insets = DEFAULT_INSETS) {
+  return fitMachineShot(fov, aspect, insets, craneKeyPoints(), PIVOT, CRANE_VIEW);
+}
+
+export function fitMachineShot(fov, aspect, insets, points, pivot, view) {
   const cam = new PerspectiveCamera(fov, aspect, 1, 9000);
-  const dir = new Vector3(Math.cos(CRANE_VIEW.azimuth) * Math.cos(CRANE_VIEW.pitch), Math.sin(CRANE_VIEW.pitch), Math.sin(CRANE_VIEW.azimuth) * Math.cos(CRANE_VIEW.pitch));
-  const target = new Vector3(12, 9, 5);
-  const points = craneKeyPoints();
+  const dir = new Vector3(Math.cos(view.azimuth) * Math.cos(view.pitch), Math.sin(view.pitch), Math.sin(view.azimuth) * Math.cos(view.pitch));
+  const target = pivot.clone();
   const v = new Vector3(), right = new Vector3(), up = new Vector3();
   // 安全区（界面没占的部分）在屏幕上的范围，换算成 -1..1 的坐标
   const x0 = -1 + 2 * insets.left, x1 = 1 - 2 * insets.right;
@@ -72,6 +75,6 @@ export function fitCraneShot(fov, aspect, insets = DEFAULT_INSETS) {
   for (let i = 0; i < 40 && !fits(); i++) distance *= 1.02;
   const position = target.clone().addScaledVector(dir, distance);
   // 转动和缩放的支点：沿视线滑到作业面中间（料场和楼顶之间）。画面不变，但拉近时镜头对着的是作业面，不是楼的墙
-  const depth = PIVOT.clone().sub(position).dot(dir);
+  const depth = pivot.clone().sub(position).dot(dir);
   return { position, target: position.clone().addScaledVector(dir, depth), distance };
 }

@@ -14,7 +14,7 @@ const fill = (template, values) => template.replace(/\{(\w+)\}/g, (_, key) => va
 
 const WEATHER_NAMES = { sunny: '晴', cloudy: '多云', overcast: '阴', fog: '雾', light_rain: '小雨', heavy_rain: '大雨', storm: '暴雨', typhoon: '台风', heat: '高温', cold: '寒潮', humid: '回南天' };
 
-export function createHud(root, state, onSpeed, { onSettings, onHome, onAlmanac, onSteward } = {}) {
+export function createHud(root, state, onSpeed, { onSettings, onHome, onAlmanac, onSteward, canDelegate = () => true } = {}) {
   const el = document.createElement('div');
   el.id = 'hud-top';
   el.innerHTML = `
@@ -88,7 +88,9 @@ export function createHud(root, state, onSpeed, { onSettings, onHome, onAlmanac,
     const chip = fill(term.no ? TERM_TEXT.chip : TERM_TEXT.chipEarly, term);
     setText(termEl, 'term', term.next ? `${chip} · ${fill(TERM_TEXT.next, term.next)}` : chip);
     const steward = stewardOn(state);
-    setText(stewardBtn, 'steward', steward ? TERM_TEXT.stewardOn : TERM_TEXT.stewardOff);
+    const manual = !canDelegate();
+    stewardBtn.title = manual ? '自主调度，仍可查看李工推演' : TERM_TEXT.stewardTitle;
+    setText(stewardBtn, 'steward', manual ? '自主调度' : steward ? TERM_TEXT.stewardOn : TERM_TEXT.stewardOff);
     stewardBtn.classList.toggle('on', steward);
     const cash = Math.round(state.cash);
     // 资金为负后越亏越紧：透支（橙）、银行收紧（红）、材料断供（红 + 闪烁），并标注状态文字
@@ -117,6 +119,10 @@ export function createHud(root, state, onSpeed, { onSettings, onHome, onAlmanac,
       } else if (state.flags.E26_passed || (passDay != null && passDay <= state.day)) completion = COMPLETION.settling;
       else if (passDay != null) completion = COMPLETION.waiting.replace('{days}', passDay - state.day);
       else completion = COMPLETION.pending;
+    }
+    if (progressEl.dataset.percent !== String(percent)) {
+      progressEl.dataset.percent = percent;
+      progressEl.style.setProperty('--built',percent+'%');
     }
     setText(progressEl, 'progress', `总进度 ${percent}%${completion ? ` · ${completion}` : ''}`);
   }

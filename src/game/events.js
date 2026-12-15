@@ -264,6 +264,7 @@ function isQuizEvent(eventId) {
 }
 
 // 激活事件；无选项的事件立即结算，绝不留下零按钮的活跃状态
+import { repeatReport } from './data/voices.js';
 function activate(state, eventId, context = {}) {
   const events = ensureEventState(state);
   const event = definitionFor(state, eventId);
@@ -274,6 +275,15 @@ function activate(state, eventId, context = {}) {
   const text = interpolate(state, resolved.text, pkgId);
   const fireCount = events.fireCounts[eventId] ?? (events.fired[eventId] !== undefined ? 1 : 0);
   const options = rotateOptions(prepareOptions(state, resolved.options, pkgId), eventId, fireCount);
+  if(eventId==='E08' && fireCount>0){
+    const answers={A:'今年这张红纸上，全写的是回家。灶台也能歇十五天了。',B:'我把值班表贴到食堂去。先回家的，记得回来接下一班。',C:'我去数数留守的人。年夜饭那桌，谁也别落下。'};
+    for(const o of options) if(o.reply && answers[o.key]) o.reply={...o.reply,text:answers[o.key]};
+  }
+  if(eventId==='E12' && fireCount>0){
+    const answers=fireCount%2 ? {A:'这次抽哪里，由监理定。',B:'只看一段，哪能代表整栋楼？',C:'图纸我带着，咱们边走边对。'}
+      : {A:'检验记录就在这儿，按现场实际来。',B:'经理，样板段可替不了其他工作面。',C:'我跟着走一遍，有疑问当面说清。'};
+    for(const o of options) if(o.reply && answers[o.key]) o.reply={...o.reply,text:answers[o.key]};
+  }
   const effects = prepareEffects(state, resolved.effects, pkgId);
   const reply = prepareReply(state, resolved.reply, pkgId);
   const pendingBefore = state.pendingEvents?.length || 0;
@@ -295,14 +305,17 @@ function activate(state, eventId, context = {}) {
     applyEffects(state, option.effects || [], option.effects || []);
     events.lastChoices[eventId] = option.key;
     state.flags[`${eventId}_choice`] = option.key;
-    if (text) recordReply(state, { npc: event.speaker || 'li', text });
-    recordReply(state, option.reply);
+    const followUp=repeatReport(eventId,fireCount,option);
+    if (!followUp && text) recordReply(state, { npc: event.speaker || 'li', text });
+    recordReply(state, followUp || option.reply);
     clearActive(state);
     return false;
   }
 
   events.active = eventId;
-  events.activeText = text;
+  events.activeText = eventId==='E12' && fireCount>0
+    ? '第 '+(fireCount+1)+' 次抽检。'+(fireCount%2?'郑处长把上回的记录摊开：“这回换几个点，看看别处做得怎么样。”':'监理带着检测工具到了。郑处长问：“经理，今天谁陪我们走一圈？”')
+    : text;
   events.activeSpeaker = event.speaker;
   events.activeOptions = options;
   events.activeEffects = effects;
@@ -408,6 +421,13 @@ export function check(state) {
   }
 }
 
+// 专为章节快照和调试快进使用。未读播报属于跳过的日子，和人物记忆、当前选项分开。
+export function skipPastBroadcasts(state) {
+  state.npcLines = [];
+  state.npcUnlocks = [];
+  state.events.replies = [];
+}
+
 // 玩家选择选项
 export function applyChoice(state, eventId, key, speechText = '') {
   const events = ensureEventState(state);
@@ -416,12 +436,22 @@ export function applyChoice(state, eventId, key, speechText = '') {
   if (isManagerDecision(eventId) && events.active !== eventId) return { ok: false, error: MANAGER_DECISION_TEXT.stale };
 
   const wasPrepared = events.active === eventId && Array.isArray(events.activeOptions);
+  const decision = isManagerDecision(eventId) ? getActiveEvent(state)?.options.find(o => o.key === key)?.label : null;
   let options;
   let eventEffects;
   let eventReply;
   let pkgId;
   if (wasPrepared) {
     options = events.activeOptions;
+    // 旧章节冻结了选项和台词。只刷新固定选项的叙述，不重掷分支或改变费用。
+    if (['E04','E07','E11','E16','E17','E18','E21','E23','E24','E27','E28'].includes(eventId)) {
+      options = options.map(saved => {
+        const current = event.options.find(item => item.key === saved.key);
+        if (!current) return saved;
+        const effects = (saved.effects || []).filter(e => !e.startsWith('mem '));
+        return { ...saved, label: current.label, reply: current.reply, effects: effects.concat(current.effects.filter(e => e.startsWith('mem '))) };
+      });
+    }
     eventEffects = events.activeEffects || [];
     eventReply = events.activeReply;
     pkgId = events.activePkg;
@@ -444,11 +474,12 @@ export function applyChoice(state, eventId, key, speechText = '') {
   applyEffects(state, option.effects, option.effects);
   // 验收整改通知：信任按"连续返工次数"结算（规则在 acceptance.js），事件数据里不写固定值
   if (eventId === 'E26R') settleRemedy(state, key);
-  if (eventId === 'E12') {
+  if (eventId === 'E21') state.flags.yardClearDay = state.day + ({ A: 5, B: 40, C: 0 })[key];
+  if (eventId === 'E12' && key !== 'B') {
     const q = state.metrics.quality;
     const key = q >= 85 ? 'Q>=85' : q >= 75 ? 'Q>=75' : 'Q<75';
     const text = event.settlement?.[key]?.text;
-    if (text) recordReply(state, { npc: event.speaker, text });
+    if (text) recordReply(state, { npc: event.speaker, text: '第 '+state.day+' 天，'+text+'。' });
   }
   carryPackageToChains(state, pendingBefore, pkgId);
 
@@ -471,7 +502,7 @@ export function applyChoice(state, eventId, key, speechText = '') {
   events.lastDay = state.day;
   clearActive(state);
   if (quiz) return { ok: true, reply, quiz };
-  if (isManagerDecision(eventId)) return { ok: true, reply, decision: option.label };
+  if (isManagerDecision(eventId)) return { ok: true, reply, decision: decision ?? option.label };
   return { ok: true, reply };
 }
 
@@ -568,12 +599,30 @@ export function getActiveEvent(state) {
     options = rotateOptions(prepareOptions(state, resolved.options, pkgId), event.id, fireCount);
     text ??= interpolate(state, resolved.text, pkgId);
   }
+  // 对旧档只更新文字，保留当时抽到的变体、选项及费用。
+  if (event.id === 'E22') {
+    const branch = state.milestones.M3.onTime ? event.branches.onTime : event.branches.late;
+    text = branch.text + (branch.appendix && state.flags.xiaoyu_enrolled ? '\n' + branch.appendix.text : '');
+  } else if (['E07','E10','E13','E16','E21','E24','E25','E27','R04','R05'].includes(event.id)) {
+    text = interpolate(state, event.text, events.activePkg);
+  }
+  if (['E08','E23','E27','E28','R10'].includes(event.id)) {
+    options = options.map(o => {
+      const current = event.options.find(item => item.key === o.key);
+      return current ? { ...o, label: current.label, hint: current.hint } : o;
+    });
+  }
+  if ((event.id === 'E04' || event.id === 'E17') && !state.cranes.n) {
+    const labels = { A: '全面防台，加固临建并停工两天', B: '先加固临建，其余照常' };
+    options = options.map(o => ({ ...o, label: labels[o.key] || o.label }));
+    text = '台风即将登陆。小周把清单递过来：“现场没有塔吊，工棚加固和人员撤离怎么安排？”';
+  }
   return {
     id: event.id,
     title: event.title,
     speaker: event.speaker,
     text: text ?? '',
-    art: event.art,
+    art: event.id === 'E22' && !state.milestones.M3.onTime ? null : event.art,
     pkg: events.activePkg || null,
     custom: event.custom === true,
     kind: event.kind || null,

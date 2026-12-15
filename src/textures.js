@@ -6,10 +6,10 @@ export const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 export const setSeed = (s) => { seed = s; };
 export const getSeed = () => seed;
 
-function canvas(w, h) {
+function canvas(w, h, readPixels = false) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
-  return [c, c.getContext('2d')];
+  return [c, c.getContext('2d', { willReadFrequently: readPixels })];
 }
 function tex(c, { repeat = false, srgb = true } = {}) {
   const t = new THREE.CanvasTexture(c);
@@ -52,7 +52,8 @@ export function facadeTextures(style, floors, gfRatio, glass = false, tint = '')
   if (cache.has(key)) return cache.get(key);
   const s = { ...(STYLE[style] || STYLE.castle), ...(TINT[tint] || {}) };
   const W = ['castle', 'gate', 'atrium', 'dormC'].includes(style) && !glass ? 1024 : 512, H = W * 2, bays = s.bays, bw = W / bays;
-  const [c, g] = canvas(W, H);
+  // 立面需要读回整张图生成法线，避免每栋楼都等待 GPU 同步。
+  const [c, g] = canvas(W, H, true);
   const [e, ge] = canvas(W, H);
   ge.fillStyle = '#000'; ge.fillRect(0, 0, W, H);
   // floor rows in canvas space (y down). Ground floor occupies gfRatio of height at the bottom.
@@ -367,7 +368,13 @@ export function normalFrom(src, strength = 1.5) {
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const xl = x > 0 ? x - 1 : x, xr = x < w - 1 ? x + 1 : x, yu = y > 0 ? y - 1 : y, yd = y < h - 1 ? y + 1 : y;
     const dx = (L[y * w + xr] - L[y * w + xl]) * strength, dy = (L[yd * w + x] - L[yu * w + x]) * strength;
-    const n = 1 / Math.hypot(dx, dy, 1), k = (y * w + x) * 4;
+    const k = (y * w + x) * 4;
+    if (dx === 0 && dy === 0) {
+      o[k] = o[k + 1] = 128; o[k + 2] = o[k + 3] = 255;
+      continue;
+    }
+    // 亮度在 0 到 1 之间，贴图强度有界，可以直接归一化。
+    const n = 1 / Math.sqrt(dx * dx + dy * dy + 1);
     o[k] = (-dx * n * 0.5 + 0.5) * 255; o[k + 1] = (dy * n * 0.5 + 0.5) * 255; o[k + 2] = (n * 0.5 + 0.5) * 255; o[k + 3] = 255;
   }
   g.putImageData(img, 0, 0);

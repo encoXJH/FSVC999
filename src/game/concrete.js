@@ -2,7 +2,7 @@
 // 纯函数：不碰 DOM、时钟或随机数。钱不在这里扣：施工时仍按原来的材料费扣，这里只管"有没有料"。
 import {
   CONCRETE_ORDER_WU, CONCRETE_LEAD_DAYS, CONCRETE_MAX_ORDERS, CONCRETE_RESERVE_WU,
-  CONCRETE_EMERGENCY_WU, CONCRETE_EMERGENCY_COST, CONCRETE_STORAGE_WU,
+  CONCRETE_STORAGE_WU,
 } from './data/config.js';
 
 const EPS = 1e-9;
@@ -52,15 +52,13 @@ export function arriveConcrete(state) {
   return arrived;
 }
 
-// 库存空了又没有在途订单：自动紧急采购，当天进场、量小、另收加急费。
-// 保证没人下单也不会停工，只是多花钱；会下单的人不花这笔钱。返回是否真的采购了。
-export function ensureEmergency(state) {
+// 有浇筑任务才补货。留一批作缓冲，开工前按昨天用量预留运输期、今天和一天余量。
+// 已经在路上的料（含玩家主动加订的）计入备货，每天最多自动下单一次。
+export function restockConcrete(state) {
   const c = concreteState(state);
-  if (c.stock > EPS || c.orders.length > 0) return false;
-  c.stock += CONCRETE_EMERGENCY_WU;
-  c.emergencyCount = (c.emergencyCount || 0) + 1;
-  c.emergencyCost = (c.emergencyCost || 0) + CONCRETE_EMERGENCY_COST;
-  return true;
+  const buffer = Math.max(CONCRETE_ORDER_WU, (c.prevUse || 0) * (CONCRETE_LEAD_DAYS + 2));
+  if (c.stock + inTransit(c) >= buffer - EPS) return;
+  orderConcrete(state);
 }
 
 // 施工消耗：最多用掉 amount，返回实际用掉的量。库存不够时返回的量更少，剩余部分停工。
@@ -74,7 +72,7 @@ export function useConcrete(state, amount) {
   return used;
 }
 
-// 每天开工前调用：记下昨天的用量，今天的清零。界面用两者里较大的那个估算"还能用几天"。
+// 每天开工前调用：记下昨天的用量，今天的清零。补货参考昨天的用量，库存状态按两天中的较大值估算"还能用几天"。
 export function startConcreteDay(state) {
   const c = concreteState(state);
   const used = c.lastUse || 0;
@@ -83,7 +81,7 @@ export function startConcreteDay(state) {
 }
 
 // 给界面和测试看的状态。
-//   daysLeft：按"今天到目前为止"的用量算库存还够几天。托管和机器人的下单条件用它，不改。
+//   daysLeft：按"今天到目前为止"的用量算库存还够几天。
 //   runway：库存条的估算，按"昨天全天"和"今天到目前为止"里较大的那个算——不会因为今天还没怎么用料就高估。
 //   low：库存还够不到两天（runway 为 0 或 1）；usedEver：从开始用到现在有没有用过。
 export function concreteStatus(state) {

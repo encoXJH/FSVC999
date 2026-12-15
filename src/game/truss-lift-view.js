@@ -316,10 +316,10 @@ export function createTrussLiftView(scene, center = { x: 351, z: -133 }) {
 
   return {
     root,
-    // 镜头注视点：略偏西北，让屋顶落在画面中下部，不被左上角的面板挡住
-    center: new THREE.Vector3(center.x - 8, deckY + 1, center.z - 6),
+    // 屋面居中，料场下方留出底栏空间。
+    center: new THREE.Vector3(center.x, deckY + 1, center.z + 2),
     // 镜头机位：屋顶正南侧上方俯视。这样画面里 ↑ 对应规则层的 up（z 变小）。
-    cameraFrom: new THREE.Vector3(center.x - 8, deckY + 76, center.z + 36),
+    cameraFrom: new THREE.Vector3(center.x, deckY + 76, center.z + 44),
     show() { root.visible = true; },
     hide() { root.visible = false; },
     // 按规则层的状态刷新画面

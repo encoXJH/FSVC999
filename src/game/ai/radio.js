@@ -43,7 +43,7 @@ export async function radio(state, playerInput) {
   const activeTask = taskFor(getActiveEvent(state)?.card?.term);
   if (activeTask) return taskReply(activeTask.kind);
 
-  const { actions, clarify } = parseOffline(clean, state);
+  const { actions, clarify, inquiry } = parseOffline(clean, state);
   const lines = [];
   let executed = 0;
   let suggestions = [];
@@ -90,7 +90,7 @@ export async function radio(state, playerInput) {
     text: shown.map((line) => line.text).join('；'),
     lines: shown,
     actions,
-    valid: executed > 0,
+    valid: !!inquiry || executed > 0,
     executed,
     suggestions,
   };

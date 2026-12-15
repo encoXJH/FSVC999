@@ -1,0 +1,384 @@
+/* 机械台只在两场操作中覆盖经营 HUD，右侧留给可旋转的 3D 作业面。 */
+#game-ui.mach-active
+  > :is(
+    #hud-main,
+    #hud-top,
+    #judge-bar,
+    #site-guidance,
+    #site-objectives,
+    #command-badge,
+    .compact-panels,
+    #hud-radio,
+    #radio-peek,
+    #toast-container,
+    #dispatch-reminders,
+    #term-banner
+  ) {
+  display: none !important;
+}
+#game-ui .mach {
+  --cream: #ffdf94;
+  --green: #8deac4;
+  --glass: rgba(9, 28, 35, 0.96);
+  --muted: #b7c8ca;
+  --line: #ffffff29;
+  --rail: clamp(268px, 22vw, 328px);
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 32;
+  color: #fff8e7;
+  font:
+    14px/1.45 'Microsoft YaHei',
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+#game-ui .mach [hidden],
+#game-ui .mach[hidden] {
+  display: none !important;
+}
+.mach * {
+  box-sizing: border-box;
+}
+.mach .mach-rail {
+  position: absolute;
+  top: 50%;
+  left: 18px;
+  transform: translateY(-50%);
+  background: linear-gradient(153deg, #183741f7, #091b23fa 72%);
+  box-shadow: 0 16px 46px #00192247;
+  border: 1px solid #ffffff2b;
+  border-top: 3px solid var(--cream);
+  width: var(--rail);
+  padding: clamp(15px, 1.45vw, 24px);
+  pointer-events: auto;
+  max-height: calc(100vh - 26px);
+  overflow: auto;
+  border-radius: 6px;
+}
+.mach-top,
+.mach-name,
+.mach-monitor,
+.mach-meter,
+.mach-actions,
+.mach-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.mach-top {
+  font-size: 12px;
+  color: var(--cream);
+  letter-spacing: 0.08em;
+}
+.mach-attempt,
+.mach-foot,
+.mach-more,
+.mach-stats,
+.mach-value {
+  color: var(--muted);
+}
+.mach-name {
+  font:
+    600 clamp(20px, 1.6vw, 26px) / 1.5 'Noto Serif SC',
+    SimSun,
+    serif;
+  margin: 10px 0;
+}
+.mach-clock {
+  font:
+    500 22px/1.3 Consolas,
+    monospace;
+  color: var(--cream);
+}
+.mach .urgent,
+.mach .warn {
+  color: #ff9b81;
+}
+.mach-stats {
+  font-size: 13px;
+}
+.mach-meter {
+  margin: 8px 0 14px;
+  gap: 4px;
+}
+.mach-meter i {
+  flex: 1;
+  height: 5px;
+  background: #ffffff25;
+  border-radius: 1px;
+}
+#excavator .mach-meter i:nth-child(3) {
+  margin-right: 7px;
+}
+.mach-meter i.full {
+  background: var(--green);
+}
+.mach-monitor {
+  background: #01131957;
+  border: 1px solid #ffffff12;
+  padding: 5px 8px;
+  justify-content: space-around;
+}
+.mach-scope {
+  width: 100px;
+  height: 100px;
+}
+.mach-readings {
+  min-width: 97px;
+}
+.mach-target {
+  color: var(--cream);
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.mach-value {
+  font-size: 13px;
+  line-height: 1.85;
+}
+.mach-guide {
+  margin: 19px 0 15px;
+}
+.mach-advice {
+  color: var(--cream);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  font-size: 13px;
+}
+.mach-prompt {
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.6;
+  margin: 2px 0;
+}
+.mach-more,
+.mach-foot {
+  font-size: 12px;
+}
+.mach-foot {
+  margin-top: 15px;
+  text-align: center;
+}
+.mach-deck {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+#game-ui .mach button {
+  font: inherit;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  letter-spacing: 0;
+  color: #f7f3e8;
+  background: #ffffff0b;
+  border: 1px solid #ffffff28;
+  padding: 8px 10px;
+  border-radius: 4px;
+  pointer-events: auto;
+  user-select: none;
+  touch-action: none;
+  min-height: 42px;
+  white-space: nowrap;
+}
+#game-ui .mach kbd {
+  border: 1px solid #ffffff40;
+  background: #08191f88;
+  border-radius: 3px;
+  line-height: 23px;
+  width: 24px;
+  color: white;
+  font:
+    600 15px/23px Consolas,
+    monospace;
+  text-align: center;
+}
+#game-ui .mach .hint,
+#game-ui .mach .hands-on-retry,
+#game-ui .mach .hands-on-retry[hidden] + button {
+  background: var(--cream);
+  color: #14262c;
+  border-color: var(--cream);
+  font-weight: bold;
+}
+#game-ui .mach .hint kbd {
+  background: #18343e;
+  color: var(--cream);
+}
+#game-ui .mach button:hover {
+  border-color: var(--cream);
+}
+#game-ui .mach .pressed {
+  background: #8deac4;
+  color: #0e2c32;
+  box-shadow: inset 0 2px 6px #0003;
+}
+.mach-toolbar {
+  position: absolute;
+  right: 18px;
+  top: 16px;
+  background: var(--glass);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  gap: 0;
+  pointer-events: auto;
+}
+#game-ui .mach-toolbar button {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  color: #f5f5ee;
+  padding: 8px 15px;
+  font-size: 13px;
+}
+#game-ui .mach-toolbar button:hover {
+  color: var(--cream);
+  background: #ffffff19;
+}
+.mach-message,
+.mach-tag {
+  position: absolute;
+  color: var(--cream);
+  background: var(--glass);
+  box-shadow: 0 3px 9px #0003;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+  border-radius: 3px;
+}
+.mach-message {
+  bottom: 5%;
+  left: calc(50% + var(--rail) / 2);
+  transform: translateX(-50%);
+  padding: 10px 22px;
+  color: var(--green);
+  font-size: 17px;
+}
+.mach-tag {
+  top: -30px;
+  left: 0;
+  padding: 5px 11px;
+  font-size: 13px;
+}
+.mach-tag:after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  width: 1px;
+  background: currentColor;
+  height: 28px;
+  top: 100%;
+}
+.mach-tag:before {
+  content: '';
+  position: absolute;
+  left: calc(50% - 3px);
+  top: calc(100% + 24px);
+  width: 7px;
+  height: 7px;
+  border-radius: 100%;
+  background: currentColor;
+  box-shadow: 0 0 0 3px #091a2499;
+}
+.mach.aligned :is(.mach-target, .mach-tag) {
+  color: var(--green);
+}
+.mach-actions {
+  margin-top: 15px;
+  flex-wrap: wrap;
+}
+#game-ui .mach-actions button {
+  justify-content: center;
+  flex: auto;
+  margin: 0;
+  font-size: 13px;
+}
+@media (max-height: 680px), (max-width: 1020px) {
+  .mach .mach-rail {
+    padding: 13px;
+    left: 8px;
+  }
+  .mach-guide {
+    margin: 10px 0;
+  }
+  .mach-name {
+    margin: 4px 0;
+  }
+  .mach-scope {
+    width: 76px;
+    height: 76px;
+  }
+  .mach-toolbar {
+    top: 9px;
+    right: 9px;
+  }
+}
+@media (max-height: 540px) {
+  .mach-monitor,
+  .mach-foot {
+    display: none;
+  }
+  .mach-deck {
+    gap: 3px;
+  }
+  .mach-meter {
+    margin: 4px 0;
+  }
+}
+@media (max-width: 680px) and (orientation: portrait) {
+  #game-ui .mach {
+    --rail: 0px;
+  }
+  .mach .mach-rail {
+    top: auto;
+    bottom: 0;
+    width: 100%;
+    transform: none;
+    left: 0;
+    padding: 12px 15px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px 12px;
+  }
+  .mach-monitor,
+  .mach-top,
+  .mach-foot {
+    display: none;
+  }
+  .mach-name,
+  .mach-guide {
+    margin: 0;
+    grid-column: 1;
+  }
+  .mach-deck {
+    grid-column: 2;
+    grid-row: 1/5;
+    align-content: center;
+    gap: 4px;
+  }
+  #game-ui .mach .mach-key {
+    font-size: 12px;
+    padding: 4px;
+    justify-content: center;
+  }
+  #game-ui .mach kbd {
+    display: none;
+  }
+  .mach-prompt {
+    font-size: 17px;
+  }
+  .mach-name,
+  .mach-clock {
+    font-size: 16px;
+  }
+  .mach-stats {
+    font-size: 11px;
+  }
+  .mach-meter {
+    margin: 0;
+  }
+  .mach-message {
+    bottom: 215px;
+  }
+}

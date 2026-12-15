@@ -1,4 +1,6 @@
 // src/game/ai/advisor.js — 局势分析（05 §5）
+import { SEMESTER_DAY } from '../data/config.js';
+import { stormPlan } from '../site-machinery.js';
 import { ADVISOR_CREW, ADVISOR_FORMAT, SITE_GUIDANCE } from '../data/text.js';
 import { ACCEPTANCE_TEXT } from '../data/acceptance-text.js';
 import { PROGRESS_WITHHOLD_BELOW } from '../data/config.js';
@@ -50,12 +52,16 @@ function detectBottlenecks(state) {
   const dormProgress = ['P06', 'P07', 'P14'].reduce((a, id) => a + packageProgress(state, id), 0) / 3;
   const canteenProgress = packageProgress(state, 'P09');
   const avgProgress = (dormProgress + canteenProgress) / 2;
-  const daysToSchool = 916 - state.day;
-  if (daysToSchool > 0 && daysToSchool <= 200 && avgProgress < 0.7) {
+  const daysToSchool = SEMESTER_DAY - state.day;
+  const targets = ['P06','P07','P14','P09'].filter(id => {
+    const p = state.packages[id];
+    return !p.doneDay && p.priority !== 'paused' && p.priority !== 'high';
+  });
+  if (daysToSchool > 0 && daysToSchool <= 200 && avgProgress < 0.7 && targets.length) {
     results.push({
       desc: `离开学还有 ${daysToSchool} 天，宿舍和食堂才完成 ${Math.round(avgProgress * 100)}%`,
-      advice: '把宿舍和食堂提到优先',
-      actions: [{ op: 'set_priority', pkg: 'P06', level: 'high' }, { op: 'set_priority', pkg: 'P09', level: 'high' }],
+      advice: '把' + targets.map(id => PACKAGES[id].name).join('、') + '提到优先',
+      actions: targets.map(pkg => ({ op: 'set_priority', pkg, level: 'high' })),
     });
   }
 
@@ -63,14 +69,14 @@ function detectBottlenecks(state) {
   if (state.cash < 1000) {
     results.push({
       desc: `账上只剩 ${Math.round(state.cash)} 万`,
-      advice: '撤掉闲着的队伍，把加班停一停',
-      actions: [{ op: 'set_policy', key: 'shift', value: 'normal' }],
+      advice: state.policies.shift === 'normal' ? '先核对闲置设备和队伍的日开销' : '先恢复正常作息，压低加班费',
+      actions: state.policies.shift === 'normal' ? [] : [{ op: 'set_policy', key: 'shift', value: 'normal' }],
     });
   }
 
   // 规则 3：处于主体或网架阶段、此刻能施工的包缺塔吊（和待办列表、闲话同一口径）
   const assignments = allocate(state);
-  for (const [id, p] of Object.entries(state.packages)) {
+  for (const [id, p] of stormPlan(state).restricted ? [] : Object.entries(state.packages)) {
     const phase = PACKAGES[id].phases[p.phaseIdx];
     if (p.doneDay || !['ST', 'TR'].includes(phase) || !canWork(state, id)) continue;   // 暂停中、等验收的楼不分塔吊，不算缺
     const need = PACKAGES[id].craneNeed || 0;

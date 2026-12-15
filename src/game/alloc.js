@@ -1,5 +1,6 @@
 // src/game/alloc.js — 队伍和塔吊分配器
 // 02-TECH §4 第 5 步：列出可施工阶段 → 按优先级排序 → 先满足 locks → 轮询分配 → 塔吊按需分
+import { stormPlan } from './site-machinery.js';
 import { PACKAGES, PHASES } from './data/packages.js';
 
 const PRIORITY_ORDER = { high: 0, normal: 1, low: 2, paused: 3 };
@@ -58,7 +59,8 @@ export function allocate(state) {
     structure: state.crews.structure.n,
     finish: state.crews.finish.n,
   };
-  let cranesLeft = state.cranes.n;
+  const plan = stormPlan(state);
+  let cranesLeft = plan.all || plan.stopped ? 0 : Math.max(0, state.cranes.n - plan.secured.length);
 
   // 可施工的包，按"优先级档 → 包编号"排序
   const workable = Object.keys(PACKAGES)

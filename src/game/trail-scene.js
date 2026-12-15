@@ -17,7 +17,7 @@ export function trailSceneStatus(state) {
     ...(spot.buriedTitle && state.flags.well === 'buried' ? { title: spot.buriedTitle, hint: spot.buriedHint } : {}),
     available: !!hasClue(state, spot.clue), observed: Number.isFinite(site?.observed?.[spot.id]),
   }));
-  return { spots, complete: !!site?.completeDay, canResolve: hasClue(state, 'X5') && spots.every((spot) => spot.observed) };
+  return { spots, well: state.flags.well, plaque: !!state.flags._wellFollowup && state.flags.well !== 'buried', complete: !!site?.completeDay, canResolve: hasClue(state, 'X5') && spots.every((spot) => spot.observed) };
 }
 
 export function observeTrailSpot(state, id) {

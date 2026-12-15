@@ -2,7 +2,7 @@
 // 纯函数：不碰 DOM、时钟或随机数。本机排行榜的读写在 save.js；这里只算分和换算名次。
 import { JUDGE_CHAPTER, JUDGE_TEXT } from './data/judge-chapter.js';
 import { PACKAGES } from './data/packages.js';
-import { packageWu } from './effects.js';
+import { TERM_EVENTS } from './term-cards.js';
 
 // 本章目标：P02–P14 的基础（FD）全部完成，即里程碑 M1 的条件。
 // 进度按"基础阶段已完成的工作量 / 基础阶段总工作量"算，这样未开工的楼不会虚增分母。
@@ -34,33 +34,43 @@ export function chapterProfit(state) {
   return state.contract > 0 ? (income - spent) / state.contract : 0;
 }
 
-// 三项各自 1–3 分，平均后四舍五入成 1–3 星。返回明细供结算页显示。
+// 先按实际产出解锁分数。场平也有贡献，空转不能靠预付款上榜。
+const clamp = (n) => Math.max(0, Math.min(1, n));
+const scheduled = Object.values(TERM_EVENTS).filter((e) => e.trigger.day < JUDGE_CHAPTER.endDay).length;
 export function judgeScore(state) {
   const C = JUDGE_CHAPTER;
   const work = chapterWork(state);
   const safety = state.metrics.safety;
   const profit = chapterProfit(state);
+  const correct = state.terms?.correct || 0;
+  const ratio = clamp(correct / scheduled);
   const parts = {
     work: { value: work.ratio, score: band(work.ratio, C.work.good, C.work.fair) },
     safety: { value: safety, score: band(safety, C.safety.good, C.safety.fair) },
-    cost: { value: profit, score: band(profit, C.cost.good, C.cost.fair) },   // 利润率越高越好
+    cost: { value: profit, score: band(profit, C.cost.good, C.cost.fair) },
+    terms: { value: correct, scheduled, score: band(ratio, 0.8, 0.5) },
   };
-  const mean = (parts.work.score + parts.safety.score + parts.cost.score) / 3;
-  let stars = Math.max(1, Math.min(C.stars, Math.round(mean)));
-  // 进度拖底：工地没干出活（进度不到 2 分线）时，安全和账本再好也只算 1 星。
-  // 否则几乎没施工的玩法靠"没出事、没花钱"就能拿 2 星。
-  if (parts.work.score < 2) stars = 1;
-  // 总分 0–1000，连续：每项在"3 星线 × 1.3"处拿满分，给排行榜留出区分度（星级只有 1–3，太粗）
-  const HEADROOM = 1.3;
-  const reach = (value, good) => Math.max(0, Math.min(1, value / (good * HEADROOM)));
-  const total = Math.round(400 * reach(work.ratio, C.work.good) + 200 * reach(safety, C.safety.good) + 400 * reach(profit, C.cost.good));
-  return { parts, mean, stars, total, day: state.day, work };
+  const site = state.packages.P01;
+  const prepared = site.doneDay ? 1 : clamp(site.prog / PACKAGES.P01.wu.SITE);
+  const fraction = clamp(0.16 * prepared + (0.84 * work.ratio) / C.work.fair);
+  const weights = {
+    work: 400 * clamp(work.ratio / C.work.full),
+    safety: 200 * clamp(safety / 90),
+    cost: 200 * clamp(profit / C.cost.good),
+    terms: 200 * ratio,
+  };
+  for (const [id, base] of Object.entries(weights)) parts[id].points = Math.round(base * fraction);
+  const total = Object.values(parts).reduce((s, p) => s + p.points, 0);
+  const qualified = work.ratio >= C.work.fair && state.phase !== 'failed';
+  const stars = !qualified || total < C.twoStarPoints ? 1 : total >= C.threeStarPoints && safety >= C.safety.fair ? 3 : 2;
+  return { parts, stars, total, day: state.day, work, fraction, failed: state.phase === 'failed' };
 }
 
-// 结算页的评语：每项按得分档给一句话。
 export function judgeNotes(score) {
   const level = (s) => (s === 3 ? 'good' : s === 2 ? 'fair' : 'poor');
-  return Object.fromEntries(Object.keys(score.parts).map((key) => [key, JUDGE_TEXT.notes[key][level(score.parts[key].score)]]));
+  return Object.fromEntries(
+    Object.keys(score.parts).map((key) => [key, JUDGE_TEXT.notes[key][level(score.parts[key].score)]])
+  );
 }
 
 // 本章是否结束：到第 endDay，或对局已经结束（失败）。

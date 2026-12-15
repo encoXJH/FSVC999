@@ -2,6 +2,7 @@
 // 纯函数：不碰 DOM、Three.js、时钟或随机数。
 // 场景层把"此刻有哪些东西要处理"列出来（塔吊、工棚、撤人集合点），这里只管谁处理过了、
 // 完成度是多少、换算成哪一档防台。结算仍走原有的三档旗标（full / partial / none），过境损失规则不变。
+import { TYPHOON_PREP_TEXT as T } from './data/typhoon-prep-text.js';
 import { TYPHOON_PREP_FULL, TYPHOON_PREP_PARTIAL, TYPHOON_PREP_WEIGHTS } from './data/config.js';
 
 // 开始一次抢险：targets 是 [{ id, kind }]，id 由场景层给（塔吊序号、工棚序号、集合点固定一个）。
@@ -52,6 +53,15 @@ export function prepLevel(session) {
   if (ratio >= TYPHOON_PREP_FULL) return 'full';
   if (ratio >= TYPHOON_PREP_PARTIAL) return 'partial';
   return 'none';
+}
+
+// 档位按类别加权，不能用它推断具体哪台塔吊已经处理。
+export function prepSummary(session) {
+  const level = prepLevel(session);
+  const { perKind } = prepProgress(session);
+  const counts = Object.entries(perKind)
+    .map(([kind, stat]) => T.kinds[kind] + ' ' + stat.done + '/' + stat.total);
+  return counts.join(' · ') + '。' + T.result[level];
 }
 
 // 把抢险结果写成原来的防台旗标和费用，让过境结算完全不用改。

@@ -5,7 +5,7 @@ import { weatherFor, forecast, typhoonWarn } from './weather.js';
 import { PACKAGES, PHASES, ACCEPT_WAIT } from './data/packages.js';
 import { phaseWu } from './effects.js';
 import { WEATHER } from './data/climate.js';
-import { WORK_SCALE, MORALE_BASE, MORALE_RANGE, SHIFT_MULT, EXCELLENT_MULT, DISPATCH_IDLE, DISPATCH_IDLE_CRANE, POUR_RAIN_QUALITY, CONCRETE_EMERGENCY_COST, MORALE_PULL, MORALE_ANCHOR, SAFETY_PULL, QUALITY_BASE, QUALITY_NOISE, ACC_BASE, ACC_CREW_DIV, ACC_SAFETY_DIV, ACC_SAFETY_MID, SEVERE_RATE, MAJOR_RATE, MAJOR_UNSAFE_RATE, MAJOR_UNSAFE_BELOW, MAJOR_SAFE_MIN, FAIL_MAJOR, ZHOU_BONUS, ZHOU_PENALTY, ACC_LIGHT, ACC_SEVERE, ACC_MAJOR, PRICE, KEY_DAYS, HARD_CAP } from './data/config.js';
+import { WORK_SCALE, MORALE_BASE, MORALE_RANGE, SHIFT_MULT, EXCELLENT_MULT, DISPATCH_IDLE, DISPATCH_IDLE_CRANE, POUR_RAIN_QUALITY, MORALE_PULL, MORALE_ANCHOR, SAFETY_PULL, QUALITY_BASE, QUALITY_NOISE, ACC_BASE, ACC_CREW_DIV, ACC_SAFETY_DIV, ACC_SAFETY_MID, SEVERE_RATE, MAJOR_RATE, MAJOR_UNSAFE_RATE, MAJOR_UNSAFE_BELOW, MAJOR_SAFE_MIN, FAIL_MAJOR, ZHOU_BONUS, ZHOU_PENALTY, ACC_LIGHT, ACC_SEVERE, ACC_MAJOR, PRICE, KEY_DAYS, HARD_CAP } from './data/config.js';
 import { allocate, canWork, craneCoeff, phaseTrades } from './alloc.js';
 import { dailyCost, applyDailyCost, materialCost, progressPayment, checkCashFail } from './economy.js';
 import { checkM1, checkM2, checkM3, checkM4, applyLateTrust } from './milestones.js';
@@ -16,7 +16,7 @@ import { EVENTS } from './data/events.js';
 // 事件系统（T09）和导演（T11 替换桩函数）
 import { check as eventsCheckImpl, fireAccidentEvent, enqueue as enqueueEvent } from './events.js';
 import { acceptanceTick } from './acceptance.js';
-import { needsConcrete, useConcrete, arriveConcrete, ensureEmergency, startConcreteDay } from './concrete.js';
+import { needsConcrete, useConcrete, arriveConcrete, restockConcrete, startConcreteDay } from './concrete.js';
 import { materialsCutOff, financeState } from './finance.js';
 
 // 要材料的施工阶段：供应商停供时这些阶段干不动
@@ -53,7 +53,7 @@ function gatherMods(state) {
   const safetyTargets = { basic: 50, standard: 70, high: 88 };
   mods.safetyTarget = (safetyTargets[state.policies.safety] || 70) + shiftSafety;
   if (state.policies.quality === 'excellent') mods.qualityDelta += 10;
-  if (state.policies.rain === 'continue' && WEATHER[state.weather.today.type]?.env.rain > 0) {
+  if (state.weather.today.type !== 'typhoon' && state.policies.rain === 'continue' && WEATHER[state.weather.today.type]?.env.rain > 0) {
     mods.qualityDelta -= 10; mods.safetyTarget -= 15;
   }
   if (state.policies.meals === 'extra') mods.moraleDrift += 0.06;
@@ -130,7 +130,7 @@ function produce(state, assignments, mods, rng) {
     const group = phaseDef.id === 'FA' ? 'FINISH' : (phaseDef.id === 'FD' || phaseDef.id === 'ST' || phaseDef.id === 'TR') ? 'STRUCT' : 'EARTH';
     let w = weather.W[group] ?? 1;
     if (state.weather.today.type === 'heat' && mods.heatBreak) w = weather.heatCoeff;
-    if (state.policies.rain === 'continue' && weather.env.rain > 0) w = Math.min(0.9, w + 0.25);
+    if (state.weather.today.type !== 'typhoon' && state.policies.rain === 'continue' && weather.env.rain > 0) w = Math.min(0.9, w + 0.25);
     prod *= w;
     // 士气系数
     prod *= MORALE_BASE + MORALE_RANGE * state.metrics.morale / 100;
@@ -379,7 +379,7 @@ export function stepDay(state) {
   const warn = typhoonWarn(state.seed, state.day, state.weatherOverride);
   if (warn) outputs.push(warn);
 
-  // 2. 队伍和塔吊到达；混凝土订单到期进场，并清零昨天的用量（界面用它算"还能用几天"）
+  // 2. 队伍和塔吊到达；混凝土订单到期进场，并清零昨天的用量
   arrivals(state);
   startConcreteDay(state);
   const concreteArrived = arriveConcrete(state);
@@ -405,15 +405,12 @@ export function stepDay(state) {
   // 5. 分配
   const assignments = allocate(state);
 
-  // 6. 生产
-  outputs.push(...produce(state, assignments, mods, rng));
-  // 库存用完又没有在途订单：自动紧急采购（到货更慢、量更少）。保证没人下单也不会永久停工。
-  if (ensureEmergency(state)) {
-    // 加急费走事件支出，和其他应急费用同一类
-    state.cash -= CONCRETE_EMERGENCY_COST;
-    state.spent.event += CONCRETE_EMERGENCY_COST;
-    outputs.push({ type: 'concreteEmergency', cost: CONCRETE_EMERGENCY_COST });
+  // 6. 按当天实际派工统一备料，手动和托管共用，供应商停供时不下单。
+  if (!materialsCutOff(state) && Object.entries(assignments).some(([id, crew]) =>
+    crew.structure > 0 && needsConcrete(PACKAGES[id].phases[state.packages[id].phaseIdx]))) {
+    restockConcrete(state);
   }
+  outputs.push(...produce(state, assignments, mods, rng));
 
   // 7. 天气灾害与事故；节气后果以实际生产的工作面为准
   const termOutputs = termConsequenceTick(state, rng, assignments);

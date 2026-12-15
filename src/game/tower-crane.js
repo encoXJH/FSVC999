@@ -63,6 +63,7 @@ export function startTowerCrane(wind = 0.3) {
     pickedFrom: null,           // 吊起时钢梁在料场的位置（画面层用来把钢梁平滑地收到吊钩正下方）
     used: [],                   // 已经离开料场的钢梁（吊着的、已放稳的）
     placed: [],                 // 已放稳的落点序号
+    brakeX: 0, brakeZ: 0,
     bumps: 0,                   // 碰撞次数
     elapsed: 0,
     wind: clamp(wind, 0, 1),
@@ -102,10 +103,13 @@ function floorAt(session, x, z) {
 // 下一个要去的料位（空钩时）或落点（吊着钢梁时）
 export function craneTarget(session) {
   if (session.carrying >= 0) {
-    const i = CRANE_SLOT_X.findIndex((_, k) => !session.placed.includes(k));
+    const under = slotUnder(session, session);
+    const i = under >= 0 ? under : CRANE_SLOT_X.findIndex((_, k) => !session.placed.includes(k));
     return { kind: 'slot', index: i, x: CRANE_SLOT_X[i], z: 0 };
   }
-  const j = LANE_X.findIndex((_, k) => !session.used.includes(k));
+  const under = laneUnder(session);
+  const j = under >= 0 && Math.abs(session.z - CRANE_YARD_Z) <= CRANE_PICK_Z
+    ? under : LANE_X.findIndex((_, k) => !session.used.includes(k));
   return { kind: 'lane', index: j, x: LANE_X[j], z: CRANE_YARD_Z };
 }
 
@@ -167,10 +171,19 @@ export function stepTowerCrane(session, keys, dt) {
     const toward = Math.max(0, (wx * tx + wz * tz) / (len * dist));
     pace = 1 - (1 - CRANE_APPROACH_MIN) * (1 - dist / CRANE_APPROACH_RADIUS) * toward;
   }
+  // 每轴独立制动，斜向移动时一轴先到位也能沿另一轴继续走。
+  if (Math.sign(wx) !== session.brakeX) session.brakeX = 0;
+  if (Math.sign(wz) !== session.brakeZ) session.brakeZ = 0;
+  if (session.brakeX) wx = 0;
+  if (session.brakeZ) wz = 0;
   const maxDv = CRANE_HOOK_ACCEL * dt;
   session.vx += clamp(wx * CRANE_HOOK_SPEED * pace - session.vx, -maxDv, maxDv);
   session.vz += clamp(wz * CRANE_HOOK_SPEED * pace - session.vz, -maxDv, maxDv);
   let nx = session.x + session.vx * dt, nz = session.z + session.vz * dt;
+  const stopX = tx * wx > 0 && (nx - target.x) * wx >= -1e-6;
+  const stopZ = tz * wz > 0 && (nz - target.z) * wz >= -1e-6;
+  if (stopX) nx = target.x;
+  if (stopZ) nz = target.z;
   // 作业范围：平台的范围、大臂够得着的距离、回转角
   nx = clamp(nx, AREA.x0, AREA.x1); nz = clamp(nz, AREA.z0, AREA.z1);
   const r = clamp(Math.hypot(nx, nz), CRANE_TROLLEY_MIN, CRANE_JIB);
@@ -198,6 +211,8 @@ export function stepTowerCrane(session, keys, dt) {
   }
   // 速度取实际位移：被挡住或沿着滑时，速度自然只剩没被挡住的那一部分
   session.vx = (nx - prevX) / dt; session.vz = (nz - prevZ) / dt;
+  if (stopX && Math.abs(nx - target.x) < EPS) { session.vx = 0; session.brakeX = Math.sign(wx); }
+  if (stopZ && Math.abs(nz - target.z) < EPS) { session.vz = 0; session.brakeZ = Math.sign(wz); }
   session.x = nx; session.z = nz;
   session.angle = Math.atan2(nz, nx); session.r = Math.hypot(nx, nz);
   session.h = clamp(h0 + axis(keys, 'hoistUp', 'hoistDown') * CRANE_HOIST_SPEED * dt, 0, CRANE_HEIGHT);
@@ -209,8 +224,8 @@ export function stepTowerCrane(session, keys, dt) {
     // 冲量 = 这一步吊钩速度的变化量 × 增益（不乘 dt：速度的变化量本身就是"这一步变了多少"）。
     const s = session.sway;
     const gain = CRANE_SWAY_GAIN * (1 + CRANE_WIND_GAIN * session.wind);
-    s.vx += (session.vx - prevVx) * gain;
-    s.vz += (session.vz - prevVz) * gain;
+    s.vx -= (session.vx - prevVx) * gain;
+    s.vz -= (session.vz - prevVz) * gain;
     s.vx += (-s.x * CRANE_SWAY - s.vx * CRANE_SWAY * 0.9) * dt;
     s.vz += (-s.z * CRANE_SWAY - s.vz * CRANE_SWAY * 0.9) * dt;
     // 越接近支撑面摆动越小：摆幅收到"离支撑面的高度"以内，搁稳时钢梁正好在吊钩正下方，不会插进旁边的梁里
@@ -317,7 +332,7 @@ export function craneViewAxes(view) {
     return { sideX: 1, sideZ: 0, depthX: 0, depthZ: -1 };   // 镜头正俯视时退回默认方向
   }
   const depth = Math.abs(f.z) >= Math.abs(f.x) ? { x: 0, z: Math.sign(f.z) } : { x: Math.sign(f.x), z: 0 };
-  const side = Math.abs(r.x) >= Math.abs(r.z) ? { x: Math.sign(r.x), z: 0 } : { x: 0, z: Math.sign(r.z) };
+  const side = depth.z !== 0 ? { x: Math.sign(r.x), z: 0 } : { x: 0, z: Math.sign(r.z) };
   return { sideX: side.x, sideZ: side.z, depthX: depth.x, depthZ: depth.z };
 }
 

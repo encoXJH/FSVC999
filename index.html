@@ -2,11 +2,14 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="connect-src 'self'">
 <title>一座校园的诞生 · 福州软件职业技术学院</title>
 <!-- 项目内“999”图标，不使用校徽或外部标志 -->
 <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
 <link rel="stylesheet" href="/src/game/ui/game.css">
+<link rel="stylesheet" href="/src/game/ui/edition.css">
+<link rel="stylesheet" href="/src/game/ui/machine.css">
 <style>
   html,body{margin:0;padding:0;background:#000;overflow:hidden;width:100%;height:100%}
   canvas{display:block}
@@ -44,7 +47,7 @@
   #slogan{position:absolute;right:150px;top:300px;writing-mode:vertical-rl;font-size:40px;letter-spacing:16px;text-shadow:0 2px 20px rgba(0,0,0,.6)}
   /* 加载进度：背景是模型默认视角的实景截图（assets/loading-poster.jpg），刷新后立刻有画面；
      下面悬浮一条进度提示，加载完成后整层淡出，露出真实的 3D 画面 */
-  #loading{position:fixed;inset:0;z-index:10;background:#0b0f14 url(/assets/loading-poster.jpg) center/cover no-repeat;color:#fff;font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;transition:opacity .7s}
+  #loading{position:fixed;inset:0;z-index:10;background:#0b0f14 url(/assets/game/img/campus-evening.jpg) center/cover no-repeat;color:#fff;font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;transition:opacity .7s}
   #loading.done{opacity:0;pointer-events:none}
   /* 主校园先显示之后，加载层退成右下角的小提示，不再遮挡画面，也不拦截鼠标 */
   #loading.lite{background:none;pointer-events:none}

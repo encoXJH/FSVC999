@@ -5,9 +5,9 @@ export const TIMELAPSE_TEXT = Object.freeze({
   subtitle: '第 {day} 天',
   // 回放时的事件字幕
   marks: Object.freeze({
-    typhoon: '台风过境，塔吊降臂',
+    typhoon: '台风过境，全场停工',
     topping: '主体封顶',
-    semester: '新生入学',
+    semester: '开学交付达标',
     done: '竣工',
   }),
   replay: '再看一遍',

@@ -1,4 +1,5 @@
 // src/game/ui/packages.js — 左栏：工程包列表
+import { stormPlan } from '../site-machinery.js';
 import { PACKAGES, PHASES } from '../data/packages.js';
 import { packageWu, phaseWu } from '../effects.js';
 import { canWork } from '../alloc.js';
@@ -48,6 +49,7 @@ export function createPackagesPanel(root, state, onSelect, onPriority) {
 
   // assignments 是分配器的结果（每包实际分到的塔吊数）；不传就不显示塔吊警告。
   function update(assignments) {
+    const restricted = stormPlan(state).restricted;
     for (const [id, def] of Object.entries(PACKAGES)) {
       const pkg = state.packages[id];
       const item = items.get(id);
@@ -67,7 +69,7 @@ export function createPackagesPanel(root, state, onSelect, onPriority) {
       // 塔吊不够的包亮红灯：看分配器实际分到几台。暂停中、等验收的楼不分塔吊，不亮（和待办列表同一口径）
       const needCrane = !!PHASES[phase]?.crane && def.craneNeed > 0 && !pkg.doneDay && canWork(state, id);
       const got = assignments?.[id]?.cranes || 0;
-      const craneShort = !!assignments && needCrane && got < def.craneNeed;
+      const craneShort = !restricted && !!assignments && needCrane && got < def.craneNeed;
       if (item.lastShort !== craneShort) { item.lastShort = craneShort; item.craneWarn.style.display = craneShort ? 'inline' : 'none'; }
     }
   }

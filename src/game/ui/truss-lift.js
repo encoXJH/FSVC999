@@ -20,7 +20,14 @@ export function createTrussLiftPanel(root, { onFinish, onRetry } = {}) {
   panel.id = 'truss-lift';
   panel.hidden = true;
   const title = el('div', 'truss-lift-title', T.title);
-  const brief = el('div', 'truss-lift-brief', T.brief);
+  const fold = el('button', 'truss-fold');
+  fold.type = 'button';
+  function compact(value) {
+    panel.classList.toggle('compact', value);
+    fold.textContent = value ? '展开' : '收起';
+    fold.setAttribute('aria-expanded', String(!value));
+  }
+  fold.addEventListener('click', () => compact(!panel.classList.contains('compact')));
   // 机会次数：标题右边一直标注"第几次、共几次"；最后一次机会时标红提醒
   const attempt = el('span', 'truss-lift-attempt');
   title.appendChild(attempt);
@@ -43,9 +50,6 @@ export function createTrussLiftPanel(root, { onFinish, onRetry } = {}) {
   const keys = el('div', 'truss-lift-keys', T.keys);
   const result = el('div', 'truss-lift-result');
   result.hidden = true;
-  // 重来时说明上一次差在哪（时间没到 / 碰了几次），放在步骤那一行的位置
-  const retryWhy = el('div', 'truss-lift-step truss-lift-retry-why');
-  retryWhy.hidden = true;
   const next = el('button', 'truss-lift-next', T.next);
   next.type = 'button';
   next.hidden = true;
@@ -55,7 +59,7 @@ export function createTrussLiftPanel(root, { onFinish, onRetry } = {}) {
   retry.hidden = true;
   const actions = el('div', 'truss-lift-actions');
   actions.append(retry, next);
-  panel.append(title, brief, retryWhy, step, aim, readout, time, stats, keys, result, actions);
+  panel.append(title, step, aim, readout, time, stats, keys, result, actions, fold);
   root.appendChild(panel);
 
   let session = null;
@@ -66,6 +70,7 @@ export function createTrussLiftPanel(root, { onFinish, onRetry } = {}) {
 
   function hide() {
     panel.hidden = true;
+    root.classList.remove('truss-active');
     session = null;
   }
 
@@ -113,14 +118,11 @@ export function createTrussLiftPanel(root, { onFinish, onRetry } = {}) {
       result.hidden = true;
       next.hidden = true;
       retry.hidden = true;
-      // 重来时说明上一次差在哪；第一次开始时提醒有几次机会
-      if (last) {
-        retryWhy.textContent = fill(T.retryWhy[last.result] || '', { placed: last.placed, total: last.total, bumps: last.bumps });
-        retryWhy.hidden = !retryWhy.textContent;
-      } else {
-        retryWhy.textContent = fill(T.retryHint, { total: TRUSS_ATTEMPTS });
-        retryWhy.hidden = false;
-      }
+      root.classList.add('truss-active');
+      panel.classList.remove('settled');
+      compact(false);
+      fold.hidden = false;
+      attempt.title = last ? fill(T.retryWhy[last.result] || '',last) : fill(T.retryHint, { total: TRUSS_ATTEMPTS });
       renderStats();
     },
     // 每帧调用：刷新倒计时、进度、当前步骤和读数。view 是镜头的水平朝向 { fx, fz, rx, rz }
@@ -134,7 +136,9 @@ export function createTrussLiftPanel(root, { onFinish, onRetry } = {}) {
       renderStats();
       step.textContent = '';
       step.hidden = true;
-      retryWhy.hidden = true;
+      compact(false);
+      fold.hidden = true;
+      panel.classList.add('settled');
       result.textContent = T.result[key] || '';
       result.dataset.key = key;
       result.hidden = false;

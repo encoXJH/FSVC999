@@ -125,3 +125,9 @@ export function idleNotices(state, assignments = allocate(state)) {
   }
   return found.sort((a, b) => b.cost - a.cost);
 }
+
+export function idleStillCurrent(state, notice) {
+  const crew = crewOf(state, notice.trade);
+  if (state.phase !== 'play' || !crew?.n || crew.n !== notice.have || notice.extra < 1) return false;
+  return crew.n - idleFaces(state,notice.trade) === notice.extra;
+}

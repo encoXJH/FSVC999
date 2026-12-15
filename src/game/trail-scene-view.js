@@ -20,6 +20,28 @@ export function createTrailSceneView(scene, camera, canvas) {
   const water = new THREE.MeshBasicMaterial({ color: 0x43879a });
   const gold = new THREE.MeshBasicMaterial({ color: 0xf3c873, side: THREE.DoubleSide });
   const markers = new Map();
+  // 石块展台由寻迹解锁，井栏随古井事件本身出现。
+  const well = new THREE.Group();
+  well.name = 'site-well';
+  const rim = new THREE.MeshStandardMaterial({ color: 0xc6c4b4, roughness: 0.92 });
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.63, 1.63, 0.12, 16), groove);
+  shaft.position.y = 0.25;
+  well.add(shaft);
+  const pool = new THREE.Mesh(new THREE.CircleGeometry(1.57, 16), water);
+  pool.rotation.x = -Math.PI / 2;
+  pool.position.y = 0.38;
+  well.add(pool);
+  for (let row = 0; row < 3; row++) {
+    for (let i = 0; i < 16; i++) {
+      const angle = (i + (row % 2) * 0.5) * Math.PI / 8;
+      const r = row === 2 ? 1.93 : 1.87;
+      const block = piece(well, row === 2 ? rim : stone, [0.72, 0.48, row === 2 ? 0.8 : 0.62],
+        [Math.sin(angle) * r, 0.25 + row * 0.5, Math.cos(angle) * r]);
+      block.rotation.y = angle;
+    }
+  }
+  well.visible = false;
+  group.add(well);
   const plaque = new THREE.Group();
   plaque.name = 'trail-plaque';
   piece(plaque, wood, [0.4, 3, 0.4], [0, 1.5, 0]);
@@ -68,8 +90,11 @@ export function createTrailSceneView(scene, camera, canvas) {
         point.position.set(ux(spot.x), 0.28, uz(spot.z));
       }
       const sampled = markers.get('stone').point.position;
+      well.position.set(sampled.x - 5.6, sampled.y, sampled.z);
+      well.visible = status.well === 'protected' || status.well === 'moved';
+      pool.visible = status.well === 'protected';
       plaque.position.set(sampled.x + 6, 0.26, sampled.z);
-      plaque.visible = status.complete;
+      plaque.visible = status.complete || status.plaque;
     },
     setVisible(visible) { group.visible = visible; },
     pointOf,

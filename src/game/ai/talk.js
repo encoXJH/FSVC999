@@ -1,8 +1,10 @@
 // src/game/ai/talk.js — 工友聊天（05 §4；离线 04 §8.2）
 // 喊工友的名字，他只说和这一局有关的事：还没说过的要紧记忆 → 眼下工地上的事 → 故事走到哪一步了。
 // 不用随机数：同一局、同一时刻问同一个人，答案相同。
+import { replies, variation } from '../data/voices.js';
 import { TALK_TEMPLATES, TALK_LINES, TALK_AFFINITY, TALK_AFF_CAP } from '../data/text.js';
 import { changeAffinity } from '../npc.js';
+import { stormPlan, siteShutdown } from '../site-machinery.js';
 import { relevantMemories } from '../memory.js';
 import { PACKAGES } from '../data/packages.js';
 import {
@@ -30,6 +32,18 @@ export async function talkToNpc(state, npc) {
 
 function replyFor(state, npc) {
   const n = state.npcs[npc];
+  const plan = stormPlan(state);
+  if (npc === 'chen' && plan.restricted) {
+    if (!state.cranes.n) return TALK_TEMPLATES.stormEmpty;
+    if (plan.stopped || plan.all) return TALK_TEMPLATES.stormStopped.replace('{n}', state.cranes.n);
+    return TALK_TEMPLATES.stormPartial.replace('{n}', Math.min(plan.secured.length, state.cranes.n));
+  }
+  if (siteShutdown(state) && Object.values(state.packages).some(p => !p.doneDay)) {
+    if (npc === 'li' || npc === 'chen') return TALK_TEMPLATES.paused;
+  }
+  if (npc === 'chen' && state.flags.R04_choice === 'A' && state.events.fired.R04 + 5 > state.day && state.cranes.n) {
+    return TALK_TEMPLATES.repair;
+  }
   const told = n.told ||= [];
   // 要紧的记忆只说一次：说过的那条不再重复，同一条记忆不会每次聊天都冒出来
   const fresh = relevantMemories(state, npc, 30).find((m) => m.w >= STRONG && !told.includes(memoryKey(m)));
@@ -43,7 +57,8 @@ function replyFor(state, npc) {
   const said = n.said ||= [];
   const line = TALK_LINES[npc].find((item) => when(state, item.when, ctx) && !(item.once && said.includes(item.when)));
   if (line.once) said.push(line.when);
-  return line.text.replace(/\{(\w+)\}/g, (_, key) => ctx[key] ?? '');
+  const text=variation(n,line.when,line.text,replies[npc]?.[line.when]);
+  return text.replace(/\{(\w+)\}/g, (_, key) => ctx[key] ?? '');
 }
 
 // 聊天里用到的数字：都取此刻的值（口径在 site-status.js）
@@ -53,6 +68,7 @@ function context(state) {
   const critical = criticalPackage(state);
   return {
     day: state.day,
+    cranes: state.cranes.n,
     pct: totalProgress(state),
     topped: toppedCount(state),
     facade: facadeCount(state),
@@ -78,7 +94,7 @@ function when(state, name, ctx) {
     case 'always': return true;
     case 'all_done': return Object.keys(PACKAGES).every((id) => state.packages[id]?.doneDay);
     case 'cash_negative': return state.cash < 0;
-    case 'behind': return ctx.behind >= BEHIND;
+    case 'behind': return !!ctx.pkg && ctx.behind >= BEHIND;
     case 'M2': return state.milestones.M2.done === true;
     case 'no_cranes': return ctx.lack > 0 && state.cranes.n === 0;
     case 'cranes': return state.cranes.n > 0;
@@ -102,7 +118,7 @@ function when(state, name, ctx) {
     case 'safety_low': return ctx.safety < 50;
     case 'accidents': return ctx.accidents > 0;
     case 'school_soon': return ctx.days > 0 && ctx.days <= 200 && ctx.school < 70;
-    case 'semester': return state.milestones.M3.done === true && state.milestones.M3.onTime === true;
+    case 'semester': return ctx.days <= 0 && state.milestones.M3.done === true && state.milestones.M3.onTime === true;
     default: return false;
   }
 }

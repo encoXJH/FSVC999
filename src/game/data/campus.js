@@ -141,9 +141,9 @@ export const MOMENT_CAPTIONS = Object.freeze({
   M2: { zh: '主体封顶 · 最后一斗混凝土', en: 'TOPPING OUT', slogan: '百年大计 · 质量第一' },
   M3: { zh: '开学交付 · 教学主楼、宿舍和食堂', en: 'READY FOR THE FIRST SEMESTER', slogan: SCHOOL.motto },
   typhoon: {
-    full: { zh: '台风过境 · 塔吊都低下了头', en: 'THE TYPHOON PASSES' },
-    partial: { zh: '台风过境 · 塔吊只降了一半', en: 'THE TYPHOON PASSES' },
-    none: { zh: '台风过境 · 塔吊还立在风里', en: 'THE TYPHOON PASSES' },
+    full: { zh: '台风过境 · 全场停工防台', en: 'THE TYPHOON PASSES' },
+    partial: { zh: '台风过境 · 防护只完成了一部分', en: 'THE TYPHOON PASSES' },
+    none: { zh: '台风过境 · 工地直面风雨', en: 'THE TYPHOON PASSES' },
   },
 });
 

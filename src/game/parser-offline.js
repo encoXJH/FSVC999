@@ -1,11 +1,12 @@
 // src/game/parser-offline.js — 离线自然语言解析器
 // 05-AI-PROMPTS §6.1 算法：规范化 → 分句 → 识别动词 → 匹配别名 → 识别否定词
 import { PKG_ALIASES, GROUP_ALIASES, TRADE_ALIASES, NUM_WORDS, ACTION_WORDS, POLICY_WORDS, EMERGENCY_WORDS, CONCRETE_PATTERN, NEGATION_WORDS } from './data/aliases.js';
+import { TRADES } from './data/trades.js';
 import { getActiveEvent, eventById } from './events.js';
 
 // 规范化：转半角、去空格和语气词、中文数字转阿拉伯数字
 function normalize(text) {
-  let s = text
+  let s = text.normalize('NFKC').replace(/,/g, '，').replace(/;/g, '；')
     .replace(/\s+/g, '')
     .replace(/[啊吧呢嘛哈]$/g, '');
   // 保护固定搭配和时间词，不转其中的"一"
@@ -209,9 +210,40 @@ function matchEventOption(text, event) {
   return best;
 }
 
+// 问句优先于事件匹配和所有会改变经营状态的指令。报价按现有工种配置计算。
+function inquiry(s, state) {
+  if (!/[?？]|吗|么|咋|几时|多少|有几|哪天|何时|怎样|如何|能否|要不要|该不该|可不可以|能不能|是不是|有没有|请问|费用|价格|成本|报价|多少钱|划算|建议|分析|如果|假如|要是|是否|需不需要|值不值|行不行|好不好|问一下|问1下|打听|多贵|贵不贵|值吗|贵吗|咋样|有无|几台合适|几队合适|够不够|怎么样|啥时候|多少钱|想知道|几天|啥价|能招|可以招|能租|可以租|价钱|多钱/.test(s)) return null;
+  const reply = clarify => ({ actions: [], speaker: 'li', reply: '', clarify, inquiry: true });
+  if (/混凝土/.test(s) && /剩|库存|还有|有几/.test(s)) {
+    return reply(`混凝土自动补货，库存 ${Math.ceil(state.concrete?.stock ?? 0)}，在途订单 ${state.concrete?.orders?.length ?? 0} 批。`);
+  }
+  const trade = findTrade(s);
+  if (trade && /钱|费用|价格|成本|报价|多贵|多少万|多少钱|价钱/.test(s)) {
+    const d = TRADES[trade];
+    const units = s.match(/(\d+)(?:个|支|台|队|组)?(?:土方|结构|装修|装饰|塔吊|塔机|吊车)/) || s.match(/(?:队|塔吊|吊车|塔机)(?:招|租)?(\d+)/);
+    const n = Number(units?.[1] || 1);
+    if (n < 1 || n > d.max) return reply(`${d.name}数量范围为 1 至 ${d.max}。未下单。`);
+    return reply(`${n} ${trade === 'crane' ? '台' : '个'}${d.name}进场费 ${n * d.hireCost} 万元，日费合计 ${Number((n * d.dailyCost).toFixed(2))} 万元，进场需 ${d.arriveDays} 天。仅报价，未下单。`);
+  }
+  if (/卡|怎么办|建议|分析|瓶颈|要不要|需要|该不该/.test(s)) {
+    return { actions: [{ op: 'ask_advice' }], speaker: 'li', reply: '', clarify: null };
+  }
+  if (/^(李工|老陈|阿芳|黄师傅|小周|郑处长)/.test(s) && !trade && !/台风|加班|防台|发工资|混凝土|停工|选|订/.test(s)) {
+    const npc = { 李工:'li', 老陈:'chen', 阿芳:'fang', 黄师傅:'huang', 小周:'zhou', 郑处长:'zheng' }[s.match(/^(李工|老陈|阿芳|黄师傅|小周|郑处长)/)[1]];
+    return { actions: [{ op:'talk', npc, topic:s }], speaker:npc, reply:'', clarify:null };
+  }
+  return reply('这条我先不执行。可以问我“现在最卡在哪里”，或说清要办的事和数量。');
+}
+
+const declined = s => /别|不|勿|禁止|无需|暂缓|取消|停止|算了|先等等|没打算/.test(s);
+
 // 主入口：解析玩家输入，返回 { actions, speaker, reply, clarify }
 export function parseOffline(text, state) {
   const normalized = normalize(text);
+  const question = inquiry(normalized, state);
+  if (question) return question;
+  const unchanged = { actions: [], speaker: 'li', reply: '', clarify: '收到，保持原安排，未执行变更。' };
+  if ((state.events.active && declined(normalized)) || /[，。；、](?:算了|取消|不用了|先等等|不招了|不要了)[。！!]*$/.test(normalized)) return unchanged;
   // 界面上的显示顺序（规则层会轮换选项）用来解析"选 A""第二个"；
   // 数据里的选项（带 effects）用来判断所选方案是否已经包含某项应急措施。
   const activeEvent = state.events.active ? getActiveEvent(state) : null;
@@ -232,6 +264,13 @@ export function parseOffline(text, state) {
   let clarify = null;
 
   for (const s of sentences) {
+    if (declined(s)) {
+      // “别加班了”只恢复正常班次。其他否定句不应逆向操作（如把“不发工资”解析成欠薪）。
+      if (/^(?:经理|李工|今天|今晚|我|先|还是|大家|现在)*(?:不想|不再|不要|别|取消|停止|不用|不)(?:再|上|安排)?(?:加班|夜班|通宵)[了吧！!]*$/.test(s)) {
+        actions.push({ op: 'set_policy', key: 'shift', value: 'normal' });
+      } else clarify = unchanged.clarify;
+      continue;
+    }
     // 1. 有待处理事件时，匹配事件选项
     if (activeEvent) {
       const optKey = matchEventOption(s, activeEvent);

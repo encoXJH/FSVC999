@@ -23,9 +23,9 @@ function eventOverride(overrides, day) {
 
 // 根据 (seed, day) 生成天气；事件覆盖优先于气候和剧本天气。
 export function weatherFor(seed, day, overrides = []) {
-  const override = eventOverride(overrides, day);
-  if (override) return { type: override.type, temp: tempFor(seed, day, override.type) };
   const script = scriptOverride(day);
+  const override = eventOverride(overrides, day);
+  if (override && script?.type !== 'typhoon') return { type: override.type, temp: tempFor(seed, day, override.type) };
   if (script?.type) {
     return { type: script.type, temp: tempFor(seed, day, script.type) };
   }
@@ -97,7 +97,7 @@ export function forecast(seed, day, n = 3, overrides = []) {
     const actual = weatherFor(seed, day + i, overrides);
     const script = scriptOverride(day + i);
     // 台风预警：剧本里 forecast=typhoon 的日子，预报必须是 typhoon
-    if (script?.forecast === 'typhoon' && !eventOverride(overrides, day + i)) {
+    if (actual.type === 'typhoon' || script?.forecast === 'typhoon') {
       result.push({ type: 'typhoon', temp: actual.temp });
       continue;
     }

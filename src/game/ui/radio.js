@@ -24,6 +24,8 @@ function holdFor(text, needsAction = false) {
   return needsAction ? Math.max(base, ACTION_HOLD_MS) : base;
 }
 
+import {craneIdle} from '../site-status.js';
+
 export function createRadio(root, state, onSend, onAvatar, audio = null) {
   const el = document.createElement('div');
   el.id = 'hud-radio';
@@ -210,7 +212,23 @@ export function createRadio(root, state, onSend, onAvatar, audio = null) {
 
   // 添加一条对讲记录
   // 打字轻响一秒钟三十多下；通知类（system）用更轻的音量，避免连续通知时吵。
+  const transient = new Map();
+  let serial = 0;
+  function prune(clear = false) {
+    for (const [line, item] of transient) {
+      if (!clear && item.current() && line.parentNode) continue;
+      transient.delete(line);
+      clearInterval(line.__typeTimer);
+      drop(line.__peek);
+      line.remove();
+      audio?.stopSpeech?.(item.channel);
+    }
+  }
   function addLine(speaker, text, opts = {}) {
+    // Old save files and direct conversation both carry rendered NPC text.
+    const idle = speaker === 'chen' && text.match(/^(?:有\s*)?(\d+)\s*台塔吊(?:还没派上活|没活干)/);
+    const current = opts.current || (idle ? () => state.phase === 'play' && state.cranes.n > 0 && craneIdle(state) === Number(idle[1]) : null);
+    if (current && !current()) return;
     const isNotice = speaker === 'system';
     const line = document.createElement('div');
     line.className = 'radio-line';
@@ -262,7 +280,9 @@ export function createRadio(root, state, onSend, onAvatar, audio = null) {
     }
     line.append(avatar, textEl);
     logEl.appendChild(line);
-    audio?.speak(speaker, text, { queue: true });
+    const channel = current ? 'dispatch-' + (++serial) : 'radio';
+    if (current) transient.set(line,{current,channel});
+    audio?.speak(speaker, text, { queue: true, channel });
     logEl.scrollTop = logEl.scrollHeight;
     // 最多保留 50 条
     while (logEl.children.length > 50) {
@@ -330,6 +350,7 @@ export function createRadio(root, state, onSend, onAvatar, audio = null) {
 
   // 每 0.1 秒由主循环调用一次（不自己起定时器）：空闲到点收起对讲；浮条到点淡出（鼠标停在浮条上时先不走表）
   function update(now = nowMs()) {
+    prune();
     // 焦点在输入框里、鼠标停在栏上都不阻止收起：发完消息后焦点还留在输入框、鼠标还停在"发送"上，不放行就会一直开着。
     if (expanded && !sticky && !busy && now - lastActivity > hold && !inputEl.value.trim()) setExpanded(false);
     for (const item of [...peeks]) {
@@ -344,7 +365,7 @@ export function createRadio(root, state, onSend, onAvatar, audio = null) {
 
   root.classList.add('radio-folded');
   return {
-    addLine, inputEl, setBusy, addSuggestion, setHint, update, expand, collapse,
+    clearReminders: () => prune(true), addLine, inputEl, setBusy, addSuggestion, setHint, update, expand, collapse,
     // 无人演示：一直展开，不自动收起
     setSticky(value) { sticky = !!value; if (sticky) setExpanded(true); },
     get expanded() { return expanded; },

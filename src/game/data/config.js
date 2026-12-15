@@ -50,8 +50,6 @@ export const CONCRETE_LEAD_DAYS = 2;      // 下单到进场的天数
 export const CONCRETE_MAX_ORDERS = 2;     // 同时在途的订单上限
 export const CONCRETE_STORAGE_WU = 180;   // 场地能堆的量（库存 + 在途）
 export const CONCRETE_RESERVE_WU = 60;    // 开工时仓库里的应急料
-export const CONCRETE_EMERGENCY_WU = 20;  // 没人下单、库存空了时的紧急采购：量小
-export const CONCRETE_EMERGENCY_COST = 5;  // 紧急采购每批的加急费（万）：不作为的人不会停工，只是多花钱
 export const POUR_RAIN_QUALITY = -10;     // 大雨及以上浇筑主体，当天计入的质量扣分（与冒雨施工同一档）
 // T24 台风限时抢险：预警后限时处理场景里的塔吊、工棚和撤人集合点，完成度换算成原有的三档防台。
 export const TYPHOON_PREP_SECONDS = 60;   // 限时
@@ -182,18 +180,18 @@ export const CRANE_RESULT = Object.freeze({ clean: 'A', bumped: 'B', incomplete:
 // 挖掘机出土（E28）：操控挖掘机把基坑里的土装到卡车上。规则在 src/game/excavator.js（纯函数，不读时钟、不用随机数）。
 // 四个动作：回转（A/D）、大臂升降（W/S）、铲斗翻转（Q/E）、卸料（空格）。
 export const EXC_TRUCKS = 2;                // 要装满的车数（用户试玩后要求降难度：时间不变，装两车就行。原来是 4 车）
-export const EXC_TIME_LIMIT = 150;          // 限时（秒）。完美操作约 95 秒（回转不是瓶颈：实测把回转速度提到 1.5 用时几乎不变，时间花在大臂升降和铲斗翻转上），真人按 1.3–1.6 倍算约 124–152 秒
-export const EXC_SLEW_SPEED = 0.9;          // 回转角速度（弧度/秒）
-export const EXC_SLEW_ACCEL = 2.6;          // 回转的加减速（弧度/秒²）
+export const EXC_TIME_LIMIT = 150;          // 第一次操作后开始计时
+export const EXC_SLEW_SPEED = 1.36;          // 回转角速度（弧度/秒）
+export const EXC_SLEW_ACCEL = 3.8;          // 回转的加减速（弧度/秒²）
 export const EXC_BOOM_SPEED = 1.1;          // 大臂俯仰角速度（弧度/秒）
 export const EXC_BUCKET_SPEED = 1.8;        // 铲斗翻转角速度（弧度/秒）
 export const EXC_LOAD = 1 / 3;               // 一斗土能装满卡车的比例：每车正好 3 斗（原来写的 0.34 是 2.94 斗，不整齐）
 export const EXC_DIG_REACH = 8.4;           // 土堆离挖掘机多远（米）：大臂放下去才够得着
-export const EXC_DUMP_REACH = 5.5;          // 卡车车斗离挖掘机多远（米）：大臂抬起来时正好在车斗上方
+export const EXC_DUMP_REACH = 7.2;          // 卡车车斗离挖掘机多远（米）：大臂抬起来时正好在车斗上方
 export const EXC_DIG_R = 2.2;                 // 铲斗离土堆中心这么近（米）才挖得到土
-export const EXC_DUMP_R = 2.2;              // 铲斗离卡车车斗中心这么近（米）才倒得进去
+export const EXC_DUMP_R = 1.8;              // 铲斗离卡车车斗中心这么近（米）才倒得进去
 export const EXC_DUMP_MIN_HEIGHT = 3.6;      // 卸土时铲斗至少要离地这么高（米）：车斗挡板顶在 2.95 米，低了就穿进车斗了
-export const EXC_SPILL = 0.15;              // 没对准就卸料：洒掉的比例
+export const EXC_SPILL = 1;                // 未对准时损失整斗，按实际斗数记录
 export const EXC_DIG_ANGLE = Math.PI * 0.5; // 土堆所在的方位角（弧度）
 export const EXC_TRUCK_ANGLE = -Math.PI * 0.5; // 卡车所在的方位角（弧度）
 export const EXC_REACH = 9;                 // 挖掘机工作半径（米）：大臂和斗杆伸出去的距离

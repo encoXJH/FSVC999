@@ -55,20 +55,21 @@ export function createTermCard(root, onChoice, { onClose, onTask = null, onWirin
     return side;
   }
 
-  function showResult(body, answerArea, quiz, picked, guided) {
+  function showResult(body, answerArea, quiz, picked, guided, taskKind) {
     answerArea.remove();
     const result = el('div', `term-result ${quiz.correct ? 'ok' : 'miss'}`);
     result.setAttribute('role', 'status');
     result.appendChild(el('div', 'term-verdict', quiz.verdict));
+    const labels = K[taskKind === 'wiring' ? 'wiring' : 'match'];
     if (quiz.task?.label) {
       const mine = el('div', 'term-picked');
-      mine.append(el('span', 'term-label', K.picked), el('span', '', quiz.task.label));
+      mine.append(el('span', 'term-label', labels.picked), el('span', '', quiz.task.label));
       result.appendChild(mine);
     } else if (picked) result.appendChild(el('div', 'term-picked', picked));
     if (quiz.task?.summary) result.appendChild(el('div', 'term-task-summary', quiz.task.summary));
-    if (quiz.answer) {
+    if (quiz.answer && !(quiz.task && quiz.correct)) {
       const answer = el('div', 'term-answer');
-      answer.append(el('span', 'term-label', quiz.task ? K.answer : T.answerLabel), el('span', '', quiz.answer));
+      answer.append(el('span', 'term-label', quiz.task ? labels.answer : T.answerLabel), el('span', '', quiz.answer));
       result.appendChild(answer);
     }
     if (quiz.explain) result.appendChild(el('div', 'term-explain', quiz.explain));
@@ -156,7 +157,7 @@ export function createTermCard(root, onChoice, { onClose, onTask = null, onWirin
       if (!result?.ok) { status.textContent = result?.error || W.incomplete; return; }   // 规则层按题目类型给的报错
       submitted = true;   // 通电后三维配电箱不再接受点选，画线按判定结果上色
       onWiring?.({ ...wiring }, null, true, result.quiz?.task);
-      showResult(body, answerArea, result.quiz, '', guided);
+      showResult(body, answerArea, result.quiz, '', guided, task.kind);
     });
     actions.append(undo, reset, submit);
     answerArea.append(el('div', 'term-task-goal', `${event.title} · ${K.badge}`), el('p', 'term-task-brief', task.goal), el('p', 'term-task-hint', W.hint),

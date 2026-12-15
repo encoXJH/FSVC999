@@ -35,6 +35,7 @@ export function createModal(root, onChoice) {
     // 左边：插画 → 人物头像 → 名字首字。素材清单不存在的文件不发起 404 请求。
     const art = document.createElement('div');
     art.id = 'modal-art';
+    art.dataset.scene = event.art || '';
     // 清单已取回：按清单判断。还没取回：先用首字占位，清单回来后由 onManifest 补图
     const fillArt = () => {
       const hasArt = !!event.art && assetManifest.img.includes(event.art);
@@ -46,6 +47,8 @@ export function createModal(root, onChoice) {
       if (hasArt || hasPortrait) {
         const img = document.createElement('img');
         img.src = hasArt ? `/assets/game/img/${event.art}.webp` : `/assets/game/portraits/${event.speaker}.webp`;
+        img.alt = '';
+        if (hasArt) art.style.setProperty('--art-bg', 'url("' + img.src + '")');
         img.onerror = () => { img.remove(); art.textContent = (event.speaker || '事')[0]; };
         art.appendChild(img);
       } else {

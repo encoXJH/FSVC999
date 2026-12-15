@@ -1,6 +1,6 @@
 import { VOICE_SETTINGS_TEXT } from '../data/text.js';
 
-export function createSettings(settings, { onChange, onClear } = {}) {
+export function createSettings(settings, { onChange, onClear, saveStatus, onSave } = {}) {
   const mask = document.createElement('div');
   mask.id = 'settings-mask';
   mask.className = 'settings-mask';
@@ -16,12 +16,25 @@ export function createSettings(settings, { onChange, onClear } = {}) {
   close.setAttribute('aria-label', '关闭设置');
   head.append(title, close);
   panel.appendChild(head);
+  title.textContent = '游戏设置';
+  panel.setAttribute('role','dialog');
+  panel.setAttribute('aria-label', title.textContent);
+  function group(label) {
+    const section = document.createElement('section');
+    const h = document.createElement('h3');
+    h.textContent = label;
+    section.append(h);
+    panel.append(section);
+    return section;
+  }
+  const play = group('经营与画面');
+  const sound = group('声音与语音');
   mask.appendChild(panel);
   document.body.appendChild(mask);
 
   const change = () => onChange?.(settings);
   function select(label, key, values) {
-    const row = document.createElement('label');
+    const row = document.createElement('div');
     row.className = 'settings-row';
     const name = document.createElement('span');
     name.textContent = label;
@@ -35,8 +48,26 @@ export function createSettings(settings, { onChange, onClear } = {}) {
     }
     input.value = settings[key];
     input.addEventListener('change', () => { settings[key] = input.value; change(); });
-    row.append(name, input);
-    panel.appendChild(row);
+    input.hidden = true;
+    const choices = document.createElement('div');
+    choices.className = 'settings-choices';
+    choices.setAttribute('role','group');
+    choices.setAttribute('aria-label',label);
+    for (const [value,text] of values) {
+      const button = document.createElement('button');
+      button.textContent = text.replace('模式','');
+      button.value = value;
+      button.onclick = () => {
+        input.value = value;
+        input.dispatchEvent(new Event('change'));
+      };
+      choices.append(button);
+    }
+    const sync = () => Array.from(choices.children).forEach(b=>b.setAttribute('aria-pressed',String(b.value===input.value)));
+    input.addEventListener('change',sync);
+    sync();
+    row.append(name,input,choices);
+    play.append(row);
   }
   function range(label, key) {
     const row = document.createElement('label');
@@ -55,7 +86,11 @@ export function createSettings(settings, { onChange, onClear } = {}) {
       change();
     });
     row.append(name, input, output);
-    panel.appendChild(row);
+    input.setAttribute('aria-label',label);
+    const paint = () => input.style.setProperty('--percent',output.textContent);
+    input.addEventListener('input',paint);
+    paint();
+    sound.append(row);
   }
   function toggle(label, key) {
     const row = document.createElement('label');
@@ -68,9 +103,24 @@ export function createSettings(settings, { onChange, onClear } = {}) {
     input.checked = settings[key];
     input.addEventListener('change', () => { settings[key] = input.checked; change(); });
     row.append(name, input);
-    panel.appendChild(row);
+    row.classList.add('settings-switch');
+    (key==='speech'?sound:play).append(row);
   }
 
+  select('经营难度', 'difficulty', [['experience', '体验模式'], ['standard', '标准模式'], ['challenge', '挑战模式']]);
+  const detail = document.createElement('div');
+  detail.className = 'difficulty-detail';
+  const mode = panel.querySelector('#setting-difficulty');
+  const describe = () => {
+    detail.textContent = '仅影响完整经营 · ' + ({
+      experience: '全程提示缺口数量，可一键招募或退租。',
+      standard: '前 30 天详细教学，之后只提示缺少的工种。第 101 天起，仅在连续 7 天无进展且缺人或设备时预警。',
+      challenge: '关闭主动调度提示与托管。仍可主动向李工查询推演。',
+    })[mode.value];
+  };
+  mode.addEventListener('change', describe);
+  describe();
+  play.appendChild(detail);
   select('画质', 'quality', [['high', '高'], ['mid', '中'], ['low', '低']]);
   range('总音量', 'master');
   range('音乐', 'music');
@@ -94,21 +144,45 @@ export function createSettings(settings, { onChange, onClear } = {}) {
       status.textContent = '此操作只清除本局进度，保留校石题字';
       return;
     }
-    onClear?.();
+    const result = onClear?.();
     confirming = false;
     clear.textContent = '清除存档';
-    status.textContent = '存档已清除';
+    status.textContent = result?.ok ? '存档已清除' : '清除失败，原存档保留';
+    if (result?.ok && !save.hidden) status.textContent = '已清除，手动保存可恢复自动保存';
   });
-  panel.append(clear, status);
+  const foot = document.createElement('footer');
+  const done = document.createElement('button');
+  done.textContent = '完成';
+  const save = document.createElement('button');
+  save.textContent = '保存进度';
+  save.onclick = () => {
+    confirming = false;
+    clear.textContent = '清除存档';
+    status.textContent = onSave();
+  };
+  foot.append(clear,status,save,done);
+  panel.append(foot);
+  done.onclick = () => hide();
 
-  const open = () => { mask.style.display = 'flex'; };
-  const hide = () => { mask.style.display = 'none'; confirming = false; clear.textContent = '清除存档'; };
+  let afterClose;
+  const open = (done) => {
+    status.textContent = saveStatus?.() || '';
+    save.hidden = !status.textContent || !onSave;
+    afterClose = typeof done === 'function' ? done : null; mask.style.display = 'flex'; close.focus({preventScroll:true}); };
+  const hide = () => { mask.style.display = 'none'; status.textContent = ''; afterClose?.(); afterClose = null; confirming = false; clear.textContent = '清除存档'; };
   close.addEventListener('click', hide);
   mask.addEventListener('click', (e) => { if (e.target === mask) hide(); });
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab' && mask.style.display !== 'none') {
+      const items = [...panel.querySelectorAll('input,button,select,[tabindex="0"]')].filter(el => !el.disabled && el.getClientRects().length);
+      if (document.activeElement === (e.shiftKey ? items[0] : items.at(-1))) {
+        e.preventDefault();
+        (e.shiftKey ? items.at(-1) : items[0])?.focus();
+      }
+    }
     if (e.key !== 'Escape' || e.repeat || e.defaultPrevented) return;
     e.preventDefault();
     if (mask.style.display === 'none') open(); else hide();
   });
-  return { open, close: hide, get visible() { return mask.style.display !== 'none'; } };
+  return { open, close: hide, get difficulty() { return settings.difficulty; }, setDifficulty(value) { mode.value = value; mode.dispatchEvent(new Event('change')); }, get visible() { return mask.style.display !== 'none'; } };
 }

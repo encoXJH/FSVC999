@@ -64,6 +64,7 @@ export const POLICY_WORDS = Object.freeze({
   '达标': { key: 'quality', value: 'pass' },
   '冒雨': { key: 'rain', value: 'continue' },
   '接着干': { key: 'rain', value: 'continue' },
+  '雨天减速': { key: 'rain', value: 'stop' },
   '停工避雨': { key: 'rain', value: 'stop' },
   '加餐': { key: 'meals', value: 'extra' },
   '发工资': { key: 'wages', value: 'ontime' },

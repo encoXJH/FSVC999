@@ -1,7 +1,4 @@
-// src/game/ui/dispatch.js — 工地调度（T24）：指派小卡 + 顶栏的混凝土条
-// 所有文字用 textContent 写入，来自 data/dispatch-text.js；界面不判定任何规则，只把玩家的操作回调出去。
-// 布局原则：画面优先（用户要求"像看一场电影"）。指派是小卡，只在玩家点了楼时出现；
-// 混凝土库存并入顶栏，不占面板。调度待办（needs.js）只留在规则层，不再画成贴在画面左沿的一列标牌。
+// 工地调度：点楼打开指派小卡。
 import { PACKAGES, PHASES } from '../data/packages.js';
 import { TRADES } from '../data/trades.js';
 import { DISPATCH_IDLE } from '../data/config.js';
@@ -9,8 +6,6 @@ import { phaseWu } from '../effects.js';
 import { DISPATCH_TEXT as T } from '../data/dispatch-text.js';
 import { idleResources } from '../needs.js';
 import { phaseTrades } from '../alloc.js';
-import { concreteStatus } from '../concrete.js';
-import { CONCRETE_LEAD_DAYS, CONCRETE_MAX_ORDERS } from '../data/config.js';
 
 const CREW_TRADES = ['earth', 'structure', 'finish'];
 const LOCK_MAX = 5;   // commands.js 对单条指派的上限
@@ -23,17 +18,7 @@ function el(tag, className, text) {
   return node;
 }
 
-export function createDispatchPanel(root, state, { onAssign, onOrder, onPriority } = {}) {
-  // 顶栏里的混凝土条：库存、够用几天、下单
-  const concrete = el('div', 'dispatch-concrete');
-  concrete.id = 'dispatch-concrete';
-  const concreteText = el('span', 'dispatch-concrete-text');
-  const order = el('button', 'dispatch-order', T.concrete.order);
-  order.type = 'button';
-  order.addEventListener('click', () => onOrder?.());
-  concrete.append(concreteText, order);
-  root.appendChild(concrete);
-
+export function createDispatchPanel(root, state, { onAssign, onPriority } = {}) {
   // 指派小卡：点了楼才出现
   const card = el('div', 'dispatch-card-pop');
   card.id = 'dispatch-panel';
@@ -41,7 +26,7 @@ export function createDispatchPanel(root, state, { onAssign, onOrder, onPriority
   const head = el('div', 'dispatch-head');
   const close = el('button', 'dispatch-close', T.panel.close);
   close.type = 'button';
-  close.addEventListener('click', () => { openPkg = null; render(latest); });
+  close.addEventListener('click', () => { openPkg = null; renderCard(latest); });
   head.append(close);
   const body = el('div', 'dispatch-body');
   card.append(head, body);
@@ -49,7 +34,7 @@ export function createDispatchPanel(root, state, { onAssign, onOrder, onPriority
 
   let openPkg = null;
   let latest = null;
-  const refresh = () => render(latest);
+  const refresh = () => renderCard(latest);
 
   // 浏览器只在按下和松开落在同一个元素上时才触发点击。面板每 0.1 秒刷新一次，
   // 施工推进时进度和闲置数一直在变，所以可点的元素（加减按钮）不能每次刷新都重建：
@@ -133,29 +118,6 @@ export function createDispatchPanel(root, state, { onAssign, onOrder, onPriority
     updateStepper(cardParts.cranePart, craneLabel, pkg.craneLock || 0, craneMax);
   }
 
-  // assignments 由主循环在每次刷新时传进来（分配器的结果）；界面自己不调用规则层
-  function render(assignments = null) {
-    const cs = concreteStatus(state);
-
-    // 顶栏混凝土条
-    const parts = [fill(T.concrete.stock, { n: Math.round(cs.stock) })];
-    if (cs.inTransit > 0) parts.push(fill(T.concrete.inTransit, { n: cs.inTransit }));
-    // 还能用几天：按昨天和今天已用量里较大的那个估算（cs.runway）；紧张时直接写"只够 N 天"
-    parts.push(cs.stock <= 0 ? T.concrete.empty
-      : cs.runway === null ? (cs.usedEver ? T.concrete.idle : T.concrete.daysUnknown)
-        : cs.runway <= 0 ? T.concrete.outToday
-          : cs.runway < 2 ? fill(T.concrete.daysLow, { n: cs.runway })
-            : fill(T.concrete.daysLeft, { n: cs.runway }));
-    concreteText.textContent = `${T.concrete.title} ${parts.join(' · ')}`;
-    order.disabled = !cs.canOrder;
-    order.title = cs.canOrder ? fill(T.concrete.orderHint, { days: CONCRETE_LEAD_DAYS }) : (cs.orders.length >= CONCRETE_MAX_ORDERS ? T.concrete.full : T.concrete.storage);
-    concrete.classList.toggle('low', cs.low);
-    order.classList.toggle('urgent', cs.low && cs.canOrder);   // 紧张时"订一批"变成实心按钮
-    concrete.classList.toggle('out', cs.stock <= 0);
-
-    renderCard(assignments);
-  }
-
   return {
     update(assignments) { latest = assignments; refresh(); },
     open(pkgId) { if (PACKAGES[pkgId]) { openPkg = pkgId; refresh(); } },
@@ -164,7 +126,6 @@ export function createDispatchPanel(root, state, { onAssign, onOrder, onPriority
     // 动手玩法期间把小卡收起来，不挡画面
     setVisible(next) {
       card.style.display = next ? '' : 'none';
-      concrete.style.display = next ? '' : 'none';
     },
   };
 }

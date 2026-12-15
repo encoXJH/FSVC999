@@ -2,12 +2,12 @@
 import { ECHO_CHAPTER } from './echo-trial.js';
 
 export const TUTORIAL = Object.freeze([
-  { id: 'G1', trigger: 'E01_end', text: '经理，场地交给你了。点底部的「对讲」（或按回车键）说“招两个土方队，开始场地准备”，或者到「现场调度」的土方队那一行点两次 ＋。队伍不会马上到，行里会写最早哪天进场。', dispatch: 'earth' },
+  { id: 'G1', trigger: 'E01_end', text: '场平建议用 4 个土方队。点上方金色按钮，或对讲说“招四个土方队”。5 天后进场。', dispatch: 'earth' },
   { id: 'G2', trigger: 'first_radio', text: '时间可以按空格暂停，按 1、2、3 调速度：1× 每秒过一天，4× 最快。', highlight: 'speed' },
-  { id: 'G3', trigger: 'earth_arrive', text: '挖机到了。你看左边，每个工程包都有进度条，鼠标放到楼上也能看。', highlight: 'packages' },
-  { id: 'G4', trigger: 'E02_end', text: '场地清出来了，下一步靠结构队做基础、盖主体。先在「现场调度」给结构队点 ＋ 招人、塔吊点 ＋ 租设备，都要等进场。进场以后直接点楼，把队伍指派给它：指派过的满效率，自己找活的只有九成；不指派也会自己找活干。场调度的「使用说明」里有用工参考。', dispatch: 'structure' },
-  { id: 'G5', trigger: 'first_ST', text: '楼开始盖主体了。主体要混凝土：看右上角「工程包」左边的「混凝土」，库存只够一两天就点「订一批」，两天后进场；没料这栋楼会停工。塔吊不够时楼名旁会有警示，可以点楼把塔吊指派给它，或到「现场调度」多租。', dispatch: 'crane' },
-  { id: 'G6', trigger: 'first_rain', text: '下雨了。大雨天浇筑主体会扣质量：点那栋楼，选「暂停这栋楼」等雨停，或者把浇筑提前到晴天。日常小雨不用管。施工政策里的“雨天”可以改成冒雨施工抢进度，不过质量和安全都会差一点。气放慢；选“冒雨施工”，能抢进度，但更伤安全和质量。没必要赶这一天，就先保稳。', dispatch: 'rain' },
+  { id: 'G3', trigger: 'earth_arrive', text: '挖机到了。点「工程包」看场平进度，点「现场调度」安排下一批工人。', highlight: 'packages' },
+  { id: 'G4', trigger: 'E02_end', text: '场地清出来了，下一步靠结构队做基础、盖主体。先在「现场调度」给结构队点 ＋ 招人、塔吊点 ＋ 租设备，都要等进场。进场以后直接点楼，把队伍指派给它：指派过的满效率，自己找活的只有九成；不指派也会自己找活干。现场调度的「使用说明」里有用工参考。', dispatch: 'structure' },
+  { id: 'G5', trigger: 'first_ST', text: '开始盖主体了，混凝土会自动补货。塔吊不够时楼名旁会有警示，可以点楼把塔吊指派给它，或到「现场调度」多租。', dispatch: 'crane' },
+  { id: 'G6', trigger: 'first_rain', text: '下雨了。大雨天浇筑主体会扣质量：点那栋楼，选「暂停这栋楼」等雨停，或者把浇筑提前到晴天。日常小雨不用管。施工政策里的“雨天”可以改成冒雨施工抢进度，不过质量和安全都会差一点。没必要赶这一天，就先保稳。', dispatch: 'rain' },
   { id: 'G7', trigger: 'day_30', text: '第一笔进度款到了。甲方每 30 天按完成量付 90%，材料钱是当场就花出去的，账要算细。', highlight: 'cash' },
   { id: 'G8', trigger: 'first_memory_event', text: '你的每个选择，大家都记着。想聊天，就直接喊名字，比如"阿芳，最近伙食怎么样"。', highlight: 'radio' },
   { id: 'G9', trigger: 'day_60', text: '不知道哪儿卡了，就问我："李工，现在最卡的是哪里？"', highlight: null },
@@ -19,7 +19,7 @@ export const TUTORIAL_STEWARD = Object.freeze([
   { id: 'S1', trigger: 'E01_end', text: '经理，招人、租塔吊这些排工的事，我先替你盯着，想自己来随时把顶栏的「托管」关掉。你把心思放在天时上：每到一个节气，工地上会有一件事要你拿主意，顺着节气做，活就干得快。', highlight: 'steward' },
   { id: 'S2', trigger: 'first_term', text: '刚才那张是节气卡。答对叫“顺时”，全场工效涨半个月；答错叫“逆时”，会慢一些。答过的节气都收在顶栏的「节气册」里，按 J 也能打开。', highlight: 'term' },
   { id: 'S3', trigger: 'earth_arrive', text: '挖机到了。你看左边，每个工程包都有进度条，鼠标放到楼上也能看。时间可以按空格暂停，按 1、2、3 调速度：1× 每秒过一天，4× 最快。', highlight: 'packages' },
-  { id: 'S4', trigger: 'first_rain', text: '下雨了。雨天干不干由你定：「现场调度 → 施工政策 → 雨天」，选“停工避雨”会慢一点，选“冒雨施工”能抢进度，但更伤安全和质量。', dispatch: 'rain' },
+  { id: 'S4', trigger: 'first_rain', text: '下雨了。雨天施工节奏由你定：「现场调度 → 施工政策 → 雨天」，选“雨天减速”会慢一点，选“冒雨施工”能抢进度，但更伤安全和质量。', dispatch: 'rain' },
   { id: 'S5', trigger: 'day_30', text: '第一笔进度款到了。甲方每 30 天按完成量付 90%，材料钱是当场就花出去的，账要算细。', highlight: 'cash' },
   { id: 'S6', trigger: 'first_memory_event', text: '你的每个选择，大家都记着。想聊天，就直接喊名字，比如"阿芳，立夏吃什么"。', highlight: 'radio' },
   { id: 'S7', trigger: 'first_trail', text: '井底那块石头的来历，黄师傅还会接着查。找到的线索都记在「节气册」最下面的寻迹手记里。', highlight: 'term' },
@@ -45,7 +45,7 @@ export const SITE_GUIDANCE = Object.freeze({
   later: '暂不招募',
   resumeHint: '预计第 {day} 天进场。时间仍暂停，点 1× 或按空格继续。',
   arrive: '队伍将在 5 天后进场，施工画面会随实际进度变化。',
-  earth: { text: '场地和基坑还空着。先招 2 个土方队，场平、开挖和室外工程才有施工力量。', action: '招 2 个土方队并继续', n: 2 },
+  earth: { text: '场地和基坑还空着。先招 4 个土方队，场平、开挖和室外工程才有施工力量。', action: '招 4 个土方队并继续', n: 4 },
   structure: { text: '已有工作面可以施工，但结构队是 0。招募结构队后，基础、主体和网架才会逐步出现。', action: '招 4 个结构队并继续', n: 4 },
   finish: { text: '已有楼宇进入外装阶段，但装饰队是 0。装饰队进场后，立面和室外收尾才会继续变化。', action: '招 4 个装饰队并继续', n: 4 },
 });
@@ -61,12 +61,12 @@ export const SITE_GUIDANCE = Object.freeze({
 export const CHATTER = Object.freeze([
   { cond: 'rain_continue', speaker: 'zhou', text: '雨天脚手架滑，大家慢一点！' },
   { cond: 'crane_short', speaker: 'chen', text: '经理，{pkg}那边塔吊不够，还缺 {n} 台。排队吊料都排到下午了。' },
-  { cond: 'crane_idle', cooldown: 240, speaker: 'chen', text: '有 {n} 台塔吊闲着晒太阳呢，租金照样在跑。' },   // 提醒省钱的句子少说
+  { cond: 'crane_idle', cooldown: 240, speaker: 'chen', text: '有 {n} 台塔吊还没派上活，租金照样在跑。' },   // 提醒省钱的句子少说
   { cond: 'morale_low', speaker: 'fang', text: '士气只剩 {morale} 了。这两天饭剩得多，大家心里有事。' },
-  { cond: 'safety_low', speaker: 'zhou', text: '安全只剩 {safety} 了。我今天拦了七个没戴安全帽的。七个！' },
+  { cond: 'safety_low', speaker: 'zhou', text: '安全只剩 {safety} 了。开工前得再查一遍防护。' },
   { cond: 'quality_high', speaker: 'li', text: '这几栋，拿去评奖都不怕。' },
-  { cond: 'st_done', moment: true, speaker: 'chen', text: '{pkg} 最后一斗混凝土吊上去了！这是第 {topped} 栋封顶的楼。' },
-  { cond: 'day_365', key: 'day_365', moment: true, speaker: 'li', text: '一年了。{topped} 栋楼封了顶，还有 {left} 栋在往上长。' },
+  { cond: 'st_done', moment: true, speaker: 'chen', text: '{pkg} 主体工程完成了！这是第 {topped} 栋封顶的楼。' },
+  { cond: 'day_365', key: 'day_365', moment: true, speaker: 'li', text: '一年了。{topped} 栋楼封了顶，还有 {left} 栋没封顶。' },
   { cond: 'day_365_all', key: 'day_365', moment: true, speaker: 'li', text: '一年了。{topped} 栋楼全部封了顶。' },
   // 第 600 天前后有 11 天窗口，两种说法可能先后都成立：每年只说其中一句
   { cond: 'day_600_ok', key: 'day_600', moment: true, cooldown: 365, speaker: 'zheng', text: '林经理，我来看看。……总进度 {pct}%了，有学校的样子了。' },
@@ -84,7 +84,7 @@ export const POLICY_COMMENTS = Object.freeze({
   'quality.excellent': { speaker: 'huang', text: '好！慢工出细活。' },
   'quality.pass': { speaker: 'li', text: '达标就是底线，底线不能破。' },
   'rain.continue': { speaker: 'zhou', text: '冒雨干，我要求所有人加防滑鞋套。' },
-  'rain.stop': { speaker: 'li', text: '雨天歇一歇，质量有保证。' },
+  'rain.stop': { speaker: 'li', text: '下雨就放慢进度，台风天全场停工。' },
   'meals.extra': { speaker: 'fang', text: '加餐！今晚红烧肉！' },
   'meals.normal': { speaker: 'fang', text: '哎，好吧，我想办法把素菜做香一点。' },
   'wages.delay': { speaker: 'fang', text: '经理……这可是他们的命钱啊。' },
@@ -114,8 +114,8 @@ export const REPLY_TEMPLATES = Object.freeze({
   hire_truncated: ['市场上{trade}最多 {max} 个，这回只招到 {n} 个，第 {arrive} 天进场。'],
   hire_limited: ['银行收紧了，这回只招到 {n} 个{trade}，第 {arrive} 天进场。'],
   dismiss: ['{n} 个{trade}退场，退场费 {fee} 万。', '好，让他们结账走人。'],
-  rent_crane: ['收到收到！{n} 台塔吊，第 {arrive} 天立起来！'],
-  rent_crane_truncated: ['塔吊最多 {max} 台，这回只租到 {n} 台，第 {arrive} 天立起来。'],
+  rent_crane: ['收到！{n} 台塔吊第 {arrive} 天进场，按施工进度安装。'],
+  rent_crane_truncated: ['塔吊最多 {max} 台，这回只租到 {n} 台，第 {arrive} 天进场。'],
   return_crane: ['拆 {n} 台……收到。我心疼啊。'],
   set_priority_high: ['{pkg} 提到优先，人和塔吊先紧着它。'],
   set_priority_low: ['{pkg} 先放一放。'],
@@ -130,7 +130,7 @@ export const REPLY_TEMPLATES = Object.freeze({
   order_concrete: ['混凝土订好了，第 {day} 天进场。'],
   keep: ['{trade}保持 {n} {unit}，不用动。'],
   emergency: Object.freeze({
-    typhoon_prep: ['收到！全部降臂，临建加固！'],
+    typhoon_prep: ['收到，停工两天，安排防台加固！'],
     heat_break: ['凉茶我来熬！'],
     pump: ['抽水泵马上到。'],
     dehumid: ['等墙干了再刷。'],
@@ -155,6 +155,11 @@ export const TALK_AFFINITY = 1;
 export const TALK_AFF_CAP = 50;
 
 export const TALK_TEMPLATES = Object.freeze({
+  paused: '现在全场停工，等复工后再安排作业。',
+  repair: '有一台塔吊正在检修，暂时不吊料。',
+  stormEmpty: '现场没有塔吊，这回防台主要盯工棚和人员撤离。',
+  stormStopped: '工地上这 {n} 台塔吊都停了，等防台结束再安排吊装。',
+  stormPartial: '有 {n} 台塔吊已做防台处理，暂时不参与吊装。',
   memory_positive: '{mem}，我记着呢。',
   memory_negative: '{mem}……我没忘。',
   memory_neutral: '{mem}。这事我记着。',
@@ -178,14 +183,14 @@ export const TALK_LINES = Object.freeze({
     { when: 'crane_idle', text: '{idle} 台塔吊没活干，租金照样跑。要不退掉几台？' },
     { when: 'xiaoyu', once: true, text: '小雨报的就是咱们这所学校，软件技术专业。' },
     { when: 'E16', once: true, text: '小雨昨天又打电话了，说想学编程，我也不懂。' },
-    { when: 'all_done', text: '塔吊都拆完了。楼是我一钩一钩吊上去的。' },
-    { when: 'cranes', text: '塔吊都好着呢。{topped} 栋楼封了顶，我在上面看着。' },
+    { when: 'all_done', text: '楼都完工了。想想当时，是一钩一钩吊上去的。' },
+    { when: 'cranes', text: '现在有 {cranes} 台塔吊在场，已经有 {topped} 栋楼封顶了。' },
     { when: 'always', text: '工地上还没有塔吊。' },
   ],
   fang: [
     { when: 'wages_owed', text: '工钱还欠着 {owed} 万。经理，工资是他们的命。' },
     { when: 'morale_low', text: '士气只剩 {morale} 了。饭剩得多，大家心里有事。经理，想想辙。' },
-    { when: 'canteen_done', once: true, text: '听说新食堂开了要招窗口。我想去试试，做学生的饭。' },
+    { when: 'canteen_done', once: true, text: '听说新食堂开业要招窗口。我想去试试，做学生的饭。' },
     { when: 'no_crews', text: '还没队伍进场，灶上就我一个人。' },
     { when: 'all_done', text: '楼都盖完了。最后一顿散伙饭，我来做。' },
     { when: 'always', text: '吃了没？场上 {crews} 支队伍，士气 {morale}。锅边糊在灶上，自己盛。' },
@@ -195,7 +200,7 @@ export const TALK_LINES = Object.freeze({
     { when: 'apprentice', once: true, text: '小陆今天自己支了一面墙。' },
     { when: 'well_protected', once: true, text: '那口井留在原地，我外婆要是知道，会高兴的。' },
     { when: 'well_moved', once: true, text: '井挪到了河边，编号我都记着。' },
-    { when: 'well_buried', once: true, text: '那口井就在宿舍底下。现在没人知道了。' },
+    { when: 'well_buried', once: true, text: '那口井回填了。现在很少有人知道了。' },
     { when: 'facade', text: '{facade} 栋楼在做外装。慢工出细活，急不得。' },
     { when: 'all_done', text: '活儿都干完了。这片地上以后是大学。' },
     { when: 'none_topped', text: '还没楼封顶。模板支好了，碗正了饭才不歪。' },
@@ -208,7 +213,7 @@ export const TALK_LINES = Object.freeze({
   ],
   zheng: [
     { when: 'school_soon', text: '离开学还有 {days} 天，宿舍和食堂才完成 {school}%。孩子们可不等人。' },
-    { when: 'behind', text: '进度表我每周都看。落后 {behind} 天，九月份孩子们住哪儿？' },
+    { when: 'behind', text: '进度表我每周都看。落后 {behind} 天，接下来的工期怎么排？' },
     { when: 'semester', once: true, text: '孩子们住进去了。我以前教数学，现在每天算的是工期。' },
     { when: 'all_done', text: '楼都盖完了，就等验收。' },
     { when: 'not_started', text: '开工了。合同工期 999 天，九月份孩子们可不等人。' },
@@ -280,7 +285,10 @@ export const DISPATCH_TEXT = Object.freeze({
   metricLabels: { quality: '质量', safety: '安全', morale: '士气', trust: '信任' },
   resources: '队伍与塔吊',
   resourceLegend: '＋ 招人／租塔吊　− 减员／退租',
-  resourceHelp: '数字是当前在场数量。＋ 招募队伍或租塔吊；− 撤减在场队伍或退租。在途数量和最早进场日另列，余下批次可能晚到。',
+  concreteAuto: '混凝土自动补货',
+  concreteStock: '库存 {n}',
+  concreteTransit: '在途 {n}',
+  resourceHelp: '混凝土按浇筑用量自动补货，材料费按实际用量结算。队伍和塔吊的数字是当前在场数量。＋ 招募队伍或租塔吊；− 撤减在场队伍或退租。在途数量和最早进场日另列，余下批次可能晚到。',
   allocationHelp: '招租会产生费用；进场后按天计费。队伍和塔吊按工程阶段和工程包优先级自动分配。',
   incoming: '+{n} 在途 · 最早第 {day} 天',
   stationed: '{name}在场数量',
@@ -299,7 +307,7 @@ export const DISPATCH_TEXT = Object.freeze({
     shift: '加班或夜间连续可提速，但增加开支，并压低士气、安全和质量。',
     safety: '提高投入可改善安全，但每日费用更高。',
     quality: '创优提高质量，也会增加费用、放慢施工。',
-    rain: '避雨按天气降效；冒雨可抢进度，但会损害安全和质量。',
+    rain: '雨天按天气减速。冒雨能抢进度，但会影响质量与安全。台风天全场停工。',
     meals: '加餐有助于提升士气，但会增加每日开支。',
     wages: '暂缓发放可缓解现金压力，但会积欠工资、降低士气。',
   },
@@ -333,10 +341,10 @@ export const ERROR_TEXT = Object.freeze({
 export const VOICE_SETTINGS_TEXT = Object.freeze({ level: '角色语音', enabled: '自动朗读角色回话及事件' });
 
 export const JUDGE_ENTRY_TEXT = Object.freeze({
-  kicker: '评委章节 · 约 8 分钟',
+  kicker: '限时挑战 · 约 8 分钟',
   name: '开工到正负零',
-  note: '从空地开始带 210 天：亲手派工、备料、防台、巡检。结束时按进度、安全、花费评星，本机记前 5 名。',
-  action: '开始评委章节',
+  note: '从空地开始带 210 天：亲手派工、备料、防台、巡检。结束时按进度、安全、收支、节气评星，本机记前 5 名。',
+  action: '开始限时挑战',
 });
 
 export const CHAPTER_PICKER_TEXT = Object.freeze({
@@ -350,7 +358,9 @@ export const CHAPTER_PICKER_TEXT = Object.freeze({
 export const DEMO_CHAPTERS = Object.freeze([
   ECHO_CHAPTER,
   { id: 'opening', name: '工地起步', day: 1, description: '从一片空地开始，给工地安排第一批施工队。' },
-  { id: 'typhoon', name: '台风将至', day: 148, description: '台风预警响起。决定是否停工、给塔吊降臂。' },
+  { id: 'excavator', name: '挖掘机装车', day: 111, description: '亲手回转、下挖、卸土，装满两辆自卸车。' },
+  { id: 'crane', name: '塔吊运梁', day: 186, description: '升钩越过楼顶，控制摆幅，把五根钢梁放稳。' },
+  { id: 'typhoon', name: '台风将至', day: 148, description: '台风预警响起。按现场清单加固设施、组织撤人。' },
   { id: 'gaokao', name: '高考请假', day: 451, description: '老陈想请假陪女儿高考。工期正紧，你怎么安排？' },
   { id: 'truss', name: '体育馆网架', day: 357, description: '体育馆主体完工，屋顶要吊钢网架。亲手开吊车，把 6 段网架吊到落点上。' },
   { id: 'semester', name: '开学交付', day: 917, description: '学生就要进校，看看宿舍和食堂能否如期交付。' },

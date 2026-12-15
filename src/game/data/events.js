@@ -7,7 +7,7 @@ export const EVENTS = Object.freeze({
   E01: {
     id: 'E01', title: '开工', speaker: 'zheng', art: 'groundbreaking', once: true,
     trigger: { day: 1 },
-    text: '2023 年 3 月 1 日，清晨有雾。郑处长踩着泥地走过来，把一卷图纸递到你手里："{player}，九百九十九天。九月份的孩子们，可不等人。"工地边上，几个工友在等你开口：开工仪式，怎么办？',
+    text: '开工那天，郑处长踩着泥地走过来，把一卷图纸递到你手里："{player}，九百九十九天。九月份的孩子们，可不等人。"工地边上，几个工友在等你开口：开工仪式，怎么办？',
     options: [
       { key: 'A', label: '简单动土，马上干活', hint: '资金↓ 信任↑', tag: 'fast',
         effects: ['cash -10', 'trust +2', 'aff.li +3', 'mem li "开工那天你说\'先干活\'" w2'],
@@ -58,7 +58,7 @@ export const EVENTS = Object.freeze({
     followup: {
       'well=protected': '古井旁立起一块木牌："此井约有百年。建设者留。"',
       'well=moved': '古井旁立起一块木牌："此井约有百年。建设者留。"',
-      'well=buried': '那口井就在宿舍底下，现在没人知道了。',
+      'well=buried': '那口井已经回填了，现在很少有人知道了。',
     },
   },
   E04: {
@@ -67,11 +67,11 @@ export const EVENTS = Object.freeze({
     text: '气象台发布台风橙色预警：台风"杜苏芮"预计 3 天后在福建沿海登陆，阵风可达 14 级以上。老陈在对讲里喊："经理，降不降臂，你一句话！"小周已经把防台清单拍在了你桌上。',
     options: [
       { key: 'A', label: '全面防台：降臂、加固、停工 2 天', hint: '资金↓ 工期↓ 安全↑↑', tag: 'safe',
-        effects: ['emergency typhoon_prep', 'aff.chen +5', 'flag typhoon1=full', 'mem chen "杜苏芮来之前，你让全部塔吊降了臂" w4', 'mem zhou "你照着我的防台清单做了" w3'],
-        reply: { npc: 'chen', text: '收到收到！一台一台降，我亲自看。' } },
+        effects: ['emergency typhoon_prep', 'aff.chen +5', 'flag typhoon1=full', 'mem chen "杜苏芮来之前，你安排了全面防台" w4', 'mem zhou "你照着我的防台清单做了" w3'],
+        reply: { npc: 'chen', text: '停工通知收到了，复工前我再巡一遍。' } },
       { key: 'B', label: '只降塔吊，其余照常', hint: '资金↓ 风险↑', tag: 'cheap',
-        effects: ['cash -40', 'flag typhoon1=partial', 'mem chen "台风前塔吊降了臂" w2'],
-        reply: { npc: 'zhou', text: '塔吊降了是好事。可是工棚……我再去看看。' } },
+        effects: ['cash -40', 'flag typhoon1=partial', 'mem chen "台风前只完成了部分防护" w2'],
+        reply: { npc: 'zhou', text: '清单上还有没做完的，我再去看看。' } },
       { key: 'C', label: '抢工，赌它转向', hint: '风险↑↑', tag: 'fast',
         effects: ['flag typhoon1=none', 'aff.zhou -10', 'aff.chen -5', 'mem zhou "你没理我的防台清单" w4'],
         reply: { npc: 'zhou', text: '……我把清单留在你桌上了。' } },
@@ -86,10 +86,10 @@ export const EVENTS = Object.freeze({
   E05: {
     id: 'E05', title: '高温', speaker: 'fang', art: 'heat', once: false, cooldown: 9999,
     trigger: { days: [140, 500, 870], cond: '!emergency.heat_break' },
-    text: '一连几天 38℃，钢筋晒得烫手。中午阿芳抬着两桶绿豆汤出来，一个小伙子差点晕倒在脚手架上。"经理，这样下去要出事的。"',
+    text: '天气闷热，钢筋晒得烫手。中午阿芳抬着两桶绿豆汤出来，一个小伙子差点晕倒在脚手架上。"经理，这样下去要出事的。"',
     variants: [
       { if: 'fired.E05==1', text: '又到夏天了。去年那桶绿豆汤，今年改成了凉茶。' },
-      { if: 'fired.E05==2', text: '新种的香樟也晒蔫了。刘大海开着洒水车，一圈一圈地转。' },
+      { if: 'fired.E05==2', text: '热浪又来了。刘大海把湿毛巾搭在脖子上，问午间怎么排班。' },
     ],
     options: [
       { key: 'A', label: '防暑：避开午间，送凉茶', hint: '资金↓ 士气↑', tag: 'safe',
@@ -127,14 +127,14 @@ export const EVENTS = Object.freeze({
   E07: {
     id: 'E07', title: '梅雨泡坑', speaker: 'li', art: 'flooded_pit', once: false, cooldown: 120,
     trigger: { months: [5, 6], cond: 'anyPkg.EX||anyPkg.FD', rainDays: 3 },
-    text: '梅雨下了一个星期。{pkg} 的基坑里积了半米深的水，边坡开始掉土。李工打着伞站在坑边："再泡下去，边坡要出问题。"',
+    text: '接连几场雨。{pkg} 的基坑里积了半米深的水，边坡开始掉土。李工打着伞站在坑边："再泡下去，边坡要出问题。"',
     options: [
       { key: 'A', label: '抽排加固', hint: '资金↓ 安全↑', tag: 'safe',
         effects: ['emergency pump'],
-        reply: { npc: 'li', text: '抽水泵三台，24 小时不停。' } },
+        reply: { npc: 'li', text: '水位先稳住了，我安排人继续值守。' } },
       { key: 'B', label: '停工，等雨停', hint: '工期↓', tag: 'cheap',
         effects: ['delay {pkg} 6'],
-        reply: { npc: 'li', text: '也好。宁可慢，不可塌。' } },
+        reply: { npc: 'li', text: '也好。这处基坑停六天，复工前再查边坡。' } },
       { key: 'C', label: '边抽边干', hint: '风险↑↑', tag: 'fast',
         effects: ['cash -30', 'acc ×1.5 10d', 'chain R_COLLAPSE +2d 30%'],
         reply: { npc: 'zhou', text: '边坡我每天量三次。要是数字不对，我直接叫停。' } },
@@ -146,16 +146,16 @@ export const EVENTS = Object.freeze({
     text: '腊月了。工棚里开始有人打听车票。阿芳在食堂门口贴了张红纸："回家的登记一下，留下的也登记一下，年夜饭我来做。"李工提醒你：春节前后半个月，工人们的心早就飞回家了。',
     variants: [
       { if: 'fired.E08==1', text: '又是一年。老陈说小雨放寒假了，刘大海给儿子买了一辆自行车，就等着带回去。食堂门口的红纸，换了一张新的。' },
-      { if: 'chen_leave==granted && aff.chen>=30', text: '老陈说，小雨想来工地看看爸爸盖的楼。' },
+      { if: 'chen_leave==granted5 && aff.chen>=30 || chen_leave==granted2 && aff.chen>=30', text: '老陈说，小雨想来工地看看爸爸盖的楼。春节怎么排班？' },
     ],
     options: [
-      { key: 'A', label: '全员返乡，节后再战', hint: '工期↓↓ 士气↑↑', tag: 'safe',
+      { key: 'A', label: '全员返乡，停工十五天', hint: '工期↓↓ 士气↑↑', tag: 'safe',
         effects: ['delay all 15', 'morale +10', 'aff.fang +3', 'flag reunion', 'mem fang "那年春节，你让大家都回了家" w4'],
         reply: { npc: 'fang', text: '哎呀，我替大家谢谢你！年后包子管够！' } },
       { key: 'B', label: '轮流返乡', hint: '工期↓ 资金↓', tag: 'cheap',
         effects: ['prod all ×0.6 18d', 'cash -80', 'morale +3'],
         reply: { npc: 'li', text: '轮着来，线不断就行。' } },
-      { key: 'C', label: '留守赶工，三倍工资', hint: '资金↓↓ 士气↓', tag: 'fast',
+      { key: 'C', label: '留守赶工，发放留守补贴', hint: '资金↓↓ 士气↓', tag: 'fast',
         effects: ['cash -250', 'prod all ×0.9 18d', 'morale -6'],
         variants: [{ if: 'meals==extra', effects: ['morale +4', 'flag reunion'] }],
         reply: { npc: 'fang', text: '留下的人，年夜饭我来做，饺子、鱼丸、太平燕，一样不少。' } },
@@ -181,14 +181,14 @@ export const EVENTS = Object.freeze({
     id: 'E09b', title: '兑现', speaker: 'fang', once: true, hidden: true,
     trigger: { dayPlus: 30, after: 'E09' },
     variants: [
-      { if: 'wages==ontime', text: '欠薪已结清。', effects: ['aff.fang +3'] },
-      { if: 'wages!=ontime', text: '工人们集体停工。', effects: ['delay all 7', 'morale -10', 'aff.fang -10', 'payWages'] },
+      { if: 'wages==ontime || wagesOwed<=0', text: '欠薪已结清。', effects: ['payWages', 'aff.fang +3'] },
+      { if: 'wages!=ontime', text: '欠薪逾期，工人集体停工七天。项目部已补发欠薪。', effects: ['delay all 7', 'morale -10', 'aff.fang -10', 'payWages'] },
     ],
   },
   E10: {
     id: 'E10', title: '钢材涨价', speaker: 'li', art: 'steel_price', once: true,
     trigger: { day: 240 },
-    text: '一个月里钢材涨了 15%。李工把报价单推给你："现在囤货，压资金；不囤，后面每吨都要多掏钱。主体还有一大半没做。"',
+    text: '一个月里钢材涨了 15%。李工把报价单推给你："现在囤货，压资金；不囤，后面每吨都要多掏钱。后面的用量得算仔细。"',
     options: [
       { key: 'A', label: '马上囤一批', hint: '资金↓↓（短期）', tag: 'safe',
         effects: ['cash -800', 'flag steel_stock'],
@@ -213,7 +213,7 @@ export const EVENTS = Object.freeze({
         reply: { npc: 'zheng', text: '好！孩子们用得上最好的教室了。' } },
       { key: 'B', label: '接受，但要先付材料款', hint: '合同↑ 资金↑', tag: 'cheap',
         effects: ['contract +2400', 'wu P02.FA +60', 'cash +600', 'aff.zheng -5'],
-        reply: { npc: 'zheng', text: '……行，先付三成。你们总包啊，算盘打得真精。' } },
+        reply: { npc: 'zheng', text: '……行，先付六百万。你们总包啊，算盘打得真精。' } },
       { key: 'C', label: '建议放到二期', hint: '信任↓', tag: 'fast',
         effects: ['trust -8', 'aff.zheng -10', 'mem zheng "你把智慧教室推到了二期" w3'],
         reply: { npc: 'zheng', text: '二期？二期是哪一年？' } },
@@ -243,7 +243,7 @@ export const EVENTS = Object.freeze({
   E13: {
     id: 'E13', title: '夜里的投诉', speaker: 'zheng', art: 'night_noise', once: false, cooldown: 90,
     trigger: { cond: 'shift==night && nightDays>=10' },
-    text: '附近小区的居民一晚上打了十几个投诉电话，有人还拍了视频：凌晨两点，塔吊灯亮着，振捣棒响个不停。郑处长："学校的名声，也要顾一顾。"',
+    text: '附近小区的居民一晚上打了十几个投诉电话，有人还拍了视频：夜里作业区的灯亮着，机械声传到了楼上。郑处长："学校的名声，也要顾一顾。"',
     options: [
       { key: 'A', label: '恢复正常作息', hint: '工期↓ 信任↑', tag: 'safe',
         effects: ['policy shift=normal', 'trust +3'],
@@ -291,10 +291,10 @@ export const EVENTS = Object.freeze({
   E15: {
     id: 'E15', title: '小周的整改单', speaker: 'zhou', art: 'checklist', once: false, cooldown: 9999,
     trigger: { days: [200, 560] },
-    text: '小周抱着一摞整改单进来：临边防护有 23 处缺口，7 个配电箱没上锁，2 台塔吊的限位器老化。"经理，这份单子我写了三个晚上。"',
+    text: '小周抱着一摞整改单进来：临边防护、配电箱、材料堆放……有六处隐患等你去找。"经理，这份单子我写了三个晚上。"',
     variants: [
-      { if: 'fired.E15==1 && lastChoice==C', text: '她这次没抱单子，只放下一张纸："上次那 23 处，还有 9 处没改。"' },
-      { if: 'fired.E15==1', text: '主体快封顶了，高处作业最多的就是这两个月。新单子在这儿。' },
+      { if: 'fired.E15==1 && lastChoice==C', text: '她这次没抱单子，只放下一张纸："上回的单子没落到实处，这次请你亲自查。"' },
+      { if: 'fired.E15==1', text: '新一轮巡检开始了，这六个地方要再查一遍。' },
     ],
     options: [
       { key: 'A', label: '全部整改', hint: '资金↓ 安全↑↑', tag: 'safe',
@@ -311,16 +311,16 @@ export const EVENTS = Object.freeze({
   E16: {
     id: 'E16', title: '老陈请假', speaker: 'chen', art: 'gaokao', once: true,
     trigger: { day: 450 },
-    text: '老陈罕见地从塔吊上下来，搓着手站在门口："经理，我闺女小雨，六月七号高考。她妈走得早……我想回去送她进考场。就几天。"眼下正是主体结构最紧的时候，你手上没有第二个能开那台塔吊的班长。',
+    text: '老陈搓着手站在项目部门口："经理，我闺女小雨，六月七号高考。她妈走得早……我想回去送她进考场。就几天。"老陈是吊装班长，准了假就得安排交接。',
     options: [
       { key: 'A', label: '准假一周，我找人顶班', hint: '资金↓ 塔吊效率↓ 人心↑↑', tag: 'moral',
-        effects: ['cash -20', 'prod crane ×0.85 9d', 'aff.chen +30', 'flag chen_leave=granted5', 'mem chen "你让我回去送小雨高考" w5', 'fact "第450天，塔吊班长回家送女儿高考" w4'],
+        effects: ['cash -20', 'prod crane ×0.85 9d', 'aff.chen +30', 'flag chen_leave=granted5', 'mem chen "你让我回去送小雨高考" w5', 'fact "第{day}天，塔吊班长获准回家送女儿高考" w4'],
         reply: { npc: 'chen', text: '经理……（说不出话）我、我给你带六安瓜片！' } },
       { key: 'B', label: '准两天，考完就回', hint: '塔吊效率↓ 人心↑', tag: 'safe',
         effects: ['prod crane ×0.92 4d', 'aff.chen +10', 'flag chen_leave=granted2', 'mem chen "你准了我两天假" w3'],
         reply: { npc: 'chen', text: '两天够了！送进考场我就回来！' } },
       { key: 'C', label: '这节骨眼，走不开', hint: '人心↓↓', tag: 'fast',
-        effects: ['aff.chen -30', 'morale -3', 'flag chen_leave=denied', 'mem chen "小雨高考那天，我在四十米高的驾驶室里" w5'],
+        effects: ['aff.chen -30', 'morale -3', 'flag chen_leave=denied', 'mem chen "小雨高考那天，我没能送她进考场" w5'],
         reply: { npc: 'chen', text: '……收到。（对讲机里很久没有声音）' } },
     ],
   },
@@ -328,11 +328,14 @@ export const EVENTS = Object.freeze({
     id: 'E16b', title: '成绩出来了', speaker: 'chen', once: true,
     trigger: { day: 482 },
     variants: [
-      { if: 'chen_leave==granted5 || chen_leave==granted2',
-        text: '老陈举着手机冲进项目部："经理！小雨报了这所学校——就是咱们盖的这所！软件技术专业！"',
+      { if: 'chen_leave==granted5',
+        text: '老陈把手机递过来。照片里，小雨骑着车，他拎着书包跟在后面。“那五天，我天天接送她。昨晚填志愿，她说，这回换她来找我。”第一志愿是咱们学校，软件技术专业。',
+        options: [{ key: 'A', label: '等她来了，带她认认路', tag: 'moral', effects: ['aff.chen +5', 'flag xiaoyu_enrolled', 'fact "小雨报考了本校" w3'] }] },
+      { if: 'chen_leave==granted2',
+        text: '“就那两天，送她进了考场，我就赶回来了。”老陈点开一条语音。小雨的声音混着风声：“爸，软件技术，我填了你盖的那所学校。下回你可得来接我。”',
         options: [{ key: 'A', label: '恭喜！', tag: 'moral', effects: ['aff.chen +5', 'flag xiaoyu_enrolled', 'fact "小雨报考了本校" w3'] }] },
       { if: 'chen_leave==denied',
-        text: '老陈说小雨考得还行，报了外省的学校。他说这话的时候没抬头。',
+        text: '老陈说，小雨报了外省的学校。他把手机揣回兜里，走到门口又回过头来。“经理，等她开学那天，我得去送。上回没赶上。”',
         options: [{ key: 'A', label: '……', tag: 'moral', effects: [] }] },
     ],
   },
@@ -343,15 +346,15 @@ export const EVENTS = Object.freeze({
     variants: [
       { if: 'typhoon1==full', text: '老陈在对讲里说："经理，格美要来了。去年那张清单我翻出来了。要不要照着做，等你一句话。"', modifyA: { cash: -80, morale: 2 } },
       { if: 'typhoon1==none && typhoonDamage>0', text: '去年杜苏芮刮倒了半个材料棚。这次，所有人都在看你。' },
-      { if: 'default', text: '塔吊在风里轻轻晃。老陈问："这回怎么弄？"' },
+      { if: 'default', text: '气象台发来预警。老陈问："这回怎么弄？"' },
     ],
     options: [
       { key: 'A', label: '全面防台', hint: '资金↓ 工期↓ 安全↑↑', tag: 'safe',
         effects: ['emergency typhoon_prep', 'aff.chen +5', 'flag typhoon2=full', 'mem chen "格美来时，你又一次让大家先保命" w4'],
-        reply: { npc: 'chen', text: '收到收到，跟去年一样，一台一台来。' } },
+        reply: { npc: 'chen', text: '收到，全场停工，等风过去再复查。' } },
       { key: 'B', label: '只降塔吊', hint: '资金↓ 风险↑', tag: 'cheap',
         effects: ['cash -40', 'flag typhoon2=partial'],
-        reply: { npc: 'zhou', text: '工棚的拉索，我再加两道。' } },
+        reply: { npc: 'zhou', text: '还有没处理完的地方，大家当心。' } },
       { key: 'C', label: '抢工', hint: '风险↑↑', tag: 'fast',
         effects: ['flag typhoon2=none', 'aff.zhou -10', 'aff.chen -10'],
         reply: { npc: 'chen', text: '……经理，四十米上面，风是不讲道理的。' } },
@@ -365,14 +368,14 @@ export const EVENTS = Object.freeze({
     options: [
       { key: 'A', label: '整体提升', hint: '资金↓↓ 工期↑ 安全↑', tag: 'safe',
         effects: ['cash -300', 'wu P12.TR -18', 'aff.li +5', 'flag E18_done'],
-        reply: { npc: 'li', text: '稳。液压提升器明天进场。' } },
+        reply: { npc: 'li', text: '方案定了，后面的网架按整体提升安排。' } },
       { key: 'B', label: '高空散装', hint: '资金不变 风险↑↑', tag: 'cheap',
         effects: ['acc ×1.4 60d', 'flag E18_done'],
         reply: { npc: 'zhou', text: '高空焊接，我要求每个人系双钩。' } },
       { key: 'C', label: '分块吊装，老陈指挥', hint: '资金↓ 工期↑', tag: 'fast',
         lockCond: 'aff.chen<20', lockHint: '老陈还不太信任你',
-        effects: ['cash -120', 'wu P12.TR -9', 'aff.chen +8', 'mem chen "体育馆的网架，是我一块一块吊上去的" w4', 'flag E18_done'],
-        reply: { npc: 'chen', text: '交给我！吊钩稳了再放，一块都不会歪！' } },
+        effects: ['cash -120', 'wu P12.TR -9', 'aff.chen +8', 'mem chen "体育馆网架选了分块吊装，我负责指挥" w4', 'flag E18_done'],
+        reply: { npc: 'chen', text: '后面我来指挥，每吊一段都先对准落点。' } },
     ],
   },
   E19: {
@@ -411,17 +414,17 @@ export const EVENTS = Object.freeze({
   E21: {
     id: 'E21', title: '操场清场', speaker: 'li', art: 'yard_clear', once: true,
     trigger: { cond: 'allST.done' },
-    text: '操场上堆了两年的钢筋、模板和砂石，该挪走了，这里要变回跑道和球场。',
+    text: '操场上临时堆放的钢筋、模板和砂石，该挪走了，这里要变回跑道和球场。',
     options: [
       { key: 'A', label: '集中清运', hint: '资金↓ 工期↓', tag: 'safe',
         effects: ['cash -150', 'flag E21_done', 'delay P15 5', 'delay P16 5'],
-        reply: { npc: 'li', text: '一周之内，让它见到地皮。' } },
+        reply: { npc: 'li', text: '给我五天，清完再开工。' } },
       { key: 'B', label: '边清边建', hint: '效率↓', tag: 'cheap',
         effects: ['prodPkg P15 ×0.8 40d', 'flag E21_done'],
-        reply: { npc: 'li', text: '也行，就是跑道要绕着堆场画了。' } },
+        reply: { npc: 'li', text: '那就分区清运，头四十天施工会慢一些。' } },
       { key: 'C', label: '租场外临时堆场', hint: '资金↓↓', tag: 'fast',
         effects: ['cash -300', 'flag E21_done'],
-        reply: { npc: 'chen', text: '（对讲）收到，塔吊拆之前，我帮着把大件吊上车。' } },
+        reply: { npc: 'chen', text: '（对讲）收到，场外堆场安排好了，操场这块地腾出来了。' } },
     ],
   },
   E22: {
@@ -429,7 +432,7 @@ export const EVENTS = Object.freeze({
     trigger: { day: 916 },
     branches: {
       onTime: {
-        text: '2025 年 9 月 1 日，晴。第一辆大巴停在正门外。拖着行李箱的学生从你们建的城门下走过，有人抬头拍照。郑处长站在宿舍门口，远远地冲你挥手。',
+        text: '开学报到那天，第一辆大巴停在正门外。拖着行李箱的学生从你们建的城门下走过，有人抬头拍照。郑处长站在宿舍门口，远远地冲你挥手。',
         appendix: { if: 'xiaoyu_enrolled', text: '人群里，老陈扛着一只蓝色行李箱，跟在小雨后面。他走到 C 形宿舍楼下，抬头看了很久："六楼那块楼板，是我吊上去的。"' },
         options: [
           { key: 'A', label: '带工友们去门口看看', hint: '工期↓（1 天） 人心↑↑', tag: 'moral',
@@ -441,7 +444,7 @@ export const EVENTS = Object.freeze({
         ],
       },
       late: {
-        text: '开学的日子到了，宿舍还没交付。学校只好把新生临时安排在附近的酒店。郑处长在电话里没有骂人，只说了一句："孩子们来了。"',
+        text: '开学的日子到了，校园还没达到整体交付条件。学校只好临时安置新生。郑处长在电话里没有骂人，只说了一句："孩子们来了。"',
         options: [
           { key: 'A', label: '承担临时住宿费用', hint: '资金↓↓', tag: 'moral',
             effects: ['cash -600', 'trust +5'],
@@ -461,9 +464,9 @@ export const EVENTS = Object.freeze({
     trigger: { cond: 'weather==humid && anyPkg.FA' },
     text: '墙面在"冒汗"，刚刷的涂料起了一层水珠。黄师傅用手一抹："回南天，刷上去也要起皮。"',
     options: [
-      { key: 'A', label: '除湿，暂停涂料', hint: '资金↓ 质量保住', tag: 'safe',
+      { key: 'A', label: '开除湿机，放慢外装施工', hint: '资金↓ 质量保住', tag: 'safe',
         effects: ['emergency dehumid', 'aff.huang +3'],
-        reply: { npc: 'huang', text: '对，等墙干了再说。' } },
+        reply: { npc: 'huang', text: '开机除湿，墙面干一段再做一段。' } },
       { key: 'B', label: '照常刷', hint: '质量↓', tag: 'fast',
         effects: ['aff.huang -5'],
         reply: { npc: 'huang', text: '……刷吧，到时候起皮了，我来补。' } },
@@ -475,14 +478,14 @@ export const EVENTS = Object.freeze({
   E24: {
     id: 'E24', title: '寒潮', speaker: 'li', art: 'cold', once: true,
     trigger: { day: 290 },
-    text: '寒潮南下，夜里只有 2℃。刚浇的混凝土最怕冻。李工："保温养护要花钱。不做的话，强度上不去。"',
+    text: '寒潮南下，夜间气温骤降。刚浇的混凝土最怕冻。李工："保温养护要花钱。不做的话，强度上不去。"',
     options: [
       { key: 'A', label: '保温养护', hint: '资金↓ 质量保住', tag: 'safe',
         effects: ['emergency winter_cure'],
         reply: { npc: 'li', text: '草帘、棉被、电热毯，都铺上。' } },
       { key: 'B', label: '寒潮期间停止浇筑', hint: '工期↓', tag: 'cheap',
         effects: ['delay activeST 4'],
-        reply: { npc: 'li', text: '停几天，等回温。' } },
+        reply: { npc: 'li', text: '正在浇的主体先停四天，再复查。' } },
       { key: 'C', label: '照常浇筑', hint: '质量↓', tag: 'fast',
         effects: [],
         reply: { npc: 'li', text: '……试块我要多留几组。' } },
@@ -491,7 +494,7 @@ export const EVENTS = Object.freeze({
   E25: {
     id: 'E25', title: '郑处长来催了', speaker: 'zheng', art: 'urging', once: false, cooldown: 150,
     trigger: { dayMin: 200, cond: 'behind>=30' },
-    text: '郑处长把进度表钉在墙上，用红笔圈了一大圈："按这个速度，九月份孩子们住哪儿？"',
+    text: '郑处长把进度表钉在墙上，用红笔圈了一大圈："进度已经落后了，接下来怎么追回来？"',
     options: [
       { key: 'A', label: '承诺加班赶工', hint: '工期↑ 士气↓', tag: 'fast',
         effects: ['policy shift=overtime 30d', 'trust +5'],
@@ -553,17 +556,17 @@ export const EVENTS = Object.freeze({
   E27: {
     id: 'E27', title: '塔吊吊装', speaker: 'chen', art: 'truss', once: true,
     trigger: { day: 185 },   // 主体施工高峰；第 200 天已有 E15（巡检），错开
-    text: '教学主楼的主体正往上长，钢梁和楼板都要塔吊一钩一钩吊上去。老陈在驾驶室里朝下喊："经理，今天这五根梁你亲自来吊。我在上面给你看着。"',
+    text: '吊装作业区备好了五根钢梁。老陈在驾驶室里朝下喊："经理，今天这五根梁你亲自来吊。我在上面给你看着。"',
     options: [
-      { key: 'A', label: '吊装班组得力', hint: '资金↓ 工期略提前 老陈好感↑', tag: 'safe',
+      { key: 'A', label: '吊装班组得力', hint: '资金↓ 老陈好感↑', tag: 'safe',
         effects: ['cash -60', 'aff.chen +6', 'mem chen "那五根梁，是经理亲自吊上去的" w3'],
         reply: { npc: 'chen', text: '稳！五根梁一根没碰。经理，你这手比我还准！' } },
       { key: 'B', label: '加派信号工', hint: '资金↓↓', tag: 'cheap',
         effects: ['cash -100'],
-        reply: { npc: 'chen', text: '碰了两下不要紧，信号工盯着，下回我给你多喊两嗓子。' } },
+        reply: { npc: 'chen', text: '碰梁了不要紧，信号工盯着，下回我给你多喊两嗓子。' } },
       { key: 'C', label: '改用汽车吊', hint: '资金↓↓↓ 工期略拖', tag: 'fast',
         effects: ['cash -260', 'delay P02 3'],
-        reply: { npc: 'li', text: '汽车吊进场了。贵是贵，总比吊不上去强。' } },
+        reply: { npc: 'li', text: '我去安排汽车吊，主楼这边预留三天。' } },
     ],
   },
   E28: {
@@ -571,28 +574,28 @@ export const EVENTS = Object.freeze({
     trigger: { day: 110 },   // 基坑开挖的高峰
     text: '基坑越挖越深，坑里的土要一车一车拉走。刘大海开着挖机，朝你挥了挥手："经理，今天这几车你来装。我在旁边给你看着斗。"',
     options: [
-      { key: 'A', label: '进度提前', hint: '资金↓ 阿芳好感↑', tag: 'safe',
+      { key: 'A', label: '两车装满', hint: '资金↓ 阿芳好感↑', tag: 'safe',
         effects: ['cash -40', 'aff.fang +5', 'mem fang "老刘说，那天是经理亲自装的土" w3'],
-        reply: { npc: 'liu', text: '两车都装满了，一斗没洒。经理，你可以来我们队上班了。' } },
+        reply: { npc: 'liu', text: '两车都装满了，够利索！经理，你可以来我们队上班了。' } },
       { key: 'B', label: '按原计划', hint: '资金↓↓', tag: 'cheap',
         effects: ['cash -90'],
-        reply: { npc: 'liu', text: '洒了点不要紧，工地上的活哪有不洒的。' } },
+        reply: { npc: 'liu', text: '一车装满了，剩下的我们接着干。' } },
       { key: 'C', label: '雇外运车队', hint: '资金↓↓↓', tag: 'fast',
         effects: ['cash -220'],
-        reply: { npc: 'li', text: '外运车队来了。钱是多花，基坑总算没耽误。' } },
+        reply: { npc: 'li', text: '我去联系外运车队，剩下的土交给他们。' } },
     ],
   },
 
   // ========== 随机事件池 R01–R12 ==========
   R01: { id: 'R01', title: '连晴', auto: 'A', speaker: 'li', category: 'R', once: false, cooldown: 120,
     trigger: { random: true, notMonths: [5, 6] },
-    text: '天气预报说，接下来一周都是好天气。李工："老天给面子了。"',
+    text: '天气预报说，接下来有一段晴天。李工："老天给面子了。"',
     options: [{ key: 'A', label: '抓紧干', tag: 'fast', effects: ['weather sunny 7d', 'morale +2'], reply: { npc: 'li', text: '机会难得。' } }] },
   R02: { id: 'R02', title: '新生来参观', auto: 'A', speaker: 'zheng', category: 'R', once: false, cooldown: 120,
     trigger: { random: true },
     text: '学校组织了三十名新生代表来参观工地，有人问："我以后住哪一栋？"',
     options: [
-      { key: 'A', label: '接待讲解', tag: 'moral', effects: ['cash -10', 'morale +5', 'trust +3', 'aff.zheng +3', 'acc ×1.1 3d'], reply: { npc: 'zheng', text: '看到了吧，那就是你们的宿舍。' } },
+      { key: 'A', label: '接待讲解', tag: 'moral', effects: ['cash -10', 'morale +5', 'trust +3', 'aff.zheng +3', 'acc ×1.1 3d'], reply: { npc: 'zheng', text: '看到了吧，图上这里是宿舍区。' } },
       { key: 'B', label: '安全第一，婉拒', tag: 'safe', effects: ['trust -2', 'safety +2'], reply: { npc: 'zhou', text: '等盖好了再来，欢迎你们。' } },
     ] },
   R03: { id: 'R03', title: '志愿者送水', auto: 'A', speaker: 'fang', category: 'R', once: false, cooldown: 120,
@@ -601,16 +604,16 @@ export const EVENTS = Object.freeze({
     options: [{ key: 'A', label: '收下，合个影', tag: 'moral', effects: ['morale +4', 'aff.fang +2'], reply: { npc: 'fang', text: '比我熬的还甜！' } }] },
   R04: { id: 'R04', title: '塔吊异响', auto: 'A', speaker: 'chen', category: 'C', once: false, cooldown: 120,
     trigger: { random: true, cond: 'cranes>0' },
-    text: '老陈："三号塔吊回转的时候咯噔一下，我听着不对劲。"',
+    text: '老陈："有台塔吊回转的时候咯噔一下，我听着不对劲。"',
     options: [
-      { key: 'A', label: '停机检修', tag: 'safe', effects: ['cash -40', 'prod crane ×0.85 5d'], reply: { npc: 'chen', text: '修好了再转，心里踏实。' } },
+      { key: 'A', label: '停机检修', tag: 'safe', effects: ['cash -40', 'prod crane ×0.85 5d'], reply: { npc: 'chen', text: '这台先停五天检修，修好再吊。' } },
       { key: 'B', label: '先用着', tag: 'fast', effects: ['acc ×1.3 20d'], reply: { npc: 'chen', text: '……我盯着点。' } },
     ] },
   R05: { id: 'R05', title: '混凝土断供', auto: 'A', speaker: 'li', category: 'C', once: false, cooldown: 120,
     trigger: { random: true, cond: 'anyPkg.FD||anyPkg.ST' },
-    text: '搅拌站限电，商品混凝土要断三天。',
+    text: '本地搅拌站限电，接下来几天供货得另想办法。',
     options: [
-      { key: 'A', label: '高价从外地调', tag: 'fast', effects: ['cash -120'], reply: { npc: 'li', text: '车已经在路上了。' } },
+      { key: 'A', label: '高价从外地调', tag: 'fast', effects: ['cash -120'], reply: { npc: 'li', text: '外地货源联系好了，额外运费已经记账。' } },
       { key: 'B', label: '等', tag: 'cheap', effects: ['prod structure ×0.8 7d'], reply: { npc: 'li', text: '那就先绑钢筋。' } },
     ] },
   R06: { id: 'R06', title: '材料失窃', auto: 'A', speaker: 'li', category: 'C', once: false, cooldown: 120,
@@ -624,14 +627,14 @@ export const EVENTS = Object.freeze({
     trigger: { random: true },
     text: '环保督查组明天到，要查裸土覆盖和车辆冲洗。',
     options: [
-      { key: 'A', label: '洒水覆盖，冲洗车轮', tag: 'safe', effects: ['cash -40', 'trust +2'], reply: { npc: 'zhou', text: '雾炮机全开。' } },
+      { key: 'A', label: '洒水覆盖，冲洗车轮', tag: 'safe', effects: ['cash -40', 'trust +2'], reply: { npc: 'zhou', text: '我去安排洒水和车辆冲洗。' } },
       { key: 'B', label: '碰碰运气', tag: 'cheap', effects: ['chance 0.5 cash -150 trust -5'], reply: { npc: 'li', text: '……碰运气，不是办法。' } },
     ] },
   R08: { id: 'R08', title: '渣土车遗撒', auto: 'A', speaker: 'zheng', category: 'C', once: false, cooldown: 120,
     trigger: { random: true, cond: 'anyPkg.EX||anyPkg.OUT' },
     text: '渣土车在路上撒了一路泥，被市民拍了视频。',
     options: [
-      { key: 'A', label: '限时夜运并安排清扫', tag: 'safe', effects: ['cash -30', 'prod earth ×0.9 10d'], reply: { npc: 'liu', text: '车厢都加盖了。' } },
+      { key: 'A', label: '限时夜运并安排清扫', tag: 'safe', effects: ['cash -30', 'prod earth ×0.9 10d'], reply: { npc: 'liu', text: '清扫的人手安排好了，土方队这几天会慢一点。' } },
       { key: 'B', label: '交罚款了事', tag: 'fast', effects: ['cash -80', 'trust -3'], reply: { npc: 'zheng', text: '上新闻了，林经理。' } },
     ] },
   R09: { id: 'R09', title: '孩子们来了', auto: 'A', speaker: 'fang', category: 'R', once: false, cooldown: 120,
@@ -645,11 +648,11 @@ export const EVENTS = Object.freeze({
     trigger: { random: true, notRain: true },
     text: '学校的老师们约工人打一场篮球赛。',
     options: [
-      { key: 'A', label: '停工半天，去打', tag: 'moral', effects: ['delay all 1', 'morale +6', 'aff.zheng +4'], reply: { npc: 'zheng', text: '我们数学组可不会让着你们！' } },
+      { key: 'A', label: '停工一天，去打', tag: 'moral', effects: ['delay all 1', 'morale +6', 'aff.zheng +4'], reply: { npc: 'zheng', text: '我们数学组可不会让着你们！' } },
       { key: 'B', label: '改天吧', tag: 'fast', effects: ['morale -1'], reply: { npc: 'chen', text: '唉，我投篮可准了。' } },
     ] },
   R11: { id: 'R11', title: '隔壁工地挖人', auto: 'A', speaker: 'li', category: 'C', once: false, cooldown: 120,
-    trigger: { random: true },
+    trigger: { random: true, cond: 'crews.structure.n>0' },
     text: '隔壁工地开出高价，想挖走一个结构队。',
     options: [
       { key: 'A', label: '加薪留人', tag: 'safe', effects: ['cash -60', 'morale +2'], reply: { npc: 'li', text: '人心留住了。' } },
@@ -665,6 +668,6 @@ export const EVENTS = Object.freeze({
 
   R_COLLAPSE: { id: 'R_COLLAPSE', title: '边坡塌了一角', speaker: 'zhou', once: false, hidden: true,
     trigger: { chainedOnly: true },
-    text: '雨夜里，{pkg} 的基坑边坡塌了一角。一名工人轻伤送医。',
+    text: '{pkg} 的基坑边坡塌了一角。一名工人轻伤送医。',
     effects: ['rework {pkg} 5', 'accident light'] },
 });

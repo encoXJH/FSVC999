@@ -3,28 +3,17 @@
 // 事件卡面（term-cards.js）只带 kind / goal / terminals / tools，不带 solution 和 faults：
 // 正确接法与错接现象留在规则层，界面读不到。
 //
-// 共 6 道（2026-12-13 从 1 道加到 6 道）：惊蛰接线的器材和端子是固定的实物；其余 5 道是"把东西配到该去的位置"，
-// 考的是各卡原有的知识点——正确答案取自该卡原来的正确选项，错接说明取自原来的错误选项和讲解，不新增事实。
-// 只有 kind: 'wiring' 的惊蛰在三维配电箱上做（界面会收起侧栏、镜头飞到配电箱）；其余 5 道只在卡面上做。
-//
-// 卡面上"东西"和"位置"两列的显示顺序由题目决定（order）：固定、可复现，且保证不会"上下相连"
-//（第一样东西的答案不在第一个位置），否则照着第一行配第一行就全对（用户指出）。
-// 规则层判定看的是 id，不看顺序，所以打乱不影响判定。
-
-// 文字分两套：wiring 是惊蛰接线的说法（器材、端子、通电），match 是"配到该去的位置"的说法（东西、位置、提交）。
-// 界面上显示哪一套由题目的 kind 决定（term-card.js 的 buildTask、events.js 的 applyTask）。
+// 惊蛰在三维场景中标注巡检位置。沿用旧存档的字段名，不模拟电气接线。
 export const TERM_TASK_TEXT = Object.freeze({
-  badge: '动手题',
+  badge: '现场任务',
   wiring: Object.freeze({
-    tools: '器材', terminals: '端子',
-    hint: '点一样器材，再点它要接的端子。也可以直接在画面里的配电箱上点。接错了可以拆掉重来。',
-    placed: '已接到', unplaced: '手里拿着',
-    replaced: '{terminal}上原来接的是{from}，已换成{to}。',
-    left: '还有 {n} 个端子空着。', ready: '三处都接好了，可以通电。',
-    undo: '拆掉最后一根', reset: '全部拆掉', submit: '通电试一下',
-    picked: '你的接法', answer: '正确接法',
-    incomplete: '还有端子空着，先接完再通电。',
-    radio: '这道题要亲手做：到配电箱上把器材接到端子，再点“通电试一下”。',
+    tools: '巡查记录', terminals: '检查位置',
+    hint: '选一条记录，再点下面的位置或场景里的编号。仅作隐患辨认，请勿自行操作电气设备。',
+    placed: '已标记', unplaced: '请选择位置',
+    replaced: '{terminal}的标记已更新。', left: '还有 {n} 处未标记', ready: '三处都已标记，请交给小周复核。',
+    undo: '撤销', reset: '重置', submit: '提交巡查单',
+    picked: '你的标记', answer: '复核结果', incomplete: '请标完三个位置。',
+    radio: '请把三条巡查记录标到对应的位置，再提交巡查单。',
   }),
   match: Object.freeze({
     tools: '要安排的东西', terminals: '位置',
@@ -39,42 +28,27 @@ export const TERM_TASK_TEXT = Object.freeze({
   }),
 });
 
-// 惊蛰·防雷：临时配电箱的三个端子。
-// 正确接法：接地线 → 接地极；漏电保护器 → 箱体外壳；绝缘垫 → 用电设备。
-// 器材是"绑"在端子上的：每个端子最多接一样，每样器材只能用一个端子。
 export const TERM_TASKS = Object.freeze({
   jingzhe: {
-    term: 'jingzhe',
-    kind: 'wiring',
-    goal: '让这台临时配电箱在雷雨天也能安全送电。',
+    term: 'jingzhe', kind: 'wiring',
+    goal: '雨前巡查 · 哪处需要复核？',
     terminals: [
-      { id: 'earth', label: '接地极', note: '打入地下的镀锌角钢' },
-      { id: 'case', label: '箱体外壳', note: '铁皮箱体，漏电时可能带电' },
-      { id: 'load', label: '用电设备', note: '塔吊和振捣棒的电源接口' },
+      { id: 'earth', label: '① 警戒区', note: '左侧围栏' },
+      { id: 'case', label: '② 配电箱', note: '正面箱门' },
+      { id: 'load', label: '③ 用电设备', note: '右侧机具' },
     ],
     tools: [
-      { id: 'ground', label: '接地线', note: '黄绿双色铜线，一头压着接地扁钢' },
-      { id: 'rcd', label: '漏电保护器', note: '检测到漏电就自动跳闸' },
-      { id: 'mat', label: '绝缘垫', note: '铺在设备脚下，隔开人和地' },
+      { id: 'ground', label: '人员误入', note: '隔离带有缺口' },
+      { id: 'rcd', label: '雨水渗入', note: '箱门关不严' },
+      { id: 'mat', label: '异常振动', note: '电机有异响' },
     ],
-    // 正确接法；顺序无关。
     solution: { ground: 'earth', rcd: 'case', mat: 'load' },
-    // 每样器材接错位置时，通电后看到的现象。
     faults: {
-      ground: {
-        case: '接地线接在了箱体外壳上：雷电流顺着箱体走，没有导入大地，箱体照样带电。',
-        load: '接地线接在了用电设备上：设备外壳带电时电流才往地里走，箱体本身没有保护。',
-      },
-      rcd: {
-        earth: '漏电保护器接在了接地极上：它保护的是接地线，不是人。',
-        load: '漏电保护器接在了用电设备上：设备漏电它才跳闸，箱体外壳带电时没人管。',
-      },
-      mat: {
-        earth: '绝缘垫铺在了接地极旁边：人站在设备前照样踩在湿地上。',
-        case: '绝缘垫贴在了箱体外壳上：人碰箱体时仍然站在湿地上。',
-      },
+      ground: { case: '隔离带缺口在警戒区。', load: '隔离带缺口在警戒区。' },
+      rcd: { earth: '进水记录指向配电箱。', load: '进水记录指向配电箱。' },
+      mat: { case: '异常振动来自右侧机具。', earth: '异常振动来自右侧机具。' },
     },
-    ok: '三处都接对了：接地线把雷电流导入大地，漏电保护器守着箱体外壳，绝缘垫隔开了人和地。',
+    ok: '三处位置都对了。小周已封闭现场，等专业人员复查。',
   },
 
   // 清明·雨季开挖：题面是"这坑怎么挖才稳妥"，正确做法是坑顶截水、坑底集水、挖出的土远离坑边。

@@ -311,7 +311,8 @@ export function applyEffect(state, effect) {
           : `验收没有通过：${result.reasons.map((reason) => ACCEPT_REASON_TEXT[reason]).join('；')}。${result.waitDays} 天后复核。` });
         break;
       }
-      if (effect.mode === 'fake') {
+      if (effect.mode === 'fake') {  // 样板段走独立判定，不套用普通抽检的返工台词。
+        let report = '样板段检查结束，其他工作面尚未抽检。';
         if (Q >= 80) {
           state.metrics.trust = clamp(state.metrics.trust + 4, 0, 100);
         } else {
@@ -322,8 +323,10 @@ export function applyEffect(state, effect) {
             state.metrics.trust = clamp(state.metrics.trust - 15, 0, 100);
             changeAffinity(state, 'li', -10);
             state.flags.fake_sample = true;
+            report = '样板段被识破，建设方扣了信任分。';
           }
         }
+        (state.npcLines ||= []).push({ speaker: 'zheng', text: report });
         checkBribeExposure(state, 0.3);
         break;
       }

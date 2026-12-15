@@ -1,4 +1,5 @@
 // src/game/npc.js — 好感、口述解锁与工友闲话
+import { fieldLines, variation } from './data/voices.js';
 import { CHATTER, ORAL_UNLOCK_TEXT } from './data/text.js';
 import { NPCS } from './data/npcs.js';
 import { PACKAGES } from './data/packages.js';
@@ -58,6 +59,7 @@ export function npcLine(state) {
   // 今天发生的事：只受 momentGapDays 限制——封顶是每栋楼各自发生的事，不该被冷却吞掉；
   // 同一件事的两种说法（共用 key）要保证只说一次，在数据里写明冷却。
   const eligible = CHATTER.filter((line) => since >= (line.moment ? CHATTER_RULES.momentGapDays : CHATTER_RULES.gapDays)
+    && (line.cond !== 'quality_high' || saidAt(line)<0)
     && matches(state, line.cond)
     && state.day - saidAt(line) >= (line.cooldown ?? (line.moment ? CHATTER_RULES.momentGapDays : CHATTER_RULES.cooldownDays)));
   const line = pickLine(eligible, saidAt);
@@ -67,7 +69,8 @@ export function npcLine(state) {
   if (!line) return null;
   c.lastDay = state.day;
   c.cooldowns[line.key || line.cond] = state.day;
-  return { speaker: line.speaker, text: line.text.replace(/\{(\w+)\}/g, (_, key) => v[key] ?? '') };
+  const text=variation(c,line.cond,line.text,fieldLines[line.cond]);
+  return { speaker: line.speaker, text: text.replace(/\{(\w+)\}/g, (_, key) => v[key] ?? '') };
 }
 
 // 今天发生的事优先；其余挑最久没说的（都没说过时按数据里的顺序）
@@ -103,7 +106,8 @@ function matches(state, cond) {
 function justTopped(state) {
   return Object.entries(state.packages).find(([id, p]) => {
     const prev = state.npcChatter.pkgPhase[id] ?? 0;
-    return PACKAGES[id].phases[prev] === 'ST' && p.phaseIdx > prev && PACKAGES[id].wu.ST >= CHATTER_RULES.toppingMinWu;
+    const last = PACKAGES[id].phases.includes('TR') ? 'TR' : 'ST';
+    return PACKAGES[id].phases[prev] === last && p.phaseIdx > prev && PACKAGES[id].wu.ST >= CHATTER_RULES.toppingMinWu;
   });
 }
 

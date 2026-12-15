@@ -77,7 +77,10 @@ async function init({ earlySite = false } = {}) {
   scene.add(createSea(U));
   scene.add(createHills());
   await step(34, earlySite ? '准备早期工地…' : '搭建校园建筑…');
-  constr = earlySite ? createEarlySiteConstruction(U) : createConstruction(U);
+  constr = earlySite ? createEarlySiteConstruction(U) : await createConstruction(U, (progress) => {
+    const pct = Math.round(34 + progress * 14) + '%';
+    loadBar.style.width = loadPct.textContent = pct;
+  });
   scene.add(constr.root);
   rain = createRain(U); scene.add(rain);
   if (!earlySite) {
@@ -423,7 +426,7 @@ function applyEnvironment(env) {
 
 // updateScene：constr.update 和 trees.update
 function updateScene(dayOrFn, t, env) {
-  constr.update(dayOrFn, t, { night: env.night, siteDay: env.siteDay, camera });
+  constr.update(dayOrFn, t, { night: env.night, siteDay: env.siteDay, camera, machinery: env.machinery });
   if (trees) trees.userData.update(env.siteDay ?? (typeof dayOrFn === 'number' ? dayOrFn : 666), t);
 }
 
@@ -531,7 +534,31 @@ async function startViewer() {
   await step(56, '渲染主校园…');
   renderAt(MODEL_TIME, false, false, true);
   renderer.shadowMap.autoUpdate = false;
-  const cameraRig = setupControls(camera, renderer.domElement);
+  const canvas = renderer.domElement;
+  const cameraRig = setupControls(camera, canvas);
+  // 漫游松手即停，避免低帧率下按帧衰减的惯性持续数秒。
+  cameraRig.controls.enableDamping = false;
+  const dragEvents = new AbortController();
+  const dragOptions = { signal: dragEvents.signal, capture: true };
+  let mouseId = null;
+  function stopDrag() {
+    if (mouseId === null) return;
+    const pointerId = mouseId;
+    mouseId = null;
+    canvas.dispatchEvent(new PointerEvent('pointercancel', { pointerId, pointerType: 'mouse' }));
+  }
+  canvas.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse') mouseId = e.pointerId;
+  }, dragOptions);
+  for (const type of ['pointerup','pointercancel']) {
+    canvas.addEventListener(type, e => { if (mouseId === e.pointerId) mouseId = null; }, dragOptions);
+  }
+  canvas.addEventListener('lostpointercapture', e => { if (mouseId === e.pointerId) stopDrag(); }, dragOptions);
+  canvas.addEventListener('pointermove', e => {
+    if (mouseId === e.pointerId && !e.buttons) stopDrag();
+  }, dragOptions);
+  window.addEventListener('blur', stopDrag, dragOptions);
+  document.addEventListener('visibilitychange', stopDrag, dragOptions);
   const clock = new THREE.Clock();
 
   let needsRender = true;
@@ -576,6 +603,17 @@ async function startViewer() {
   loading.classList.add('done');
   setTimeout(() => loading.remove(), 800);
   return {
+    reset: cameraRig.reset,
+    toggleTop: cameraRig.toggleTop,
+    visit(eye, target) {
+      if (!running) return;
+      stopDrag();
+      cameraRig.reset();
+      camera.position.fromArray(eye);
+      cameraRig.controls.target.fromArray(target);
+      cameraRig.controls.update();
+      needsRender = true;
+    },
     setWeather(key) {
       if (!running || !Object.hasOwn(WEATHER, key)) return;
       weatherTransition = { from: { ...env }, to: WEATHER[key].env, start: performance.now() };
@@ -583,6 +621,7 @@ async function startViewer() {
     stop() {
       running = false;
       cancelAnimationFrame(raf);
+      dragEvents.abort();
       cameraRig.dispose();
       window.envOverride = null;
       window.camOverride = null;

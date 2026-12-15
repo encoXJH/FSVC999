@@ -1,7 +1,7 @@
 // src/game/ui/typhoon-prep.js — 台风限时抢险的界面（T24）：玩法说明、倒计时、三类目标进度、结果
 // 所有文字用 textContent 写入，来自 data/typhoon-prep-text.js；界面不判定规则，只把结果回调出去。
 import { TYPHOON_PREP_TEXT as T } from '../data/typhoon-prep-text.js';
-import { prepProgress, prepLevel } from '../typhoon-prep.js';
+import { prepProgress, prepLevel, prepSummary } from '../typhoon-prep.js';
 import { HANDSON_TEXT } from '../data/hands-on-text.js';
 
 const fill = (template, values) => template.replace(/\{(\w+)\}/g, (_, key) => values[key] ?? '');
@@ -98,7 +98,7 @@ export function createTyphoonPrepPanel(root, { onFinish, onRetry = null, attempt
       time.textContent = T.level[level];
       time.classList.remove('urgent');
       guide.hidden = true;
-      result.textContent = T.result[level];
+      result.textContent = prepSummary(session);
       result.dataset.level = level;
       result.hidden = false;
       // 只有限时内没做完（还能重来）才显示"再试一次"；做完了或机会用完只显示"继续"

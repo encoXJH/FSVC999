@@ -1,4 +1,6 @@
 // src/game/director.js — 事件导演：张力、随机池调度（纯函数）
+import { WEATHER_SCRIPT } from './data/weather-script.js';
+import { stormPlan, siteShutdown } from './site-machinery.js';
 import { EVENTS } from './data/events.js';
 import { PACKAGES } from './data/packages.js';
 import { evalCond } from './cond.js';
@@ -52,6 +54,12 @@ export function directorTick(state) {
   if (!id) return null;
   state.events.lastRandomDay = state.day;
   enqueue(state, id);
+  // 导演在当日生产结束后才抽签。当天自动确认的球赛占下一个施工日。
+  if (id === 'R10' && state.events.fired.R10 === state.day && state.events.active !== id && state.flags.R10_choice === 'A') {
+    for (const pkg of Object.values(state.packages)) {
+      if (!pkg.doneDay) pkg.pausedUntil = Math.max(pkg.pausedUntil, state.day + 1);
+    }
+  }
   return { type: 'event', id };
 }
 
@@ -60,11 +68,14 @@ function pickRandomEvent(state, rng) {
   const candidates = [];
   for (const [id, event] of Object.entries(EVENTS)) {
     if (!event.trigger?.random) continue;
+    // 连晴只能覆盖普通天气，不能冲掉台风预警、寒潮和其他剧情天气。
+    if (id === 'R01' && WEATHER_SCRIPT.some(w => w.d0 <= state.day + 7 && w.d1 >= state.day)) continue;
+    if (id === 'R04' && (siteShutdown(state) || stormPlan(state).restricted)) continue;
     if (state.day - (state.events.fired[id] || -999) < (event.cooldown || 120)) continue;
     if (event.trigger.months && !event.trigger.months.includes(monthOfDay(state.day))) continue;
     if (event.trigger.notMonths && event.trigger.notMonths.includes(monthOfDay(state.day))) continue;
     if (event.trigger.cond && !evalCond(state, event.trigger.cond)) continue;
-    if (event.trigger.notRain && ['light_rain', 'rain', 'storm', 'typhoon'].includes(state.weather.today.type)) continue;
+    if (event.trigger.notRain && ['light_rain', 'heavy_rain', 'rain', 'storm', 'typhoon'].includes(state.weather.today.type)) continue;
     let weight = 1;
     if (T < 35 && event.category === 'C') weight = 2;
     if (T > 70) weight = event.category === 'R' ? 3 : event.category === 'C' ? 0.3 : 1;

@@ -4,21 +4,24 @@
 // 规则层的坐标系：挖掘机在原点，回转角 θ；铲斗在方位 θ 上、大臂伸出的距离处（bucketPos 给出）。
 // 画面上：上车绕履带转（回转角），大臂和斗杆按规则层给出的铲斗位置摆成一条"手臂"，铲斗按翻转角度转。
 // 土堆挖一次少一点；卡车车斗里的土逐渐变高，装满后开走、换下一辆空车。
+import {castHousing,glazing,enamel} from './machine-finish.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { soilTexture, concreteTexture } from '../textures.js';
-import { EXC_TRUCKS, EXC_DIG_ANGLE, EXC_TRUCK_ANGLE, EXC_DIG_REACH, EXC_DUMP_REACH, EXC_DUMP_MIN_HEIGHT, EXC_REACH } from './data/config.js';
-import { bucketPos } from './excavator.js';
+import { soilTexture } from '../textures.js';
+import { EXC_TRUCKS, EXC_TRUCK_ANGLE, EXC_DUMP_REACH, EXC_DUMP_MIN_HEIGHT } from './data/config.js';
+import { kit, contact, addYard, earthPile, soilBurst } from './machine-yard.js';
+import { createBucket, bucketPinHeight, bucketPose, bucketLip } from './excavator-bucket.js';
+import { pileScale, PILE_X, PILE_Z, PILE_RADIUS } from './excavator-soil.js';
+import { bucketPos, excavatorAim } from './excavator.js';
 
 const C = Object.freeze({
-  machine: 0xe8a01c, machineDark: 0xb97a12, steel: 0x4a5157, track: 0x2b2f33,
-  cab: 0xf1f3f0, glass: 0x2b3d47, bucket: 0x3a4046, soil: 0x9b7d5a, truck: 0x2f6e9c, truckBed: 0x7b858b, tire: 0x1f2327,
+  machine: 0xe8a01c, machineDark: 0xb97a12, steelDark: 0x36414a, steel: 0x4a5157, track: 0x2b2f33,
+  cab: 0xf1f3f0, glass: 0x2b3d47, tire: 0x1f2327,
 });
 const PIVOT_Y = 2.2;            // 大臂根部的铰点离地高度
 const PIVOT_R = 1.2;            // 铰点离回转中心的距离（米）
 const BOOM_LEN = 6.4;           // 大臂长度
 const STICK_LEN = 4.6;          // 斗杆长度
-const BUCKET_R = 1.1;           // 铲斗的半径（画铲斗用）
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _one = new THREE.Vector3(1, 1, 1);
 const UP = new THREE.Vector3(0, 1, 0);
@@ -52,9 +55,9 @@ export function createExcavatorView(scene, center = { x: 0, z: 0 }) {
   // ---------- 场地 ----------
   const soil = soilTexture().clone();
   soil.wrapS = soil.wrapT = THREE.RepeatWrapping;
-  soil.repeat.set(14, 14);
+  soil.repeat.set(22, 22);
   soil.needsUpdate = true;
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(70, 40), new THREE.MeshStandardMaterial({ map: soil, color: 0xc9b79c, roughness: 1 }));
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(125, 48), new THREE.MeshStandardMaterial({ map: soil, color: 0xc9b79c, roughness: 1 }));
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = 0.05;
   ground.receiveShadow = true;
@@ -69,13 +72,19 @@ export function createExcavatorView(scene, center = { x: 0, z: 0 }) {
   }
   root.add(mesh(fence, std(0xd8b23a, { roughness: 0.6 }), false));
 
+  addYard(root,false);
+  const burst=soilBurst(root);
+
   // ---------- 挖掘机（按真实液压挖掘机的结构搭：履带底盘、回转平台、发动机罩和配重、
   //            驾驶室、带折角的动臂、斗杆、铲斗，每处铰接各有一根油缸） ----------
   // 履带底盘：不转。两条履带，每条由驱动轮、引导轮、支重轮和一圈履带板组成
-  const trackMat = std(C.track, { roughness: 0.85 });
+  contact(root,0,.064,0,10.1,6.9,.76);
+  for(const side of [-1,1]) contact(root,0,.075,side*1.3,8.8,1.74,.91);
+  const trackMat = enamel(0x444548,.88,.34);
   const TRACK_L = 6.6, TRACK_Z = 1.3, TRACK_W = 0.8;
   const trackParts = [];
   const wheelParts = [];
+  const hubs=kit(root);
   for (const side of [-1, 1]) {
     const z = side * TRACK_Z;
     // 履带板：一圈，上段平直、两端绕着轮子
@@ -87,15 +96,28 @@ export function createExcavatorView(scene, center = { x: 0, z: 0 }) {
       else if (u < 0.5) { const a = ((u - 0.36) / 0.14) * Math.PI; x = TRACK_L / 2 - 0.55 + Math.sin(a) * 0.55; y = 0.55 + Math.cos(a) * 0.47; rot = -a; }   // 前端绕轮
       else if (u < 0.86) { x = TRACK_L / 2 - 0.55 - ((u - 0.5) / 0.36) * (TRACK_L - 1.1); y = 0.08; rot = Math.PI; }   // 下段
       else { const a = ((u - 0.86) / 0.14) * Math.PI; x = -TRACK_L / 2 + 0.55 - Math.sin(a) * 0.55; y = 0.55 - Math.cos(a) * 0.47; rot = Math.PI - a; }  // 后端绕轮
+      hubs.box(0x485054,x-.061*Math.sin(rot),y+.061*Math.cos(rot),z,.082,.036,TRACK_W*.94,0,rot);
       trackParts.push(box(0.42, 0.1, TRACK_W, x, y, z, 0, 0, rot));
     }
     // 驱动轮（后端）、引导轮（前端）、支重轮
     wheelParts.push(new THREE.CylinderGeometry(0.52, 0.52, TRACK_W * 0.8, 14).rotateX(Math.PI / 2).translate(-TRACK_L / 2 + 0.55, 0.55, z));
     wheelParts.push(new THREE.CylinderGeometry(0.5, 0.5, TRACK_W * 0.8, 14).rotateX(Math.PI / 2).translate(TRACK_L / 2 - 0.55, 0.55, z));
     for (let k = 0; k < 6; k++) wheelParts.push(new THREE.CylinderGeometry(0.24, 0.24, TRACK_W * 0.85, 10).rotateX(Math.PI / 2).translate(-TRACK_L / 2 + 1.3 + k * 0.8, 0.3, z));
+    for(const x of [-2.75,2.75]){
+      const disc=(color,r,offset,depth)=>hubs.round(color,x,.55,z+side*offset,r,r,depth,Math.PI/2);
+      disc(0x535d60,.38,.344,.064);
+      disc(0x20292e,.29,.38,.024);
+      disc(0xb88838,.17,.405,.058);
+      for(let i=0;i<8;i++){
+        const a=i*Math.PI/4;
+        hubs.round(0xb3b6ab,x+.232*Math.cos(a),.55+.232*Math.sin(a),z+side*.4,.031,.031,.034,Math.PI/2);
+      }
+    }
+    for(let j=0;j<6;j++) hubs.round(0x667177,-2+j*.8,.3,z+side*.35,.115,.115,.042,Math.PI/2);
     // 行走架（履带梁）
     wheelParts.push(box(TRACK_L - 1.4, 0.5, 0.45, 0, 0.62, z));
   }
+  hubs.build();
   root.add(mesh(trackParts, trackMat));
   root.add(mesh(wheelParts, std(0x2f3337, { roughness: 0.8, metalness: 0.2 })));
   // 行走架中间的横梁和回转支承
@@ -108,18 +130,18 @@ export function createExcavatorView(scene, center = { x: 0, z: 0 }) {
   const slew = new THREE.Group();
   slew.position.y = 1.5;
   root.add(slew);
-  const bodyMat = std(C.machine, { roughness: 0.5, metalness: 0.25 });
+  const bodyMat = enamel(0xf3a721);
   const darkMat = std(C.machineDark, { roughness: 0.55, metalness: 0.3 });
   // 上车的布局按真实挖掘机：驾驶室在前部一侧，动臂在前部另一侧，两者并排、互不遮挡。
   // 动臂在 z = 0（见下面 boom 的位置），所以驾驶室整体放在 z = 1.45 那一侧（局部 +z）。
   // 原来驾驶室的 z 范围是 0.275–1.725，和动臂（z ±0.35）在 0.275–0.35 重叠，动臂根部会从驾驶室里穿过去。
   const CAB_Z = 1.45;
-  slew.add(mesh([
-    box(4.6, 0.5, 3.4, -0.5, 0.25, 0),              // 回转平台
-    box(2.3, 1.5, 3.3, -1.3, 1.2, 0),               // 发动机罩
-    box(1.1, 1.25, 3.35, -3.0, 0.9, 0),             // 配重（后部最厚的一块）
-    box(1.3, 0.9, 0.9, 1.5, 0.75, 0),               // 动臂根部的支座（在中间）
-    box(2.2, 0.55, 1.4, 1.0, 0.55, CAB_Z),          // 驾驶室底座
+  slew.add(castHousing([
+    [4.6,.5,3.4,-.5,.25,0,.075],              // 回转平台
+    [2.3,1.5,3.3,-1.3,1.2,0,.13],               // 发动机罩
+    [1.1,1.25,3.35,-3,.9,0,.24],             // 配重（后部最厚的一块）
+    [1.3,.9,.9,1.5,.75,0,.08],               // 动臂根部的支座（在中间）
+    [2.2,.55,1.4,1,.55,CAB_Z,.075],          // 驾驶室底座
   ], bodyMat));
   // 发动机罩的散热格栅（深色条）、排气管、扶手
   slew.add(mesh([
@@ -130,12 +152,60 @@ export function createExcavatorView(scene, center = { x: 0, z: 0 }) {
     strut([0.2, 2.0, CAB_Z + 0.8], [2.2, 2.0, CAB_Z + 0.8], 0.07, true), strut([0.2, 1.2, CAB_Z + 0.8], [0.2, 2.0, CAB_Z + 0.8], 0.07, true),
   ], darkMat, false));
   // 驾驶室：玻璃罩、顶棚、后视镜（整体在 z = CAB_Z 一侧，和动臂并排）
-  slew.add(mesh([box(1.9, 0.14, 1.45, 1.1, 3.2, CAB_Z), box(1.9, 1.75, 0.12, 1.1, 2.25, CAB_Z - 0.7)], std(C.cab, { roughness: 0.6 })));
-  slew.add(mesh([
+  slew.add(castHousing([[2.03,.17,1.59,1.1,3.2,CAB_Z,.065]],std(C.cab)));
+  slew.add(glazing([
+    box(1.7,1.45,.06,1.1,2.35,CAB_Z-.7),
     box(1.7, 1.45, 0.06, 1.1, 2.35, CAB_Z + 0.7), box(0.06, 1.45, 1.25, 2.03, 2.35, CAB_Z), box(0.06, 1.45, 1.25, 0.17, 2.35, CAB_Z),
     box(0.1, 0.35, 0.3, 2.1, 2.9, CAB_Z + 0.85),
-  ], std(C.glass, { roughness: 0.15, metalness: 0.5 })));
+  ]));
 
+  const cab=kit(slew);
+  cab.box(0x253640,1.1,1.202,CAB_Z,1.88,.822,1.37);
+  cab.box(C.cab,2.049,1.12,CAB_Z,.07,.61,1.355);
+  cab.box(0x26343a,2.095,1.11,CAB_Z,.04,.4,1.12);
+  for(let i=-4;i<=4;i++)cab.box(0x50606a,2.127,1.11,CAB_Z+i*.12,.034,.344,.038);
+  cab.box(0x273336,2.107,.747,CAB_Z,.18,.112,1.436);
+  for(let i=-3;i<=3;i++)cab.box(i%2===0?0xe8ab26:0x222936,2.205,.747,CAB_Z+i*.19,.022,.1,.186);
+  cab.box(0x26343a,2.06,1.525,CAB_Z,.095,.205,1.393);
+  cab.box(0x26343a,2.066,3.075,CAB_Z,.086,.086,1.385);
+  cab.box(0x202c33,2.085,2.05,CAB_Z,.035,1.02,.031,0,0);
+  cab.box(0x202c33,2.092,2.55,CAB_Z,.034,.037,.72);
+  for(const z of [-.47,.47]){
+    cab.box(0x26343a,2.03,3.13,CAB_Z+z,.25,.28,.425);
+    cab.box(0xffedc7,2.16,3.13,CAB_Z+z,.045,.178,.315);
+  }
+  for(const x of [.2,1.12,2])for(const side of [-1,1])cab.box(0xf1e7ce,x,2.02,CAB_Z+side*.72,.08,2.2,.095);
+  for(const side of [-1,1]){
+    cab.box(0x273841,1.1,3.09,CAB_Z+side*.73,1.95,.095,.1);
+    cab.box(0x273841,1.1,1.645,CAB_Z+side*.73,1.88,.06,.08);
+    cab.box(0x273841,1.12,2.35,CAB_Z+side*.764,.056,1.42,.036);
+    cab.box(C.glass,1.1,1.2,CAB_Z+side*.68,1.84,.78,.085);
+    cab.box(C.machine,1.1,1.57,CAB_Z+side*.74,1.9,.095,.095);
+    cab.box(0x313943,-1.34,1.16,side*1.68,1.88,.74,.12);
+    for(let j=0;j<7;j++)cab.box(0x82817c,-2.08+j*.24,1.17,side*1.746,.056,.63,.04);
+
+  }
+  cab.round(0xf36521,.46,3.42,CAB_Z,.13,.15,.3);
+  // Anti-slip sill, engine handrail and reflective counterweight corners.
+  for(const side of [-1,1]) {
+    cab.box(0x303a42,-.6,.29,side*1.71,4.42,.16,.068);
+    cab.box(0x303a42,-3.09,.63,side*1.69,.85,.42,.05);
+    for(let n=0;n<3;n++)cab.box(0xffca49,-3.34+n*.245,.63,side*1.73,.115,.42,.038,0,side*.48);
+    cab.box(0xca3521,-3.56,1.19,side*1.32,.09,.23,.43);
+    cab.box(0x353d44,-1.33,2.44,side*1.45,2.1,.065,.065);
+    for(const x of [-2.34,-.33]) cab.box(0x353d44,x,2.18,side*1.45,.065,.57,.065);
+    cab.box(0x272f38,1.83,1.74,CAB_Z+side*.79,.21,.055,.07);
+    for(let j=0;j<8;j++)cab.box(0x4e5961,-1.98+j*.19,2.017,side*.61,.055,.026,1.11);
+  }
+  cab.round(0x292f32,-1.6,2.68,-1.2,.119,.119,1.23);
+  cab.round(0x636763,-1.6,2.41,-1.2,.148,.148,.79);
+  cab.round(0x22292c,-1.6,3.31,-1.2,.154,.143,.065);
+  for(const side of [-1,1]){
+    cab.box(0x303f44,-1.34,1.62,side*1.657,1.86,.038,.036);
+    for(const x of [-2.19,-.49]) for(const y of [.86,1.45])
+      cab.round(0xc2c5ba,x,y,side*1.753,.029,.029,.04,Math.PI/2);
+  }
+  cab.build();
   // 大臂（动臂）、斗杆、铲斗：三段铰接。每帧按铲斗的位置反算关节角度（两段连杆的解析解）。
   const boomMat = bodyMat;
   const boom = new THREE.Group();          // 根部铰在 (PIVOT_R, PIVOT_Y − 1.5)
@@ -163,29 +233,39 @@ export function createExcavatorView(scene, center = { x: 0, z: 0 }) {
     new THREE.CylinderGeometry(0.42, 0.42, 0.95, 14).rotateX(Math.PI / 2).translate(0, 0, 0),
     new THREE.CylinderGeometry(0.36, 0.36, 0.8, 14).rotateX(Math.PI / 2).translate(BOOM_LEN, 0, 0),
   ], boomMat));
+  const trim = kit(boom);
+  for(const side of [-1,1]) {
+    for(const [x,y] of [[0,0],[BOOM_LEN*KNEE,kneeY],[BOOM_LEN,0]]){
+      trim.round(0x41484b,x,y,side*.43,.195,.195,.14,Math.PI/2);
+      trim.round(0xc7c8bf,x,y,side*.52,.106,.106,.06,Math.PI/2);
+    }
+    const slope=Math.atan2(kneeY,BOOM_LEN*KNEE);
+    trim.box(0x333c41,1.82,.52,side*.36,1.9,.27,.035,0,slope);
+    for(let i=0;i<3;i++)trim.box(0xffdc79,2.12+.175*i,.61+.053*i,side*.39,.07,.28,.02,0,slope-.38);
+  }
+  // Paired hydraulic lines fixed to the boom, with collars on the bends.
+  const hoses=[];
+  for(const z of [-.19,.19]){
+    const curve=new THREE.CatmullRomCurve3([
+      [.38,.49],[.71,.83],[BOOM_LEN*KNEE, kneeY+.59],[BOOM_LEN-.74,.73],[BOOM_LEN-.22,.26]
+    ].map(([x,y])=>new THREE.Vector3(x,y,z)));
+    hoses.push(new THREE.TubeGeometry(curve,26,.043,7,false));
+    for(const t of [.13,.5,.86]){
+      const p=curve.getPoint(t);
+      trim.box(0xb6b8ad,p.x,p.y,p.z,.095,.115,.12,0,Math.atan2(curve.getTangent(t).y,curve.getTangent(t).x));
+    }
+  }
+  boom.add(mesh(hoses,std(0x253038,{roughness:.84}),false));
+  trim.build();
   const stick = new THREE.Group();         // 斗杆：铰在动臂末端，根部往上伸出一截（装斗杆油缸的）
   stick.add(mesh([
     boomTaper(0.8, 0.5, -0.2, 0, STICK_LEN, 0),
     boomTaper(0.55, 0.8, -1.2, 0.75, -0.2, 0),
     new THREE.CylinderGeometry(0.34, 0.34, 0.85, 14).rotateX(Math.PI / 2).translate(0, 0, 0),
   ], boomMat));
-  const bucket = new THREE.Group();        // 铲斗：铰在斗杆末端
-  const bucketMat = std(C.bucket, { roughness: 0.5, metalness: 0.5, side: THREE.DoubleSide });
-  const bucketParts = [
-    new THREE.CylinderGeometry(BUCKET_R, BUCKET_R * 0.8, 1.3, 16, 1, true, Math.PI * 0.25, Math.PI * 1.5).rotateX(Math.PI / 2),
-    box(BUCKET_R * 1.3, 0.16, 1.3, BUCKET_R * 0.45, -BUCKET_R * 0.8, 0),
-  ];
-  // 斗齿：铲斗前沿一排
-  for (const z of [-0.45, -0.15, 0.15, 0.45]) bucketParts.push(box(0.5, 0.12, 0.16, BUCKET_R * 1.25, -BUCKET_R * 0.78, z, 0, 0, -0.25));
-  bucket.add(mesh(bucketParts, bucketMat));
-  // 斗里的土：填在圆弧壳的内部（斗口朝 +x，斗底朝 −x）。用半个圆柱，轴线沿 z，占满圆弧里侧。
-  const loadGeo = new THREE.CylinderGeometry(BUCKET_R * 0.9, BUCKET_R * 0.75, 1.2, 14, 1, false, Math.PI * 0.5, Math.PI);
-  loadGeo.rotateX(Math.PI / 2);
-  const loadMesh = new THREE.Mesh(loadGeo, std(C.soil, { roughness: 1 }));
-  loadMesh.visible = false;
-  bucket.add(loadMesh);
+  const { bucket, load: loadMesh, rocker, link } = createBucket();
   boom.add(stick);
-  stick.add(bucket);
+  stick.add(bucket, rocker, link);
   slew.add(boom);
 
   // 油缸：缸筒（深色粗）+ 活塞杆（银白细）。每帧按两端的铰点位置摆放。
@@ -205,7 +285,7 @@ export function createExcavatorView(scene, center = { x: 0, z: 0 }) {
     const dx = bx - ax, dy = by - ay, len = Math.max(0.5, Math.hypot(dx, dy));
     const ang = Math.atan2(dy, dx);
     const k = 0.55;
-    cyl.g.position.set(0, 0, z);
+    cyl.g.position.set(ax, ay, z);
     cyl.g.rotation.set(0, 0, ang - Math.PI / 2);
     cyl.barrelMesh.scale.set(1, len * k, 1);
     cyl.barrelMesh.position.set(0, len * k / 2, 0);
@@ -216,45 +296,80 @@ export function createExcavatorView(scene, center = { x: 0, z: 0 }) {
   const stickCyl = makeCylinder(0.3, 0.16), bucketCyl = makeCylinder(0.26, 0.14);
 
   // ---------- 土堆：挖一次少一截 ----------
-  const pileMat = std(C.soil, { roughness: 1 });
-  const pile = new THREE.Mesh(new THREE.ConeGeometry(5.2, 5.0, 22), pileMat);
-  const pilePos = { x: Math.cos(EXC_DIG_ANGLE) * EXC_DIG_REACH, z: Math.sin(EXC_DIG_ANGLE) * EXC_DIG_REACH };
-  pile.position.set(pilePos.x, 2.5, pilePos.z);
+  const dirt=soilTexture().clone();
+  dirt.wrapS=dirt.wrapT=THREE.RepeatWrapping;dirt.repeat.set(2,2);
+  const pile=earthPile(std(0xc79770,{map:dirt,roughness:1,flatShading:true}));
+  pile.position.set(PILE_X, 0, PILE_Z);
+  const pileShadow = contact(root,PILE_X,.085,PILE_Z,11,11,.62);
   pile.castShadow = true; pile.receiveShadow = true;
   root.add(pile);
   // 土堆上的一圈标记：告诉玩家"挖这里"
-  const pileRing = new THREE.Mesh(new THREE.RingGeometry(5.6, 6.0, 32), new THREE.MeshBasicMaterial({ color: 0xf3c873, transparent: true, opacity: 0.8, side: THREE.DoubleSide, toneMapped: false }));
+  const pileRing = new THREE.Mesh(new THREE.RingGeometry(PILE_RADIUS+.14, PILE_RADIUS+.26, 80), new THREE.MeshBasicMaterial({ color: 0xf3c873, transparent: true, opacity: 0.8, side: THREE.DoubleSide, toneMapped: false }));
   pileRing.rotation.x = -Math.PI / 2;
-  pileRing.position.set(pilePos.x, 0.12, pilePos.z);
+  pileRing.position.set(PILE_X, 0.12, PILE_Z);
   root.add(pileRing);
 
   // ---------- 卡车：停在挖掘机旁边，车斗对着铲斗 ----------
-  const truckPos = { x: Math.cos(EXC_TRUCK_ANGLE) * (EXC_DUMP_REACH + 4.2), z: Math.sin(EXC_TRUCK_ANGLE) * (EXC_DUMP_REACH + 4.2) };
-  const truck = new THREE.Group();
-  truck.position.set(truckPos.x, 0, truckPos.z);
-  // 车头朝外（远离挖掘机），车斗靠近挖掘机
-  truck.rotation.y = -EXC_TRUCK_ANGLE;
-  const bedX = -4.2;      // 车斗中心在卡车的局部坐标里往挖掘机方向偏
-  truck.add(mesh([
-    box(2.6, 2.4, 2.6, 4.6, 1.9, 0),                // 驾驶室
-    box(7.2, 0.4, 2.7, bedX, 1.5, 0),               // 车斗底板
-    box(7.2, 1.3, 0.2, bedX, 2.3, 1.35), box(7.2, 1.3, 0.2, bedX, 2.3, -1.35),   // 车斗两侧
-    box(0.2, 1.3, 2.7, bedX - 3.6, 2.3, 0), box(0.2, 1.3, 2.7, bedX + 3.6, 2.3, 0), // 车斗前后挡板
-    box(9.2, 0.4, 1.0, 0.6, 0.95, 0),               // 大梁
-  ], std(C.truck, { roughness: 0.55, metalness: 0.3 })));
-  truck.add(mesh([box(1.9, 0.9, 0.08, 4.8, 2.4, 1.31)], std(C.glass, { roughness: 0.15, metalness: 0.5 })));
-  const wheels = [];
-  for (const x of [4.2, -1.6, -3.0, -4.4]) for (const side of [-1, 1]) {
-    wheels.push(new THREE.CylinderGeometry(0.62, 0.62, 0.5, 14).rotateX(Math.PI / 2).translate(x, 0.62, side * 1.2));
+  const truck=new THREE.Group();
+  const bedX=0;
+  truck.rotation.y=-EXC_TRUCK_ANGLE;
+  const bed=kit(truck);
+  const frame=0x36434c,paint=0x367a99,white=0xebece4,glass=0x254353;
+  bed.box(frame,.9,1,0,7.65,.45,1.92);
+  bed.box(paint,0,1.48,0,5.34,.38,2.8);
+  bed.box(white,3.91,1.89,0,2.46,1.45,2.62);
+  bed.box(white,3.91,3.54,0,2.54,.18,2.75);
+  bed.box(glass,3.91,2.95,0,2.32,1.04,2.58);
+  bed.box(frame,5.16,1.78,0,.12,.9,2.21);
+  for(const x of [-2.56,2.56])bed.box(paint,x,2.26,0,.18,1.38,2.8);
+  for(const side of [-1,1]){
+    const z=side*1.37;
+    bed.box(paint,0,2.26,z,5.32,1.38,.14);
+    for(let i=-3;i<=3;i++)bed.box(0x66a4b8,i*.79,2.28,side*1.48,.1,1.29,.13);
+    bed.box(0x8fb9c0,0,2.92,z,5.4,.12,.27);
+    bed.box(0xe6d899,0,1.69,side*1.52,5.29,.12,.07);
+    for(const x of [2.84,3.51,5.01])bed.box(white,x,3,z*.94,.14,1,.14);
+    bed.box(0xffe8ab,5.23,1.55,side*1.03,.1,.21,.43);
+    bed.box(frame,4.96,2.82,side*1.55,.18,.44,.18);
+    bed.box(frame,3.28,1.34,side*1.39,1.35,.18,.18);
+    bed.box(frame,3.83,2.32,side*1.34,.33,.074,.06);
+    bed.box(paint,3.9,1.98,side*1.33,2.38,.19,.04);
+    bed.box(frame,2.7,1.71,side*1.31,.12,1.75,.09);
+    bed.box(frame,1.27,.98,side*1.19,1.29,.74,.54);
+    bed.box(0x8d9da2,1.27,1,side*1.25,1.19,.61,.5);
+    for(const x of [.91,1.64])bed.box(frame,x,1,side*1.51,.08,.65,.055);
+    for(let i=0;i<7;i++)bed.box(i%2?0xffefc8:0xc44a36,-2.25+i*.75,1.49,side*1.46,.68,.12,.06);
+    for(const x of [-1.81,-.29,3.98]){
+      bed.round(C.tire,x,.76,side*1.16,.71,.71,.48,Math.PI/2);
+      bed.round(0x95a3a5,x,.76,side*1.4,.43,.43,.1,Math.PI/2);
+      bed.round(frame,x,.76,side*1.46,.21,.21,.1,Math.PI/2);
+      for(let i=0;i<6;i++)bed.round(0x29343c,x+.31*Math.cos(i*Math.PI/3),.76+.31*Math.sin(i*Math.PI/3),side*1.46,.046,.046,.04,Math.PI/2);
+    }
   }
-  truck.add(mesh(wheels, std(C.tire, { roughness: 0.9 })));
+  bed.build();contact(truck,.9,.12,0,12.2,5.4,.8);
+  const standby=truck.clone();
+  const bedGeo=new THREE.BoxGeometry(5.01,1.25,2.52,18,1,10);
+  const vertices=bedGeo.attributes.position;
+  for(let i=0;i<vertices.count;i++){
+    const x=vertices.getX(i),z=vertices.getZ(i);
+    if(vertices.getY(i)>0){
+      const crest=.44*Math.max(0,1-(x/2.5)**2-(z/1.28)**2);
+      vertices.setY(i,.56+crest+.068*Math.sin(x*4.7+z*7.5));
+    }
+  }
+  bedGeo.computeVertexNormals();
+  const departingSoil=new THREE.Mesh(bedGeo,pile.material);
+  departingSoil.position.y=2.325;
+  standby.add(departingSoil);
+  root.add(standby);
+  let exchange=0;
   // 车斗里的土：高度随装载量变化
-  const bedLoad = new THREE.Mesh(new THREE.BoxGeometry(6.9, 1, 2.4), std(C.soil, { roughness: 1 }));
+  const bedLoad = departingSoil.clone();
   bedLoad.position.set(bedX, 1.7, 0);
   bedLoad.visible = false;
   truck.add(bedLoad);
   // 车斗上方的落料圈：告诉玩家"倒这里"
-  const dumpRing = new THREE.Mesh(new THREE.RingGeometry(2.2, 2.6, 28), new THREE.MeshBasicMaterial({ color: 0xf3c873, transparent: true, opacity: 0.9, side: THREE.DoubleSide, toneMapped: false }));
+  const dumpRing = new THREE.Mesh(new THREE.RingGeometry(1.15, 1.24, 54), new THREE.MeshBasicMaterial({ color: 0xf3c873, transparent: true, opacity: 0.9, side: THREE.DoubleSide, toneMapped: false }));
   dumpRing.rotation.x = -Math.PI / 2;
   dumpRing.position.set(bedX, EXC_DUMP_MIN_HEIGHT, 0);   // 画在铲斗该到的高度：玩家一眼知道要升到多高
   truck.add(dumpRing);
@@ -267,13 +382,27 @@ export function createExcavatorView(scene, center = { x: 0, z: 0 }) {
     show() { root.visible = true; },
     hide() { root.visible = false; },
     // 按规则层的状态刷新画面
-    sync(session) {
+    sync(session,dt=0,events={}) {
       const p = bucketPos(session);
+      const lip = (events.dug || events.dumped || events.spilled) ? bucketLip(p,session.angle,session.bucket) : null;
+      burst(session,lip,events,dt);
+      if(!session.elapsed)exchange=0;
+      if(events.truckDone && session.phase!=='done')exchange=1;
+      exchange=Math.max(0,exchange-dt*.37);
+      const travel=1-exchange;
+      standby.visible=exchange>0 && travel<.92;
+      standby.position.z=-EXC_DUMP_REACH-30*travel*travel;
+      if(standby.visible)standby.scale.setScalar(Math.min(1,(.92-travel)*7));
+      // 后一辆沿侧向车道驶入，前一辆向前驶离。
+      const bend=Math.min(1,exchange/.72)**2*Math.PI/2;
+      truck.rotation.y=-EXC_TRUCK_ANGLE+bend;
+      truck.position.z=-EXC_DUMP_REACH-9*Math.sin(bend);
+      truck.position.x=-9*(1-Math.cos(bend));
       // 上车回转：规则层的方位角 → 上车的朝向
       slew.rotation.y = -session.angle;
       // 两段连杆的解析解：已知根部铰点 P 和铲斗末端 B，求肘部 E
       const px = PIVOT_R, py = PIVOT_Y - 1.5;
-      const bx = p.reach, by = p.y + BUCKET_R * 0.6;      // 铲斗末端（局部坐标：大臂所在平面内）
+      const bx = p.reach, by = bucketPinHeight(p.y,session.bucket) - slew.position.y;      // 铲斗末端（局部坐标：大臂所在平面内）
       const dx = bx - px, dy = by - py;
       const d = Math.min(BOOM_LEN + STICK_LEN - 0.05, Math.max(Math.abs(BOOM_LEN - STICK_LEN) + 0.05, Math.hypot(dx, dy)));
       const base = Math.atan2(dy, dx);
@@ -285,41 +414,44 @@ export function createExcavatorView(scene, center = { x: 0, z: 0 }) {
       stick.position.set(BOOM_LEN, 0, 0);
       stick.rotation.z = stickAngle - a;
       bucket.position.set(STICK_LEN, 0, 0);
-      // 铲斗翻转：0 = 收着（斗口朝外挖土），1 = 翻过来（斗口朝下倒土）
-      // 铲斗翻转（相对斗杆）：0 = 收着，斗齿顺着斗杆方向朝前；1 = 翻过来，斗口正朝下。
-      // 斗杆在世界里的角度是 stickAngle（斗杆组相对动臂转了 stickAngle − a），所以这里要减掉 stickAngle 才是"翻正"。
-      // 原来的写法里又减了一次 a，铲斗的角度变成 2×stickAngle − a，斗杆一动铲斗就多转一倍，看着像翻在外面。
-      bucket.rotation.z = -stickAngle * session.bucket - 0.25;
+      const pose = bucketPose(stickAngle,session.bucket);
+      bucket.rotation.z = pose.rotation;
+      rocker.position.set(STICK_LEN+pose.baseX,0,0);
+      rocker.rotation.z = pose.rockerAngle;
+      link.position.set(STICK_LEN+pose.x,pose.y,0);
+      link.rotation.z = pose.linkAngle;
       // 三根油缸：按各自的两个铰点位置摆放。坐标都在上车的局部平面里（x 沿上车前方、y 向上）。
       // 方向：动臂从根部 P 指向肘部 E（角 a）；斗杆从肘部 E 指向铲斗（角 stickAngle）；斗杆背面是垂直于斗杆朝上的一侧（角 stickAngle + 90°）。
       const boomDirX = Math.cos(a), boomDirY = Math.sin(a);
       const stickDirX = Math.cos(stickAngle), stickDirY = Math.sin(stickAngle);
       const backX = Math.cos(stickAngle + Math.PI / 2), backY = Math.sin(stickAngle + Math.PI / 2);   // 斗杆背面（朝上）的方向
       // 动臂油缸（两根，在动臂两侧）：平台前部 → 动臂折角下方一点
-      const boomCylX = px + boomDirX * BOOM_LEN * KNEE * 0.85, boomCylY = py + boomDirY * BOOM_LEN * KNEE * 0.85 - 0.35;
-      placeCylinder(boomCylL, 2.4, 0.45, boomCylX, boomCylY, 0.5);
-      placeCylinder(boomCylR, 2.4, 0.45, boomCylX, boomCylY, -0.5);
-      // 斗杆油缸：动臂折角的背面 → 斗杆根部往上伸出的那一截（在斗杆的反方向上）
-      const kneeX = px + boomDirX * BOOM_LEN * KNEE, kneeY2 = py + boomDirY * BOOM_LEN * KNEE;
-      placeCylinder(stickCyl, kneeX, kneeY2 + 0.55, ex - stickDirX * 1.2 + backX * 0.3, ey - stickDirY * 1.2 + backY * 0.3, 0);
-      // 铲斗油缸：斗杆背面的中段 → 铲斗铰点（斗杆末端）往上的位置
-      const tipX = ex + stickDirX * STICK_LEN, tipY = ey + stickDirY * STICK_LEN;
-      placeCylinder(bucketCyl, ex + stickDirX * STICK_LEN * 0.35 + backX * 0.5, ey + stickDirY * STICK_LEN * 0.35 + backY * 0.5, tipX + backX * 0.6, tipY + backY * 0.6, 0);
+      const kneeX = px + boomDirX * BOOM_LEN * KNEE - boomDirY * kneeY;
+      const kneeY2 = py + boomDirY * BOOM_LEN * KNEE + boomDirX * kneeY;
+      const boomCylX = kneeX + .26*boomDirY, boomCylY = kneeY2 - .26*boomDirX;
+      placeCylinder(boomCylL, 1.78, 0.52, boomCylX, boomCylY, 0.45);
+      placeCylinder(boomCylR, 1.78, 0.52, boomCylX, boomCylY, -0.45);
+      placeCylinder(stickCyl, kneeX, kneeY2+.34, ex-stickDirX*1.2+backX*.75, ey-stickDirY*1.2+backY*.75, 0);
+      const endX=ex+stickDirX*(STICK_LEN+pose.x)+backX*pose.y;
+      const endY=ey+stickDirY*(STICK_LEN+pose.x)+backY*pose.y;
+      placeCylinder(bucketCyl,ex+stickDirX*.58+backX*.42,ey+stickDirY*.58+backY*.42,endX,endY,0);
       // 斗里的土：装满才显示
       loadMesh.visible = session.load > 0.5;
-      // 土堆：每装满一车矮一截
-      // 土堆随装车缩小：装满全部车后只剩原来的四分之一
-      const left = Math.max(0.25, 1 - (session.trucks + session.truck) / EXC_TRUCKS * 0.75);
-      pile.scale.set(0.5 + left * 0.5, left, 0.5 + left * 0.5);
-      pile.position.y = 2.5 * left;
-      pileRing.material.opacity = session.phase === 'dig' ? 0.8 : 0.25;
+      const scale = pileScale(session);
+      pile.visible = pileShadow.visible = scale > 0;
+      pile.scale.setScalar(scale);
+      pileShadow.scale.setScalar(scale);
+      pileRing.scale.setScalar(scale);
+      const aim=excavatorAim(session);
+      pileRing.visible=session.phase==='dig';
+      pileRing.material.color.setHex(aim.ready?0x83ffd2:0xffd16f);
       // 车斗里的土：高度随装载量
-      bedLoad.visible = session.truck > 0.02;
-      bedLoad.scale.y = Math.max(0.05, session.truck * 1.25);
-      bedLoad.position.y = 1.7 + bedLoad.scale.y / 2;
-      // 车斗上方的圈：铲斗升到够高时变绿（可以倒），还不够高是红色（要抬臂）；不在卸土阶段时淡掉
-      dumpRing.material.opacity = session.phase === 'haul' ? 0.9 : 0.25;
-      dumpRing.material.color.setHex(session.phase !== 'haul' ? 0xf3c873 : p.y >= EXC_DUMP_MIN_HEIGHT ? 0x82eca9 : 0xef6a5a);
+      const fill=session.trucks>=EXC_TRUCKS?1:session.truck;
+      bedLoad.visible=fill>0.02;
+      bedLoad.scale.y=Math.max(.05,fill);
+      bedLoad.position.y=1.7+bedLoad.scale.y*.625;
+      dumpRing.visible=session.phase==='haul';
+      dumpRing.material.color.setHex(aim.ready?0x82eca9:aim.heightOk?0xffcd68:0xef6a5a);
     },
     get visible() { return root.visible; },
   };

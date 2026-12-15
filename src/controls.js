@@ -34,7 +34,7 @@ const DIRECTIONS = ['up', 'down', 'left', 'right'];
 const FORM_TAGS = new Set(['INPUT', 'SELECT', 'TEXTAREA']);
 
 function isFormInput(target) {
-  return !!target && FORM_TAGS.has(target.tagName);
+  return !!target && (FORM_TAGS.has(target.tagName) || !!target.closest?.('#settings-mask'));
 }
 
 function clampDelta(dt) {
@@ -71,11 +71,11 @@ export function createPanControls(camera, controls) {
 
   // 输入框保留原生方向键行为，其余区域由相机接管。
   on(window, 'keydown', (event) => {
-    if (isFormInput(event.target) || !keyboardEnabled) return;
+    if (isFormInput(event.target) || !keyboardEnabled || event.ctrlKey || event.altKey || event.metaKey) return;
     const direction = KEY_TO_DIRECTION[event.code];
     if (!direction) return;
     event.preventDefault();
-    setDirection(keyboard, direction, true);
+    if (!event.repeat) setDirection(keyboard, direction, true);
   }, true);
   on(window, 'keyup', (event) => {
     const direction = KEY_TO_DIRECTION[event.code];
@@ -84,6 +84,9 @@ export function createPanControls(camera, controls) {
     setDirection(keyboard, direction, false);
   }, true);
   on(window, 'blur', clear);
+  on(window, 'pagehide', clear);
+  on(document, 'visibilitychange', clear);
+  on(document, 'focusin', e => { if (isFormInput(e.target)) clear(); });
 
   // 屏幕方向盘同时支持鼠标与触屏，按下高亮，结束立即松开。
   for (const button of buttons) {
@@ -102,6 +105,7 @@ export function createPanControls(camera, controls) {
     });
     on(button, 'pointerup', end);
     on(button, 'pointercancel', end);
+    on(button, 'lostpointercapture', end);
     on(button, 'pointerleave', end);
     on(button, 'contextmenu', (event) => event.preventDefault());
   }

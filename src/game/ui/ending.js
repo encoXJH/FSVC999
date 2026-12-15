@@ -24,6 +24,23 @@ export function showEnding(content, { directBook = false } = {}) {
     document.body.appendChild(overlay);
     if (directBook) { showChronicle(page, content, resolve, true); return; }
 
+    if (content.delivery?.length) {
+      overlay.classList.add('delivered');
+      const image = document.createElement('img');
+      image.className='delivery-photo';
+      image.alt='';
+      image.src=content.comparison?.after || '/assets/game/img/campus-evening.jpg';
+      overlay.prepend(image);
+      page.append(el('div','ending-kicker','从第一铲土，到第一声上课铃'));
+      const timeline=el('ol','delivery-line');
+      for(const [label,day] of content.delivery){
+        const item=el('li','',label);
+        item.prepend(el('strong','','第 '+day+' 天'));
+        timeline.append(item);
+      }
+      page.append(timeline);
+      if(content.projectMoments?.length) page.append(el('p','delivery-memory',content.projectMoments[0]));
+    }
     page.appendChild(el('h1', 'ending-title', content.title));
     const paragraphs = el('div', 'ending-text');
     content.text.split('\n').forEach((line, i) => {
@@ -37,6 +54,8 @@ export function showEnding(content, { directBook = false } = {}) {
 }
 
 function showChronicle(page, content, resolve, direct = false) {
+  page.parentElement.classList.remove('delivered');
+  page.parentElement.querySelector('.delivery-photo')?.remove();
   showChronicleBook(page, content, () => {
     document.getElementById('ending-screen')?.remove();
     resolve();

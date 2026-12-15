@@ -1,3 +1,4 @@
+import { fieldCrew } from './game/field-crew.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BUILDINGS, SITE, ux, uz } from './layout.js';
@@ -228,7 +229,7 @@ function makeCrane(height) {
   const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.9, 8, 6), S.lamp); lamp.position.set(0, 0, 0); head.add(lamp);
   const lamp2 = new THREE.Mesh(new THREE.SphereGeometry(0.6, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff2a1a, toneMapped: false }));
   lamp2.position.set(jibL, 3.4, 0); head.add(lamp2);
-  g.userData = { mast, head, trolley, cable, load, lamps: [lamp, lamp2], height };
+  g.userData = { mast, head, trolley, cable, load, lamps: [lamp, lamp2], height, jibL };
   return g;
 }
 
@@ -606,6 +607,54 @@ function stoneUV(g, tile = 2.4) {
 
 // 花岗岩面板：错缝排布、细微色差与石粒斑点，画布对应 2.4m × 2.4m。
 const graniteCache = new Map();
+// Shared by the finished campus and the first-day-of-school shot.
+function buildGateCourt(gate) {
+  const paving = graniteTexture([191, 181, 163]).clone();
+  paving.repeat.set(15, 10);
+  paving.needsUpdate = true;
+  const court = new THREE.Mesh(new THREE.PlaneGeometry(72, 48),
+    new THREE.MeshStandardMaterial({ map: paving, roughness: .82 }));
+  court.rotation.x = -Math.PI / 2;
+  court.position.set(0, .042, 24);
+  court.receiveShadow = true;
+  gate.add(court);
+
+  const trims = [], shrubs = [];
+  for (const side of [-1,1]) {
+    for (const x of [7.2, 14.4, 33.6]) {
+      trims.push([side*x, .051, 24, .42, .012, 48, 0x716866],
+        [side*(x-.32), .051, 24, .10, .012, 48, 0xeed8a6]);
+    }
+    for (const z of [4.8, 19.2, 33.6, 45.6]) {
+      trims.push([side*18,.051,z,36,.012,.26,0x82766c]);
+    }
+    for (const z of [10, 26, 40]) {
+      const x = side*22;
+      trims.push([x,.31,z,11.6,.54,3.7,0x8d736a], [x,.62,z,12,.14,4,0xd6c7ac],
+        [x,.71,z,11.5,.06,3.5,0x483731]);
+      for (let i=-6; i<=6; i++) {
+        shrubs.push([x+i*.83, .89, z-.38, 1.7, 1.1+.26*Math.cos(i*1.7), 2.25,
+          [0x45613a,0x607c42,0x526731][(i+6)%3]]);
+        for (const dz of [-1,1]) shrubs.push([x+i*.82, .92, z+dz*1.29, .98,.55,.82,
+          i%3 ? 0x91a14e : 0xc27258]);
+      }
+    }
+  }
+  const dummy = new THREE.Object3D();
+  for (const [items, geo] of [[trims,new THREE.BoxGeometry()], [shrubs,new THREE.IcosahedronGeometry(.5,1)]]) {
+    const batch = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({roughness:.91}), items.length);
+    items.forEach(([x,y,z,w,h,d,color], i) => {
+      dummy.position.set(x,y,z);
+      dummy.scale.set(w,h,d);
+      dummy.updateMatrix();
+      batch.setMatrixAt(i,dummy.matrix);
+      batch.setColorAt(i,new THREE.Color(color));
+    });
+    batch.castShadow = batch.receiveShadow = true;
+    gate.add(batch);
+  }
+}
+
 function graniteTexture(rgb = [170, 126, 111], seed = 20241125) {
   const key = rgb.join();
   if (graniteCache.has(key)) return graniteCache.get(key);
@@ -2233,6 +2282,7 @@ function makeLandmarks(U) {
     const wall = new THREE.Mesh(new THREE.BoxGeometry(13.4, 3.2, 1.0), pink); wall.position.set(sx * 25, 1.6, 0); wall.castShadow = true; gt.add(wall);
     const coping = new THREE.Mesh(new THREE.BoxGeometry(13.4, 0.3, 1.2), stone); coping.position.set(sx * 25, 3.35, 0); coping.castShadow = true; gt.add(coping);
   }
+  buildGateCourt(gt);
   const plate = new THREE.Mesh(new THREE.PlaneGeometry(12.5, 1.25), new THREE.MeshStandardMaterial({ map: bannerTexture('福州软件职业技术学院', '#a98a80', '#f5e4b8'), roughness: 0.4, metalness: 0.3 }));
   plate.position.set(-25, 2.0, 0.62); gt.add(plate);
   const plate2 = plate.clone(); plate2.material = new THREE.MeshStandardMaterial({ map: bannerTexture('厚德笃行 · 励学强技', '#a98a80', '#f5e4b8'), roughness: 0.4, metalness: 0.3 }); plate2.position.set(25, 2.0, 0.62); gt.add(plate2);
@@ -2459,7 +2509,17 @@ export function createEarlySiteConstruction(U) {
   return { root, update, pitCount: 0, lodChanged: false };
 }
 
-export function createConstruction(U) {
+export async function createConstruction(U, report) {
+  // 分批搭建，保持楼栋及随机数顺序，在主线程上给首次决策和加载动画留出响应时间。
+  let lastYield = performance.now(), count = 0;
+  const checkpoint = async () => {
+    count++;
+    if (performance.now() - lastYield < 45) return;
+    report?.(count / (BUILDINGS.length * 2));
+    if (globalThis.scheduler?.yield) await globalThis.scheduler.yield();
+    else await new Promise(resolve => setTimeout(resolve, 0));
+    lastYield = performance.now();
+  };
   const S = sharedMats();
   const root = new THREE.Group();
   const parts = [];
@@ -2471,6 +2531,7 @@ export function createConstruction(U) {
     };
     b.seed = rand();
     b._parts = b.parts.map((p) => buildPart(b, p, U, root));
+    await checkpoint();
   }
   // ---- crane placement: keep masts clear of every footprint and jibs above everything they can reach
   const foot = [];
@@ -2501,14 +2562,24 @@ export function createConstruction(U) {
       const c = makeCrane(need);
       c.position.set(best[0], 0, best[1]); c.userData.phase = rand() * 6.28; c.userData.b = b; c.userData.i = i;
       c.name = 'tower-crane';   // 游戏层按名字找塔吊（台风抢险要点击它）
+      c.userData.siteKey = b.id + ':' + i;
       root.add(c); cranes.push(c);
       return c;
     });
     parts.push(...b._parts);
+    await checkpoint();
   }
   // gym steel truss + crawler crane
   const gym = BUILDINGS.find((b) => b.id === 'gym');
   const gp = gym.parts[0];
+  // 龙门架轨道在屋面外侧 2.6 m，另给端梁和塔臂宽度留出余量。
+  // 按整圈回转半径筛选，避免只看进场时的朝向，随后塔臂又扫进来。
+  let manualTruss = false;
+  const nearGym = new Set(cranes.filter(c => {
+    const dx = Math.max(0, Math.abs(c.position.x - gp.cx) - gp.w / 2 - 5);
+    const dz = Math.max(0, Math.abs(c.position.z - gp.cz) - gp.d / 2 - 5);
+    return Math.hypot(dx, dz) <= c.userData.jibL + 2;
+  }));
   const trussG = new THREE.Group(); trussG.position.set(gp.cx, gym.height, gp.cz); trussG.name = 'gym-truss';   // 游戏层按名字找原网架（亲手吊装时先藏起来）
   root.add(trussG);
   const latMat = S.mast.clone(); latMat.map = S.mast.map.clone(); latMat.map.repeat.set(gp.w / 2.5, 1); latMat.map.needsUpdate = true; latMat.color.set(0xd8dde2);
@@ -2548,6 +2619,7 @@ export function createConstruction(U) {
   const camp = makeCamp(); camp.g.name = 'worker-camp'; root.add(camp.g);
 
   const trucks = makeSiteTraffic(root);
+  const updateCrew = fieldCrew(root);
   // night welding sparks
   const sparkN = 400;
   const sparkGeo = new THREE.BufferGeometry(); sparkGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(sparkN * 3), 3));
@@ -2571,6 +2643,7 @@ export function createConstruction(U) {
     const dayOf = typeof day === 'function' ? day : () => day;
     const siteDay = env.siteDay ?? (typeof day === 'number' ? day : 666);
     marks.update(siteDay, t, night);
+    const fleet = [];
     let pi = 0;
     for (const b of BUILDINGS) {
       const bd = dayOf(b);
@@ -2608,13 +2681,16 @@ export function createConstruction(U) {
         P.mound.scale.set(Math.max(0.01, moundK) * 10, Math.max(0.01, moundK) * 5, Math.max(0.01, moundK) * 10);
         P.mound.position.y = 0;
         P.exc.visible = !isLink && bd > s.ex0 && bd < s.fd0 + 4;
-        P.exc.position.set(Math.sin(t * 0.2 + b.seed * 9) * P.pw * 0.25, -depth, Math.cos(t * 0.15) * P.pd * 0.2);
-        // 世界坐标：挖掘机挂在带旋转的楼栋分组里，判断镜头距离要用世界位置
-        P.exc.userData.wp.copy(P.exc.position).applyAxisAngle(Y_AXIS, P.grp.rotation.y).add(P.grp.position);
-        P.exc.userData.body.rotation.y = Math.sin(t * 0.8 + b.seed * 6) * 1.2;
-        P.exc.userData.arm.rotation.z = Math.sin(t * 1.3 + b.seed) * 0.3 - 0.2;
-        P.exc.userData.stick.rotation.z = -0.35 + Math.sin(t * 1.3 + b.seed + 1.1) * 0.35;
-        P.exc.userData.bucket.rotation.z = 0.1 + Math.sin(t * 1.3 + b.seed + 2.2) * 0.6;
+        // 暂停的基坑保留挖机原位，复工后再驱动连杆。
+        if (!env.machinery || env.machinery.digging(b.id)) {
+          P.exc.position.set(Math.sin(t * 0.2 + b.seed * 9) * P.pw * 0.25, -depth, Math.cos(t * 0.15) * P.pd * 0.2);
+          // 世界坐标：挖掘机挂在带旋转的楼栋分组里，判断镜头距离要用世界位置
+          P.exc.userData.wp.copy(P.exc.position).applyAxisAngle(Y_AXIS, P.grp.rotation.y).add(P.grp.position);
+          P.exc.userData.body.rotation.y = Math.sin(t * 0.8 + b.seed * 6) * 1.2;
+          P.exc.userData.arm.rotation.z = Math.sin(t * 1.3 + b.seed) * 0.3 - 0.2;
+          P.exc.userData.stick.rotation.z = -0.35 + Math.sin(t * 1.3 + b.seed + 1.1) * 0.35;
+          P.exc.userData.bucket.rotation.z = 0.1 + Math.sin(t * 1.3 + b.seed + 2.2) * 0.6;
+        }
         P.slabs.forEach((sl, i) => {
           const isGymRoof = b.style === 'gym' && i === P.slabs.length - 1;
           sl.visible = !isGymRoof && kSt > 0 && sl.position.y <= Hs + 0.1 && kFa < 1;
@@ -2632,20 +2708,37 @@ export function createConstruction(U) {
         const on0 = s.st0 - 10, off0 = s.fa0 + 18;
         const up = lin(bd, on0, on0 + 6), down = 1 - lin(bd, off0, off0 + 6);
         const k = Math.min(up, down);
-        c.visible = k > 0.001;
+        const wasVisible = c.visible;
+        c.visible = k > 0.001 && !(manualTruss && nearGym.has(c));
+        if (!c.visible) continue;
+        const mode = env.machinery?.crane(c.userData.siteKey, b.id) ?? 'working';
+        if (mode === 'absent') { c.visible = false; continue; }
+        if (env.machinery) {
+          // 优先展示实际派工和已经加固的塔吊。停工时沿用原机位。
+          fleet.push({ c, priority: (mode === 'idle' ? 0 : 2) + Number(wasVisible) });
+        }
+        const secured = mode === 'secured';
+        const working = mode === 'working';
         const mastH = Math.max(14, c.userData.height * Math.min(1, (Hs + 16) / (b.height + 16)));
-        c.userData.mast.scale.y = mastH * k;
-        c.userData.mast.material.map.repeat.y = (mastH * k) / 2;
-        c.userData.head.position.y = mastH * k;
-        c.userData.head.visible = k > 0.95;
+        // 防台时卸下臂架，只留短塔身。退租才移除整台设备。
+        const height = mastH * k * (secured ? 0.28 : 1);
+        c.userData.mast.scale.y = height;
+        c.userData.mast.material.map.repeat.y = height / 2;
+        c.userData.head.position.y = height;
+        c.userData.head.visible = !secured && k > 0.95;
+        c.userData.load.children[1].visible = working;
         const ph = c.userData.phase;
-        c.userData.head.rotation.y = ph + Math.sin(t * 0.35 + ph) * 1.4 + bd * 0.03;
+        if (working) c.userData.head.rotation.y = ph + Math.sin(t * 0.35 + ph) * 1.4 + bd * 0.03;
         const tr = 16 + 22 * (0.5 + 0.5 * Math.sin(t * 0.5 + ph * 2));
-        c.userData.trolley.position.x = tr;
-        const hookY = Math.max(4, mastH * k - (Hs + 4) + 6 * (0.5 + 0.5 * Math.sin(t * 0.7 + ph)));
+        c.userData.trolley.position.x = working ? tr : 4;
+        const hookY = !working ? 2 : Math.max(4, mastH * k - (Hs + 4) + 6 * (0.5 + 0.5 * Math.sin(t * 0.7 + ph)));
         c.userData.cable.scale.y = hookY; c.userData.cable.position.y = -hookY / 2; c.userData.load.position.y = -hookY;
         c.userData.lamps.forEach((l) => { l.visible = night > 0.3; });
       }
+    }
+    if (env.machinery && fleet.length > env.machinery.count) {
+      fleet.sort((a, b) => b.priority - a.priority);
+      for (const { c } of fleet.slice(env.machinery.count)) c.visible = false;
     }
     for (let i = pi; i < U.pits.value.length; i++) U.pitInfo.value[i].set(0, 0, 0, 0);
     updateExcavators(excavators, env.camera);
@@ -2675,9 +2768,9 @@ export function createConstruction(U) {
     } else if (tk >= 1) {
       crawler.position.set(gp.cx, 0, gp.cz + gp.d / 2 + 14);
     }
-    crawler.visible = (lifting || tk >= 1) && gymDay > gym.truss.d0 - 8 && gymDay < gym.truss.d1 + 6;
-    hook.visible = lifted.visible = lifting;
-    gymRoof.visible = gymDay > gym.truss.d1 + 6;
+    crawler.visible = !manualTruss && (lifting || tk >= 1) && gymDay > gym.truss.d0 - 8 && gymDay < gym.truss.d1 + 6;
+    hook.visible = lifted.visible = !manualTruss && lifting;
+    gymRoof.visible = !manualTruss && gymDay > gym.truss.d1 + 6;
     gymRoof.scale.z = lin(gymDay, gym.truss.d1 + 6, gym.truss.d1 + 30) || 0.001;
     gymRoof.position.z = gp.cz - (gp.d + 2) / 2 * (1 - gymRoof.scale.z);
 
@@ -2689,26 +2782,28 @@ export function createConstruction(U) {
     wallFence.g.visible = siteDay > 610;
     camp.g.visible = siteDay > 6 && siteDay < 640;
     camp.update(siteDay);
-    camp.yard.visible = siteDay > 150 && siteDay < 548;
+    camp.yard.visible = siteDay > 150 && (env.machinery ? !env.machinery.yardCleared : siteDay < 548);
     lodChanged = updateExcavators(excavators, env.camera);
     lights.visible = siteDay > 20 && siteDay < 640;
     lights.children.forEach((l) => { if (l.material === S.lamp) l.visible = night > 0.3; });
 
     updateSiteTraffic(trucks, siteDay, t, night);
+    updateCrew(BUILDINGS, env.machinery, env.camera, t);
 
     // sparks at structure tops at night
     const sp = sparks.geometry.attributes.position;
     let n = 0;
-    if (night > 0.3) {
-      const active = BUILDINGS.filter((b) => dayOf(b) > b.sched.st0 && dayOf(b) < b.sched.fa1);
+    if (!env.machinery?.stopped && night > 0.3) {
+      const active = BUILDINGS.filter((b) => (!env.machinery || env.machinery.welding(b.id)) && dayOf(b) > b.sched.st0 && dayOf(b) < b.sched.fa1);
       for (let i = 0; i < sparkN && active.length; i++) {
         const b = active[(i * 7) % active.length];
         const P = b._parts[i % b._parts.length].part;
         const ph = Math.floor(t * 12 + i * 3.7);
         const r1 = Math.abs(Math.sin(ph * 12.9898 + i * 78.233)) % 1, r2 = Math.abs(Math.sin(ph * 39.3468 + i * 11.135)) % 1;
         const s = b.sched;
-        const kSt = lin(day, s.st0, s.st1);
-        const y = day < s.fa0 ? kSt * b.height : b.height * (1 - lin(day, s.fa0, s.fa1));
+        const bd = dayOf(b);
+        const kSt = lin(bd, s.st0, s.st1);
+        const y = bd < s.fa0 ? kSt * b.height : b.height * (1 - lin(bd, s.fa0, s.fa1));
         if (r1 > 0.55) continue;
         sp.setXYZ(n++, P.cx + (r2 - 0.5) * P.w, y + r1 * 2, P.cz + (r1 - 0.25) * P.d);
       }
@@ -2727,7 +2822,14 @@ export function createConstruction(U) {
   markStatic(lights);
   root.updateMatrixWorld(true);
 
-  return { root, update, pitCount: pitList.length, get lodChanged() { return lodChanged; } };
+  return {
+    root, update, pitCount: pitList.length,
+    get lodChanged() { return lodChanged; },
+    setManualTruss(active) {
+      manualTruss = active;
+      trussG.visible = !active;
+    },
+  };
 }
 
 

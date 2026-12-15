@@ -253,6 +253,25 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`校园服务器 http://127.0.0.1:${PORT}/  （独立运行）`);
+// Windows 启动器等本机服务真正就绪再打开页面。固定端口优先，以保留浏览器存档。
+const desktop = process.argv.includes('--open') && process.platform === 'win32';
+let port = PORT;
+server.on('error', error => {
+  if (desktop && error.code === 'EADDRINUSE' && port < PORT + 9) {
+    console.warn(`端口 ${port} 已被使用，换用 ${port + 1}。存档按端口分开，请优先使用原窗口。`);
+    server.listen(++port, '127.0.0.1');
+  } else {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 });
+server.once('listening', () => {
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  console.log(`校园服务器 ${url}  （独立运行）\n关闭此窗口可停止游戏服务。`);
+  if (desktop) {
+    const browser = spawn('explorer.exe', [url], { stdio: 'ignore', windowsHide:true });
+    browser.on('error', () => console.log('请复制上方地址，用 Edge 或 Chrome 打开。'));
+    browser.unref();
+  }
+});
+server.listen(port, '127.0.0.1');

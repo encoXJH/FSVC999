@@ -5,10 +5,10 @@ import { PACKAGES } from './data/packages.js';
 export const SAVE_KEY = 'campus999.save.v1';
 export const SETTINGS_KEY = 'campus999.settings';
 export const STONES_KEY = 'campus999.stones';
-export const JUDGE_BOARD_KEY = 'campus999.judgeBoard';
+export const JUDGE_BOARD_KEY = 'campus999.judgeBoard.v2';
 export const SAVE_VERSION = 1;
 export const DEFAULT_SETTINGS = Object.freeze({
-  quality: 'mid', master: 1, music: 0.7, sfx: 0.8, voice: 0.8,
+  difficulty: 'standard', quality: 'mid', master: 1, music: 0.7, sfx: 0.8, voice: 0.8,
   speech: false, skipTutorial: false,
 });
 
@@ -140,6 +140,7 @@ export function loadSettings(storage = globalThis.localStorage) {
   let saved = {};
   try { saved = JSON.parse(storage?.getItem(SETTINGS_KEY) || '{}'); } catch { /* 损坏设置回默认值 */ }
   const settings = Object.fromEntries(Object.entries(DEFAULT_SETTINGS).map(([key, value]) => [key, saved?.[key] ?? value]));
+  if (!['experience', 'standard', 'challenge'].includes(settings.difficulty)) settings.difficulty = DEFAULT_SETTINGS.difficulty;
   if (!['high', 'mid', 'low'].includes(settings.quality)) settings.quality = DEFAULT_SETTINGS.quality;
   for (const key of ['master', 'music', 'sfx', 'voice']) {
     settings[key] = Number.isFinite(settings[key]) ? Math.max(0, Math.min(1, settings[key])) : DEFAULT_SETTINGS[key];

@@ -1,5 +1,6 @@
 // src/game/site-status.js — 工地此刻的状态读数（纯函数，只读 state）
 // 闲话、聊天都要问"工地现在怎么样"。口径放在一处，免得各处各算一套。
+import { stormPlan } from './site-machinery.js';
 import { PACKAGES } from './data/packages.js';
 import { allocate, canWork } from './alloc.js';
 import { SEMESTER_DAY } from './data/config.js';
@@ -18,13 +19,17 @@ function inPhase(state, phases) {
 
 // 总进度（0–100 的整数）：已完成工作量 / 全部工作量
 export function totalProgress(state) {
+  return Math.round(preciseProgress(state));
+}
+
+export function preciseProgress(state) {
   let total = 0;
   let done = 0;
   for (const [id, def] of Object.entries(PACKAGES)) {
     for (const phase of def.phases) total += wuOf(state, id, phase);
     done += state.packages[id]?.wuDone || 0;
   }
-  return total > 0 ? Math.round(Math.min(1, done / total) * 100) : 0;
+  return total > 0 ? Math.min(1, done / total) * 100 : 0;
 }
 
 // 主体（含网架）已经做完的楼栋包数
@@ -39,7 +44,8 @@ export function toppedCount(state) {
 
 // 正在做外装的楼栋包数
 export function facadeCount(state) {
-  return inPhase(state, ['FA']).length;
+  const assignments = allocate(state);
+  return inPhase(state, ['FA']).filter(([id]) => assignments[id]?.finish > 0).length;
 }
 
 // 剩余工作量最大的未完成包（关键线路）
@@ -58,6 +64,7 @@ export function criticalPackage(state) {
 // 缺塔吊：正在做主体或网架、此刻能施工、分到的塔吊却不够的包（暂停中、等验收的楼不分塔吊，不算缺）。
 // 返回 { total: 一共缺几台, first: 缺得最久的那个包的 id, lack: 它缺几台 }；不缺时 first 为 null
 export function craneShortage(state) {
+  if (stormPlan(state).restricted) return { total: 0, first: null, lack: 0 };
   const assignments = allocate(state);
   let total = 0;
   let first = null;
@@ -75,6 +82,7 @@ export function craneShortage(state) {
 
 // 租了却没分到活儿的塔吊台数
 export function craneIdle(state) {
+  if (stormPlan(state).restricted) return 0;
   const assignments = allocate(state);
   const used = Object.values(assignments).reduce((sum, a) => sum + (a.cranes || 0), 0);
   return Math.max(0, state.cranes.n - used);
