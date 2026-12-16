@@ -21,6 +21,7 @@ export function showTitle({
   chapters = [],
   onSettings,
   onFilmChange,
+  onChooseDifficulty,
 } = {}) {
   return new Promise((resolve) => {
     const overlay = element('div', '');
@@ -111,6 +112,7 @@ export function showTitle({
     function start() {
       select(panel.difficulty);
       difficulty.showModal();
+      onChooseDifficulty?.();
       options[levels.findIndex(([key])=>key===selected)].focus();
     }
     const preview = element('aside','mode-preview');

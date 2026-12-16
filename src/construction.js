@@ -2769,7 +2769,8 @@ export async function createConstruction(U, report) {
         P.grp.visible = bd >= s.ex0;
         if (pitOn && !isLink && pi < U.pits.value.length) {
           U.pits.value[pi].set(P.grp.position.x, P.grp.position.z, P.pw / 2, P.pd / 2);
-          U.pitInfo.value[pi].set(-P.grp.rotation.y, 1, 0, 0);
+          const angle = -P.grp.rotation.y;
+          U.pitAxes.value[pi].set(Math.cos(angle), Math.sin(angle));
           pi++;
         }
       }
@@ -2809,7 +2810,7 @@ export async function createConstruction(U, report) {
       fleet.sort((a, b) => b.priority - a.priority);
       for (const { c } of fleet.slice(env.machinery.count)) c.visible = false;
     }
-    for (let i = pi; i < U.pits.value.length; i++) U.pitInfo.value[i].set(0, 0, 0, 0);
+    U.pitCount.value = pi;
     updateExcavators(excavators, env.camera);
 
     // gym truss

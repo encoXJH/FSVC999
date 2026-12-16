@@ -488,9 +488,7 @@ function addCompactPanelControls(gameUi, hudMain) {
   return { selectPanel, metricsButton: buttons.find(([key]) => key === 'metrics')[1] };
 }
 
-// 标题选择后才启动 WebGL；预热只做当前入口用得到的场景。
 // 镜头飞行与工地即时反馈用的聚焦光圈；光圈只表达指挥目标，不改变施工数值。
-// 单独抽出来是因为它要在加载阶段创建，好让它的着色器也一起预热（否则第一次点楼时会编译一次）。
 function createFocusMarker() {
   const focusMarker = new THREE.Group();
   focusMarker.name = 'command-focus-marker';
@@ -503,27 +501,14 @@ function createFocusMarker() {
   return { focusMarker, markerRing, markerMat };
 }
 
-async function prepareGameScene({ earlySite, warmIntro, applyQuality }) {
-  await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+async function prepareGameScene({ earlySite, applyQuality }) {
   await loadRendering();
   applyQuality();
   await core.init({ earlySite });
-  if (!earlySite) await core.initSurroundings();
-  core.resize(); // 加载资源期间可能已经有过一次窗口缩放。
-  const marker = createFocusMarker();
-  // 在加载页把施工各阶段的着色器预热掉，避免游玩中首次出现某种机械或景观时卡一下。
-  // 短章只覆盖场平，没有楼和塔吊，预热没有意义。
-  if (!earlySite) await core.warmConstructionShaders({ before: 92, after: 98, label: '预热施工画面…', extra: [marker.focusMarker] });
-  // 开场倒带会经过早期施工阶段：再按影片的镜头画两帧，倒带途中就不会首次编译。
-  if (warmIntro) {
-    document.getElementById('loadText').textContent = '预热开场画面…';
-    document.getElementById('loadBar').style.width = '99%';
-    for (const t of [15, 40]) window.renderAt(t, true, true, true, true);
-    window.renderAt(0, true, true, false, false);
-  }
+  if (!earlySite) await core.initSurroundings({ compile: false });
+  core.resize();
   core.renderer.shadowMap.autoUpdate = false;
-  finishLoading();
-  return marker;
+  return createFocusMarker();
 }
 
 async function startGame() {
@@ -540,9 +525,9 @@ async function startGame() {
   const settings = loadSettings();
   let scenePrepared = false, appliedQuality;
   let marker = null;   // 加载阶段创建的聚焦光圈，游戏主流程复用它
-  async function launchScene({ earlySite = false, warmIntro = false } = {}) {
+  async function launchScene({ earlySite = false } = {}) {
     startGameLoading();
-    marker = await prepareGameScene({ earlySite, warmIntro, applyQuality: () => setQuality(settings.quality) });
+    marker = await prepareGameScene({ earlySite, applyQuality: () => setQuality(settings.quality) });
     scenePrepared = true;
     if (settings.quality !== appliedQuality) setQuality(settings.quality);
   }
@@ -595,8 +580,17 @@ async function startGame() {
     else if (q.has('chapter')) choice = { action: 'chapter', chapter: q.get('chapter') };
     else {
       const saveError = saved.reason === 'version' ? '存档来自旧版本，请重新开始' : saved.reason === 'corrupt' ? '存档损坏，请重新开始' : '';
+      // 首页只预取模块，进入难度选择时才提前准备地形。
+      const preload = document.createElement('link');
+      preload.rel = 'modulepreload';
+      preload.href = new URL('../main.js', import.meta.url).href;
+      document.head.appendChild(preload);
       choice = await showTitle({
         panel: settingsPanel,
+        onChooseDifficulty() {
+          // 真正进入时由 launchScene 等待同一任务，并负责处理加载失败。
+          void loadRendering().then(() => core.prepareLandscape()).catch(() => {});
+        },
         shouldConfirmNew: () => readSave().ok,
         stones: readStones(),
         saveError,
@@ -623,7 +617,7 @@ async function startGame() {
         core.renderer.shadowMap.autoUpdate = false;
         // Low quality: finish the optional town build before enabling the
         // excavator. Its synchronous mesh generation otherwise stalls input.
-        if (settings.quality === 'low') await core.initSurroundings({reportProgress:false,optional:true});
+        if (settings.quality === 'low') await core.initSurroundings({reportProgress:false,optional:true,compile:false});
         begin();
         finishLoading();
       } catch (error) {
@@ -656,8 +650,8 @@ async function startGame() {
     }
     if (!resume && choice.action !== 'chapter') saveEnabled = true;
     if (choice.action === 'chapter' && !echoTrial) startGameLoading();
-    await launchScene({ earlySite: echoTrial, warmIntro: !resume });
-    if (!resume) await playIntro(core, audio);
+    await launchScene({ earlySite: echoTrial });
+    if (!resume) await playIntro(core, audio, finishLoading);
     document.getElementById('ui').style.display = 'none';
     state = judgeChapter ? createState(seed) : resume ? (chapterState || continued.state) : createState(seed);
   } else {
@@ -931,6 +925,7 @@ async function startGame() {
   // manual 为 true 表示玩家自己选了速度（顶栏按钮、键盘、调试接口）；
   // 对讲发送、招人引导、动手玩法这些自动暂停不算，否则玩法结束后不会恢复速度。
   function changeSpeed(value, manual = false) {
+    if (value !== 0 && !Object.hasOwn(echoTrial || demoMode ? DEMO_SPEEDS : SPEEDS, value)) return;
     speedRevision++;
     if (manual) manualSpeedRevision++;
     speed = value;
@@ -1194,7 +1189,6 @@ async function startGame() {
     prepPanel.start(prepSession, TYPHOON_PREP_SECONDS);
     // 抢险时把会挡住目标的界面收起来：调度面板、调试面板
     dispatchPanel.setVisible(false);
-    document.querySelector('#debug-panel')?.style.setProperty('display', 'none');
     radio.addLine('zhou', fill(TYPHOON_PREP_TEXT.alarm, { seconds: TYPHOON_PREP_SECONDS }), { typewriter: true });
     audio.play('sfx_alarm.mp3', 'sfx', 1);
     camFly.flyTo(prepView.center(), prepView.radius(), isRetry ? 0.5 : 0.9);
@@ -1210,7 +1204,6 @@ async function startGame() {
     prepPanel.hide();   // 两条路径（玩家点"继续"、调试接口）都把面板收起来
     flyBack();
     dispatchPanel.setVisible(true);
-    document.querySelector('#debug-panel')?.style.removeProperty('display');
     if (!Object.hasOwn(TYPHOON_EVENTS, eventId)) return;
     // 完成度换算成原来的三档，再按档位对应的原选项键结算：
     // 费用、旗标、记忆、台词全部沿用原事件，游戏数值不变。
@@ -1280,7 +1273,6 @@ async function startGame() {
     for (const key of Object.keys(trussKeys)) trussKeys[key] = false;
     trussPanel.start(trussSession, { last: isRetry ? lastTrussAttempt : null });
     dispatchPanel.setVisible(false);
-    document.querySelector('#debug-panel')?.style.setProperty('display', 'none');
     blurFieldFocus();
     cameraRig.pan?.setKeyboardEnabled(false);   // 方向键归吊钩
     cameraRig.setViewShortcutsEnabled?.(false);   // 相机的 R / T 停用，R 改为回到吊装默认机位
@@ -1309,7 +1301,6 @@ async function startGame() {
     if (!camFly.flying) cameraRig.controls.enabled = true;   // 镜头飞回玩法开始前的位置时，由飞行器到位后放开
     cameraRig.setViewShortcutsEnabled?.(true);
     dispatchPanel.setVisible(true);
-    document.querySelector('#debug-panel')?.style.removeProperty('display');
     // 调试接口可能已经结算过（事件不再是 E18）：不重复结算
     if (eventId !== 'E18' || !optionKey) return;
     const settled = settleHandsOn(state, 'E18', optionKey);
@@ -1560,7 +1551,6 @@ async function startGame() {
     cameraRig.setViewShortcutsEnabled?.(true);
     if (!camFly.flying) cameraRig.controls.enabled = true;   // 镜头飞回玩法开始前的位置时，由飞行器到位后放开
     dispatchPanel.setVisible(true);
-    document.querySelector('#debug-panel')?.style.removeProperty('display');
     if (active !== eventId || !optionKey) return;
     const settled = settleHandsOn(state, eventId, optionKey);
     if (!settled) return;
@@ -1637,7 +1627,6 @@ async function startGame() {
   function beginHandsOn(view, speaker, brief, shot = null) {
     const cam = shot || { center: view.center, from: view.cameraFrom };
     dispatchPanel.setVisible(false);
-    document.querySelector('#debug-panel')?.style.setProperty('display', 'none');
     cameraRig.pan?.setKeyboardEnabled(false);   // 方向键归布料杆 / 抽水管
     cameraRig.setViewShortcutsEnabled?.(false);   // 相机的 R / T 停用，R 改为回到默认机位
     camFly.flyTo(cam.center, 46, 0.9, cam.from);
@@ -1661,7 +1650,6 @@ async function startGame() {
     cameraRig.setViewShortcutsEnabled?.(true);
     if (!camFly.flying) cameraRig.controls.enabled = true;   // 镜头飞回玩法开始前的位置时，由飞行器到位后放开
     dispatchPanel.setVisible(true);
-    document.querySelector('#debug-panel')?.style.removeProperty('display');
     // 调试接口可能已经结算过（事件不再是这个事件）：不重复结算
     if (active !== eventId || !optionKey) return;
     const settled = settleHandsOn(state, eventId, optionKey);
@@ -1717,7 +1705,7 @@ async function startGame() {
     if (!key) return;
     // 打开了设置、事件卡或节气册时不动
     if (otherPanelOpen()) return;
-    claimHandsOnKey(e);   // 空格是"暂停"的快捷键，玩法期间归出料（抽水）；焦点在输入框里也归玩法
+    claimHandsOnKey(e);   // 空格用于出料（抽水）；焦点在输入框里也归玩法
     handsOnKeys[key] = true;
   });
   window.addEventListener('keyup', (e) => {
@@ -1747,7 +1735,6 @@ async function startGame() {
     inspectionLeftMs = INSPECTION_SECONDS * 1000;
     inspectionPanel.start(inspectionSession, INSPECTION_SECONDS);
     dispatchPanel.setVisible(false);
-    document.querySelector('#debug-panel')?.style.setProperty('display', 'none');
     radio.addLine('zhou', INSPECTION_TEXT.brief, { typewriter: true });
     audio.play('sfx_alarm.mp3', 'sfx', 0.6);
     camFly.flyTo(inspectionView.center(), inspectionView.radius(), 1.0);
@@ -1763,7 +1750,6 @@ async function startGame() {
     inspectionPanel.hide();
     flyBack();
     dispatchPanel.setVisible(true);
-    document.querySelector('#debug-panel')?.style.removeProperty('display');
     if (eventId !== 'E15' || !optionKey) return;
     const settled = settleHandsOn(state, 'E15', optionKey);
     if (!settled) return;
@@ -2085,7 +2071,7 @@ async function startGame() {
     try {
       const result = await localRadio(state, text);
       const speedAction = result.actions.find((action) => action.op === 'speed');
-      if (speedAction) requestedSpeed = Math.max(0, Math.min(3, Math.round(Number(speedAction.value) || 0)));
+      if (speedAction && Object.hasOwn(SPEEDS, speedAction.value)) requestedSpeed = speedAction.value;
       const cameraAction = result.actions.find((action) => action.op === 'camera');
       const packageAction = result.actions.find((action) => ['set_priority', 'lock', 'unlock'].includes(action.op) && action.pkg);
       if (cameraAction) {
@@ -2313,7 +2299,12 @@ async function startGame() {
 
   // 表单控件保留原生 Tab、空格和数字键；画布上 Tab 收起面板，P 键打开档案。
   document.addEventListener('keydown', (e) => {
-    if (settingsPanel.visible || homeVisible || endingStarted || e.repeat || e.ctrlKey || e.metaKey || e.altKey || echoTrial || e.target.closest?.('input,textarea,select,button,summary,.crew-row,[contenteditable="true"]')) return;
+    if (settingsPanel.visible || homeVisible || endingStarted || e.repeat || e.ctrlKey || e.metaKey || e.altKey || echoTrial) return;
+    if (e.target.closest?.('#hud-top .speed button') && ['1', '2'].includes(e.key)) {
+      if (!handsOnActive()) changeSpeed(Number(e.key), true);
+      return;
+    }
+    if (e.target.closest?.('input,textarea,select,button,summary,.crew-row,[contenteditable="true"]')) return;
     if (e.key === 'Tab') {
       if (e.target === canvas || trailCard.visible || gameUi.classList.contains('scene-focus') || e.target.closest?.('.manager-decision')) return;
       e.preventDefault();
@@ -2321,14 +2312,13 @@ async function startGame() {
       compactPanels.selectPanel('');
     } else {
       if (handsOnActive()) return;   // 动手玩法期间速度快捷键不生效，结束后恢复原速度
-      if (e.code === 'Space') { e.preventDefault(); changeSpeed(speed === 0 ? lastNonZeroSpeed : 0, true); }
-      else if (e.key.toLowerCase() === 'p') roster.toggle();
+      if (e.key.toLowerCase() === 'p') roster.toggle();
       else if (e.key.toLowerCase() === 'j') almanac.toggle();
-      else if (['1', '2', '3'].includes(e.key)) changeSpeed(Number(e.key), true);
+      else if (['1', '2'].includes(e.key)) changeSpeed(Number(e.key), true);
     }
   });
 
-  // 速度档位：0 暂停，1/2/3 对应 SPEEDS
+  // 速度档位：0 供剧情和引导自动暂停，玩家可选 1 / 2
   let acc = 0;  // 小数天累加器
   const vis = new Map();
   const renderBuildings = echoTrial ? [] : BUILDINGS;  // b.id → 当前平滑后的 vday
@@ -2960,14 +2950,6 @@ async function startGame() {
     },
   } : {};
   if(development) window.__game=sessionTools;
-  const debugPanel = debug ? (await import('./ui/debug.js')).createDebugPanel(gameUi, state, {
-    jump: sessionTools.jump,
-    addCash: sessionTools.addCash,
-    triggerEvent: sessionTools.triggerEvent,
-  }) : null;
-  if (debugPanel) document.addEventListener('keydown', (event) => {
-    if (event.key === 'F2') { event.preventDefault(); debugPanel.toggle(); }
-  });
 
   // 快进参数
   const jumpTo = Number(q.get('jump') || 0);
@@ -2988,7 +2970,6 @@ async function startGame() {
   let siteTime = 0, stoppedLastFrame = false;
   let machineAssignments = allocate(state);
   let machineDay = state.day, lastFleet = state.cranes.n;
-  let fps = 0, fpsFrames = 0, fpsMark = performance.now();
 
   let echoScenePrimed = !echoTrial;
   let renderedArea = innerWidth * innerHeight;
@@ -3397,7 +3378,6 @@ async function startGame() {
       syncUiState();
       syncFilmText();
       judgeBar?.update();
-      debugPanel?.update(fps, assignments);
       if (roster.visible) roster.update();
       while (!modal.visible && state.tutorialLines?.length) {
         const g = state.tutorialLines.shift();
@@ -3436,12 +3416,6 @@ async function startGame() {
     const interval=settings.fps==='auto'?0:1000/Number(settings.fps);
     if(interval && now+.5<nextRender){requestAnimationFrame(frame);return;}
     nextRender=(nextRender>0 && now-nextRender<interval ? nextRender : now)+interval;
-    fpsFrames++;
-    if (now - fpsMark >= 500) {
-      fps = fpsFrames * 1000 / (now - fpsMark);
-      fpsFrames = 0;
-      fpsMark = now;
-    }
     if (!errorVisible) {
       try { frameBody(); } catch (error) { showGameError(error); }
     }
@@ -3449,6 +3423,7 @@ async function startGame() {
   }
   let uiAcc = 0;
   frame();
+  finishLoading();
   if (echoTrial) {
     // 先交给玩家雨前选择；可选远景稍后补齐，失败也不影响现场。
     const surroundings = () => {

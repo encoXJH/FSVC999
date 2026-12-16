@@ -3,7 +3,7 @@ import { ECHO_CHAPTER } from './echo-trial.js';
 
 export const TUTORIAL = Object.freeze([
   { id: 'G1', trigger: 'E01_end', text: '场平建议用 4 个土方队。点上方金色按钮，或对讲说“招四个土方队”。5 天后进场。', dispatch: 'earth' },
-  { id: 'G2', trigger: 'first_radio', text: '时间可以按空格暂停，按 1、2、3 调速度：1× 每秒过一天，4× 最快。', highlight: 'speed' },
+  { id: 'G2', trigger: 'first_radio', text: '按 1 或 2 调整速度。1× 每秒过一天，2× 每秒过两天。', highlight: 'speed' },
   { id: 'G3', trigger: 'earth_arrive', text: '挖机到了。点「工程包」看场平进度，点「现场调度」安排下一批工人。', highlight: 'packages' },
   { id: 'G4', trigger: 'E02_end', text: '场地清出来了，下一步靠结构队做基础、盖主体。先在「现场调度」给结构队点 ＋ 招人、塔吊点 ＋ 租设备，都要等进场。进场以后直接点楼，把队伍指派给它：指派过的满效率，自己找活的只有九成；不指派也会自己找活干。现场调度的「使用说明」里有用工参考。', dispatch: 'structure' },
   { id: 'G5', trigger: 'first_ST', text: '开始盖主体了，混凝土会自动补货。塔吊不够时楼名旁会有警示，可以点楼把塔吊指派给它，或到「现场调度」多租。', dispatch: 'crane' },
@@ -18,7 +18,7 @@ export const TUTORIAL = Object.freeze([
 export const TUTORIAL_STEWARD = Object.freeze([
   { id: 'S1', trigger: 'E01_end', text: '经理，招人、租塔吊这些排工的事，我先替你盯着，想自己来随时把顶栏的「托管」关掉。你把心思放在天时上：每到一个节气，工地上会有一件事要你拿主意，顺着节气做，活就干得快。', highlight: 'steward' },
   { id: 'S2', trigger: 'first_term', text: '刚才那张是节气卡。答对叫“顺时”，全场工效涨半个月；答错叫“逆时”，会慢一些。答过的节气都收在顶栏的「节气册」里，按 J 也能打开。', highlight: 'term' },
-  { id: 'S3', trigger: 'earth_arrive', text: '挖机到了。你看左边，每个工程包都有进度条，鼠标放到楼上也能看。时间可以按空格暂停，按 1、2、3 调速度：1× 每秒过一天，4× 最快。', highlight: 'packages' },
+  { id: 'S3', trigger: 'earth_arrive', text: '挖机到了。你看左边，每个工程包都有进度条，鼠标放到楼上也能看。按 1 或 2 调整速度。1× 每秒过一天，2× 每秒过两天。', highlight: 'packages' },
   { id: 'S4', trigger: 'first_rain', text: '下雨了。雨天施工节奏由你定：「现场调度 → 施工政策 → 雨天」，选“雨天减速”会慢一点，选“冒雨施工”能抢进度，但更伤安全和质量。', dispatch: 'rain' },
   { id: 'S5', trigger: 'day_30', text: '第一笔进度款到了。甲方每 30 天按完成量付 90%，材料钱是当场就花出去的，账要算细。', highlight: 'cash' },
   { id: 'S6', trigger: 'first_memory_event', text: '你的每个选择，大家都记着。想聊天，就直接喊名字，比如"阿芳，立夏吃什么"。', highlight: 'radio' },
@@ -43,7 +43,7 @@ export const SITE_GUIDANCE = Object.freeze({
   title: '工地正在等施工队伍',
   pause: '已暂停时间：先让对应工种进场，校园才会真正开始生长。',
   later: '暂不招募',
-  resumeHint: '预计第 {day} 天进场。时间仍暂停，点 1× 或按空格继续。',
+  resumeHint: '预计第 {day} 天进场。时间仍暂停，点 1× 或 2× 继续。',
   arrive: '队伍将在 5 天后进场，施工画面会随实际进度变化。',
   earth: { text: '场地和基坑还空着。先招 4 个土方队，场平、开挖和室外工程才有施工力量。', action: '招 4 个土方队并继续', n: 4 },
   structure: { text: '已有工作面可以施工，但结构队是 0。招募结构队后，基础、主体和网架才会逐步出现。', action: '招 4 个结构队并继续', n: 4 },
@@ -103,8 +103,8 @@ export const REPLY_ROUTE = Object.freeze({
   ask_advice: 'li', camera: 'li', unknown: 'li',
 });
 
-// 速度档位在顶栏和对讲里的名字（数值在 data/config.js 的 SPEEDS：1× 每秒 1 天，2× 每秒 2 天，4× 每秒 4 天）
-export const SPEED_LABELS = Object.freeze({ 0: '暂停', 1: '1×', 2: '2×', 3: '4×' });
+// 速度档位在顶栏和对讲里的名字（数值在 data/config.js 的 SPEEDS：1× 每秒 1 天，2× 每秒 2 天）
+export const SPEED_LABELS = Object.freeze({ 1: '1×', 2: '2×' });
 
 // 指令回话（04-STORY §8.1）：由负责这一块的工友用自己的话说，句子里带具体的数字。
 // 原来的实现让角色复述系统摘要（"已招募土方队 ×2"），这组模板一直没有被用上。

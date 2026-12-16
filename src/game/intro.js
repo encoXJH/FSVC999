@@ -1,7 +1,7 @@
 // src/game/intro.js — 成品校园到第 1 天的短开场（任意键跳过）
 import { INTRO_TEXT as T, SCHOOL } from './data/campus.js';
 
-export function playIntro(core, audio) {
+export function playIntro(core, audio, onFirstFrame) {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.id = 'intro-overlay';
@@ -23,9 +23,10 @@ export function playIntro(core, audio) {
     const counter = document.getElementById('counter');
     document.getElementById('ui').style.display = '';
     let running = true;
-    let start = performance.now();
+    let start;
     let switched = false;
     window.renderAt(27.5, true, true, true);
+    onFirstFrame?.();
     const done = (event) => {
       if (!running) return;
       if (event?.type === 'keydown') {
@@ -43,6 +44,7 @@ export function playIntro(core, audio) {
     document.addEventListener('pointerdown', done);
     function frame(now) {
       if (!running) return;
+      start ??= now;
       const elapsed = (now - start) / 1000;
       if (elapsed < 2.4) window.renderAt(27.5 + Math.min(elapsed, 1.5) * 0.5, true, false, true);
       else {

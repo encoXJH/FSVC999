@@ -423,12 +423,11 @@ export function parseOffline(text, state) {
     }
     if (s.includes('回到全景')) { actions.push({ op: 'camera', target: 'overview' }); continue; }
 
-    // 8. 速度。"暂停"后面还跟着别的词（"暂停加班""暂停浇筑"）时不是暂停时间，交给前面的规则处理。
-    if (s === '暂停' || (s.includes('暂停') && !findTrade(s) && !Object.keys(POLICY_WORDS).some((w) => s.includes(w)) && !CONCRETE_PATTERN.test(s))) { actions.push({ op: 'speed', value: 0 }); continue; }
+    // 8. 经营速度。工程包停工由上面的调度规则处理。
     if (s.includes('继续')) { actions.push({ op: 'speed', value: 1 }); continue; }
     if (s.includes('快一点') || s.includes('加快') || s.includes('加速') || s.includes('快点')) { actions.push({ op: 'speed', value: 2 }); continue; }
     if (s.includes('慢一点') || s.includes('放慢') || s.includes('慢点')) { actions.push({ op: 'speed', value: 1 }); continue; }
-    const speedMatch = s.match(/([123])倍速/);
+    const speedMatch = s.match(/(?<!\d)([12])倍速/);
     if (speedMatch) { actions.push({ op: 'speed', value: Number(speedMatch[1]) }); continue; }
 
     // 9. 局势分析：检查整个输入是否包含局势词（避免分句后人名单独成句）

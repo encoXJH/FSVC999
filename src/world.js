@@ -558,18 +558,21 @@ export function createGround(satTex, site, U) {
       // 场地画布比卫星底图多出 ML、MT 的边距
       uSite0: { value: new THREE.Vector2(ux(-ML), uz(-MT)) }, uSite1: { value: new THREE.Vector2(SAT.x1, SAT.z1) },
       uSiteOfs: { value: new THREE.Vector2(ML, MT) }, uSatSize: { value: new THREE.Vector2(1920, 1080) },
-      uDay: U.day, uWet: U.wet, uSkyH: U.skyHorizon, uPits: U.pits, uPitInfo: U.pitInfo, uNight: U.night,
+      uDay: U.day, uWet: U.wet, uSkyH: U.skyHorizon, uPits: U.pits, uPitAxes: U.pitAxes, uPitCount: U.pitCount, uNight: U.night,
     });
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvW=(modelMatrix*vec4(transformed,1.)).xyz;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
       varying vec3 vW; uniform sampler2D uSat,uFinal,uDayMap,uMask; uniform vec2 uSat0,uSat1,uSite0,uSite1,uSiteOfs,uSatSize;
-      uniform float uDay,uWet,uNight; uniform vec3 uSkyH; uniform vec4 uPits[${MAX_PITS}]; uniform vec4 uPitInfo[${MAX_PITS}];
+      uniform float uDay,uWet,uNight; uniform vec3 uSkyH; uniform vec4 uPits[${MAX_PITS}]; uniform vec2 uPitAxes[${MAX_PITS}]; uniform int uPitCount;
       float gWater=0., puddle=0.; ${NOISE}
       float coastX(float z){ return 700.-0.2*z+28.*sin(z*0.0042)+14.*sin(z*0.013+1.3); }`)
       .replace('#include <map_fragment>', `
-      for(int i=0;i<${MAX_PITS};i++){ vec4 p=uPits[i]; vec4 q=uPitInfo[i]; if(q.y<0.01) continue;
-        vec2 d=vW.xz-p.xy; float c=cos(q.x), s=sin(q.x); vec2 l=vec2(c*d.x-s*d.y, s*d.x+c*d.y);
+      // Only the first uPitCount entries are active. Axes are shared across fragments.
+      for(int i=0;i<uPitCount;i++){
+        vec4 p=uPits[i]; vec2 axis=uPitAxes[i];
+        vec2 d=vW.xz-p.xy;
+        vec2 l=vec2(axis.x*d.x-axis.y*d.y, axis.y*d.x+axis.x*d.y);
         if(abs(l.x)<p.z && abs(l.y)<p.w) discard; }
       vec2 suv=(vW.xz-uSite0)/(uSite1-uSite0);                         // 场地画布 UV
       vec2 atv=(suv*(uSatSize+uSiteOfs)-uSiteOfs)/uSatSize;             // 卫星底图 UV（同一世界位置）

@@ -6,9 +6,8 @@ export const START_DATE = '2023-03-01';
 export const DEADLINE = 999;
 export const SEMESTER_DAY = 916;
 export const HARD_CAP = 1199;
-// 档位 → 每秒推进的天数。1× 从每秒 2 天放慢到每秒 1 天（用户试玩后说"整体节奏太快，没有沉浸感"）：
-// 1× 跑完 999 天约 17 分钟，原来只要 8 分钟；原来的 1×/2× 现在是 2×/4×。
-export const SPEEDS = Object.freeze({ 1: 1, 2: 2, 3: 4 });
+// 正式经营的两个档位，每秒推进的天数。
+export const SPEEDS = Object.freeze({ 1: 1, 2: 2 });
 // 无人演示（?demo=1）和惊蛰短章不按正式局的节奏走：沿用原来的档位表（3 档 = 每秒 8 天），录像和短试玩的时长不变。
 export const DEMO_SPEEDS = Object.freeze({ 1: 2, 2: 4, 3: 8 });
 export const INIT = Object.freeze({ morale: 70, safety: 70, trust: 60, ownFunds: 3000 });

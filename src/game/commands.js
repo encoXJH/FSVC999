@@ -101,7 +101,7 @@ function checkActionSchema(cmd, online) {
       if (!hasOwn(PACKAGES, cmd.target) && !['overview', 'stone'].includes(cmd.target)) return bad('bad_target', '没有这个镜头目标');
       break;
     case 'speed':
-      if (!isInt(cmd.value, 0, 3)) return bad('bad_speed', '速度只能是 0/1/2/3');
+      if (!isInt(cmd.value, 1, 2)) return bad('bad_speed', '速度只能是 1× 或 2×');
       break;
   }
   return { ok: true };

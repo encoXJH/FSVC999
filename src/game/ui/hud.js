@@ -25,10 +25,8 @@ export function createHud(root, state, onSpeed, { onSettings, onHome, onAlmanac,
     <span class="cash"></span>
     <span class="progress"></span>
     <span class="speed">
-      <button data-s="0" title="暂停（空格）">⏸</button>
       <button data-s="1" title="1×（按 1）：每秒 1 天，从容地看工地">1×</button>
       <button data-s="2" title="2×（按 2）：每秒 2 天">2×</button>
-      <button data-s="3" title="4×（按 3）：每秒 4 天，最快">4×</button>
     </span>
     <span class="hud-nav">
       <button id="hud-almanac"></button>
@@ -76,7 +74,11 @@ export function createHud(root, state, onSpeed, { onSettings, onHome, onAlmanac,
   }
 
   function setSpeed(s) {
-    for (const b of speedBtns) b.classList.toggle('on', Number(b.dataset.s) === s);
+    for (const b of speedBtns) {
+      const selected = Number(b.dataset.s) === s;
+      b.classList.toggle('on', selected);
+      b.setAttribute('aria-pressed', String(selected));
+    }
   }
 
   function update() {
