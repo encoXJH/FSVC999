@@ -1,7 +1,7 @@
 // src/game/intro.js — 成品校园到第 1 天的短开场（任意键跳过）
 import { INTRO_TEXT as T, SCHOOL } from './data/campus.js';
 
-export function playIntro(core) {
+export function playIntro(core, audio) {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.id = 'intro-overlay';
@@ -12,7 +12,8 @@ export function playIntro(core) {
     const line = document.createElement('div');
     line.textContent = T.contract;
     const sub = document.createElement('div');
-    sub.textContent = T.empty;
+    sub.textContent = '项目部，收到请回答。';
+    audio?.play('sfx_radio_static.mp3','sfx',.32);
     sub.style.cssText = 'font-size:16px;color:#eee;margin-top:10px';
     overlay.append(school, line, sub);
     document.body.appendChild(overlay);
@@ -47,6 +48,8 @@ export function playIntro(core) {
       else {
         if (!switched) {
           switched = true;
+          sub.textContent = '收到。可以开工。';
+          audio?.play('sfx_radio_click.mp3','sfx',.65);
           core.updateScene(1, performance.now() / 1000, { night: 0, siteDay: 1 });
           core.renderer.shadowMap.needsUpdate = true;
         }

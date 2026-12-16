@@ -135,6 +135,8 @@ function resolveDefinition(state, event) {
         : resolved.options[index].effects;
       resolved.options[index] = {
         ...resolved.options[index],
+        ...(event.id === 'E03' && resolved.modifyA.cash != null
+          ? {hint:resolved.options[index].hint.replace(/^\d+/,String(Math.abs(resolved.modifyA.cash)))} : {}),
         effects: mergeEffects(baseEffects, changes),
       };
     }

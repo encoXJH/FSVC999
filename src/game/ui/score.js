@@ -14,7 +14,7 @@ const DIMENSIONS = Object.freeze([
 
 // showResults：正常流程的评分页也显示竣工对照和"这局发生的事"。
 // 原来这些只在竣工演出的"直接看本局成果"捷径里显示；那个按钮按用户要求去掉了，内容改到这里。
-export function showScore(content, state, { quick = false, onBook, showResults = false } = {}) {
+export function showScore(content, state, { quick = false, onBook, onReplay, showResults = false } = {}) {
   const overlay = document.createElement('section');
   overlay.id = 'score-screen';
   overlay.className = 'score-screen';
@@ -183,6 +183,23 @@ export function showScore(content, state, { quick = false, onBook, showResults =
   restart.className = 'ending-button';
   restart.textContent = '再建一次';
   restart.addEventListener('click', () => { location.href = '?mode=game'; });
+  if(onReplay) {
+    const replay = document.createElement('button');
+    replay.className = 'ending-button';
+    replay.textContent = '重看本局建设电影';
+    replay.onclick = async () => {
+      if(replay.disabled) return;
+      overlay.style.display = 'none';
+      replay.disabled = true;
+      try { await onReplay(); }
+      finally {
+        overlay.style.display = '';
+        replay.disabled = false;
+        replay.focus({preventScroll:true});
+      }
+    };
+    page.appendChild(replay);
+  }
   page.appendChild(restart);
   document.body.appendChild(overlay);
   return { overlay, page, restart, stoneInput, stoneStatus };

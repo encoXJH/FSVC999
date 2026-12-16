@@ -28,6 +28,14 @@ export function yardCleared(state) {
   return state.day >= until;
 }
 
+export function yardRemaining(state){
+  if(yardCleared(state))return 0;
+  if(!state.flags.E21_done)return 1;
+  const duration=state.flags.E21_choice==='B'?40:5;
+  const end=state.flags.yardClearDay??((state.events.fired.E21||0)+duration);
+  return Math.max(0,Math.min(1,(end-state.day)/duration));
+}
+
 export function siteMachinery(state, assignments, buildingPackages, prep) {
   const plan = stormPlan(state);
   const stopped = plan.stopped || materialsCutOff(state) || siteShutdown(state);
@@ -42,7 +50,8 @@ export function siteMachinery(state, assignments, buildingPackages, prep) {
   };
   let repair = state.flags.R04_choice === 'A' && state.events.fired.R04 + 5 > state.day;
   return {
-    yardCleared: yardCleared(state),
+    staffed:Object.values(assignments).some(a=>a.earth || a.structure || a.finish),
+    yardCleared: yardCleared(state), yardRemaining:yardRemaining(state),
     digging: bid => !!job(bid)?.earth && !(state.events.active === 'E03' && state.events.activePkg === buildingPackages.get(bid)),
     welding: bid => !!job(bid)?.structure,
     pausedForRepair: repair,

@@ -40,6 +40,51 @@ export function createTrailSceneView(scene, camera, canvas) {
       block.rotation.y = angle;
     }
   }
+  // 井圈的石块按弦长收口，消除楔形缺口。
+  for (const block of well.children.slice(2)) {
+    block.castShadow = block.receiveShadow = true;
+  }
+  // 按石块所在半径收窄内侧，井口不再有贯穿的三角缝隙。
+  for (const block of well.children.slice(2)) {
+    const positions=block.geometry.attributes.position;
+    const radius=Math.hypot(block.position.x,block.position.z);
+    for(let i=0;i<positions.count;i++){
+      const width=(radius+positions.getZ(i))*Math.tan(Math.PI/16)-.007;
+      positions.setX(i,Math.sign(positions.getX(i))*width);
+    }
+    block.geometry.computeVertexNormals();
+  }
+  const earth = new THREE.Mesh(new THREE.CircleGeometry(2.36,32),
+    new THREE.MeshStandardMaterial({color:0x88694b,roughness:1}));
+  earth.rotation.x = -Math.PI/2;
+  const ground = earth.geometry;
+  const v=ground.attributes.position;
+  const colors=[];
+  for(let i=0;i<v.count;i++){
+    const a=i===v.count-1?1:i;
+    const r=1+.08*Math.sin(a*7)+.06*Math.sin(a*2.3);
+    v.setXY(i,v.getX(i)*r,v.getY(i)*r);
+    colors.push(...(i===0?[1,.88,.72]:[.52,.91,.41]));
+  }
+  ground.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  earth.material.vertexColors=true;
+  const tufts=new THREE.InstancedMesh(new THREE.ConeGeometry(.075,.32,4),new THREE.MeshStandardMaterial({color:0x768337}),108);
+  const stem=new THREE.Object3D();
+  for(let i=0;i<108;i++){
+    const a=i*2.39996,r=1.13+.98*Math.sin(i*.77)**2;
+    stem.position.set(r*Math.cos(a),r*Math.sin(a),.035);
+    stem.rotation.set(1.57+.45*Math.sin(i),a,.2*Math.cos(i));
+    stem.scale.setScalar(.4+.55*Math.sin(i*7)**2);
+    stem.updateMatrix();tufts.setMatrixAt(i,stem.matrix);
+  }
+  earth.add(tufts);
+  earth.visible=false;
+  group.add(earth);
+  const edging = new THREE.Mesh(new THREE.RingGeometry(2.18,2.73,32),
+    new THREE.MeshBasicMaterial({color:0x342c21,transparent:true,opacity:.32,depthWrite:false}));
+  edging.rotation.x=-Math.PI/2;
+  edging.position.y=.025;
+  well.add(edging);
   well.visible = false;
   group.add(well);
   const plaque = new THREE.Group();
@@ -47,6 +92,28 @@ export function createTrailSceneView(scene, camera, canvas) {
   piece(plaque, wood, [0.4, 3, 0.4], [0, 1.5, 0]);
   piece(plaque, wood, [4.5, 1.8, 0.25], [0, 3.2, 0]);
   piece(plaque, gold, [3.7, 0.12, 0.29], [0, 3.4, 0]);
+  // 木牌面向漫游镜头，保留原展板的独立位置。
+  const marker = new THREE.Group();
+  piece(marker,wood,[.16,1.25,.16],[0,.625,0]);
+  piece(marker,wood,[1.94,.75,.15],[0,1.38,0]);
+  if (typeof document !== 'undefined') {
+    const board=document.createElement('canvas');
+    board.width=512; board.height=180;
+    const ctx=board.getContext('2d');
+    if(ctx){
+      ctx.fillStyle='#553523';ctx.fillRect(0,0,512,180);
+      ctx.textAlign='center';ctx.fillStyle='#ffe4ae';ctx.font='bold 64px serif';
+      ctx.fillText('百 年 古 井',256,80);
+      ctx.font='34px serif';ctx.fillText('建设者留',256,144);
+      const map=new THREE.CanvasTexture(board);
+      map.colorSpace=THREE.SRGBColorSpace;
+      const face=new THREE.Mesh(new THREE.PlaneGeometry(1.88,.69),new THREE.MeshBasicMaterial({map}));
+      face.position.set(0,1.38,.081);
+      marker.add(face);
+    }
+  }
+  marker.visible=false;
+  group.add(marker);
   plaque.visible = false;
   group.add(plaque);
 
@@ -90,13 +157,20 @@ export function createTrailSceneView(scene, camera, canvas) {
         point.position.set(ux(spot.x), 0.28, uz(spot.z));
       }
       const sampled = markers.get('stone').point.position;
-      well.position.set(sampled.x - 5.6, sampled.y, sampled.z);
+      well.position.set(sampled.x, .035, sampled.z + 5.6);
       well.visible = status.well === 'protected' || status.well === 'moved';
       pool.visible = status.well === 'protected';
       plaque.position.set(sampled.x + 6, 0.26, sampled.z);
-      plaque.visible = status.complete || status.plaque;
+      plaque.visible = status.complete;
+      marker.visible = well.visible && status.plaque;
+      marker.position.copy(well.position);
+      marker.position.x+=2.66;
+      marker.position.z+=1.55;
+      earth.visible=status.well==='buried';
+      earth.position.copy(well.position);
     },
     setVisible(visible) { group.visible = visible; },
+    landmark: () => well.position.clone(),
     pointOf,
     pick(clientX, clientY) {
       if (!group.visible) return null;

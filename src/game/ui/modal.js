@@ -1,3 +1,4 @@
+import {voiceFace} from '../lip-sync.js';
 // src/game/ui/modal.js — 通用事件卡弹窗
 import { MANAGER_DECISION_TEXT as DECISION } from '../data/manager-decisions.js';
 
@@ -37,6 +38,10 @@ export function createModal(root, onChoice) {
     art.id = 'modal-art';
     art.dataset.scene = event.art || '';
     // 清单已取回：按清单判断。还没取回：先用首字占位，清单回来后由 onManifest 补图
+    const badge=document.createElement('span');
+    badge.style.cssText='float:left;width:44px;height:44px;border-radius:50%;margin:0 12px 4px 0';
+    const voiced=voiceFace(badge,event.speaker);
+    mask.moveJaw=value=>{art.moveJaw?.(value);badge.moveJaw?.(value);};
     const fillArt = () => {
       const hasArt = !!event.art && assetManifest.img.includes(event.art);
       const hasPortrait = !!event.speaker && assetManifest.portraits.includes(event.speaker);
@@ -44,6 +49,7 @@ export function createModal(root, onChoice) {
       // 有插画：卡片加宽，插画在上方整幅显示（样式在 game.css 的 #modal-card.has-art）
       card.classList.toggle('has-art', hasArt);
       art.replaceChildren();
+      if(hasPortrait && !hasArt && voiceFace(art,event.speaker)) return;
       if (hasArt || hasPortrait) {
         const img = document.createElement('img');
         img.src = hasArt ? `/assets/game/img/${event.art}.webp` : `/assets/game/portraits/${event.speaker}.webp`;
@@ -73,6 +79,7 @@ export function createModal(root, onChoice) {
     const title = document.createElement('div');
     title.id = 'modal-title';
     title.textContent = event.title || '';
+    if(voiced && event.art) title.appendChild(badge);
     card.setAttribute('role', 'dialog');
     card.setAttribute('aria-labelledby', title.id);
     if (event.siteObjective) card.classList.add('has-site-objective');
@@ -198,5 +205,5 @@ export function createModal(root, onChoice) {
     if (mask) { mask.remove(); mask = null; decisionView = null; }
   }
 
-  return { show, hide, updateDecision, get visible() { return !!mask; } };
+  return { show, hide, get jaw(){return mask?.moveJaw;}, updateDecision, get visible() { return !!mask; } };
 }

@@ -6,6 +6,7 @@
 //   挖：铲斗转到土堆上方、放到土里，铲斗就装满一斗土；
 //   卸：铲斗转到卡车车斗上方、翻转过来，土倒进车斗；没对准就倒会洒掉一部分。
 // 每装满 EXC_LOAD 比例算一车，装满 EXC_TRUCKS 车结束。结果换算成 E28 的三个选项键。
+import { advanceWorkClock } from './work-clock.js';
 import { soilAtBucket } from './excavator-soil.js';
 import {
   EXC_TRUCKS, EXC_TIME_LIMIT, EXC_SLEW_SPEED, EXC_SLEW_ACCEL, EXC_BOOM_SPEED, EXC_BUCKET_SPEED,
@@ -44,7 +45,7 @@ const axis = (keys, positive, negative) => (keys?.[positive] ? 1 : 0) - (keys?.[
 export function stepExcavator(session, keys, dt) {
   const events = { dug: false, dumped: false, spilled: false, truckDone: false, finished: false };
   if (session.phase === 'done' || !(dt > 0)) return events;
-  session.elapsed += dt;
+  dt = advanceWorkClock(session, dt, EXC_TIME_LIMIT);
 
   // 回转：有惯性（上车很重，按住逐渐加速、松手后还要转一小段）
   const turn = axis(keys, 'slewRight', 'slewLeft');

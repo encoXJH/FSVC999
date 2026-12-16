@@ -5,6 +5,7 @@
 //   浇过头（高于 POUR_MAX）：混凝土溢出模板，这一格不合格，溢出的料也白白浪费。
 // 混凝土有初凝时间：限时内没浇完，剩下的格子作废。
 // 结果换算成原来 E24 的三个选项键，结算完全沿用原事件（费用、记忆、台词都不变）。
+import { advanceWorkClock } from './work-clock.js';
 import {
   POUR_CELLS, POUR_TIME_LIMIT, POUR_COLD_SECONDS, POUR_FIELD, POUR_CART_SPEED, POUR_CART_DAMP, POUR_SPREAD_NEAR, POUR_FILL_RATE,
   POUR_MIN, POUR_MAX, POUR_MAX_FILL, POUR_SETTLE_SECONDS, POUR_RESULT, POUR_PARTIAL_CELLS,
@@ -66,7 +67,7 @@ const axis = (keys, positive, negative) => (keys?.[positive] ? 1 : 0) - (keys?.[
 export function stepConcretePour(session, keys, dt) {
   const events = { spilled: false, finished: false, filled: false, overflowed: false };
   if (session.phase === 'done' || !(dt > 0)) return events;
-  session.elapsed += dt;
+  dt = advanceWorkClock(session, dt, session.cold ? POUR_COLD_SECONDS : POUR_TIME_LIMIT);
 
   // 布料杆左右移动：有加减速（和吊钩同一个做法）。加速度 = (目标速度 − 当前速度) × 阻尼，
   // 按住时很快提到全速，松手后滑行一小段才停——布料机是带轮子的机械，不能像滑块一样说停就停。

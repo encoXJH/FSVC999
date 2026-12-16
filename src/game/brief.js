@@ -8,7 +8,10 @@ import { MANAGER_DECISIONS } from './data/manager-decisions.js';
 
 const STOPS = new Set(['J_mangzhong', 'E04', 'E16']);
 export function createBrief() {
-  return runBrief(createState(20230301), 'start');
+  const state = createState(20230301);
+  // 短章自动处理场平交接，保留录制时固定的调度顺序。
+  state.flags.fixedBriefOrder = true;
+  return runBrief(state, 'start');
 }
 
 function runBrief(state, stop) {

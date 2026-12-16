@@ -1,4 +1,4 @@
-const ONE_SHOT = ['mode', 't', 'chapter', 'new', 'continue', 'skipTutorial'];
+const ONE_SHOT = ['slot','mode', 't', 'chapter', 'new', 'continue', 'skipTutorial'];
 
 export function resolveEntry(search, navigationType) {
   const requested = new URLSearchParams(search);

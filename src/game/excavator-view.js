@@ -340,6 +340,9 @@ export function createExcavatorView(scene, center = { x: 0, z: 0 }) {
     for(const x of [.91,1.64])bed.box(frame,x,1,side*1.51,.08,.65,.055);
     for(let i=0;i<7;i++)bed.box(i%2?0xffefc8:0xc44a36,-2.25+i*.75,1.49,side*1.46,.68,.12,.06);
     for(const x of [-1.81,-.29,3.98]){
+      bed.box(frame,x,1.488,side*1.24,1.41,.08,.56);
+      bed.box(0x202627,x-.733,1.16,side*1.24,.06,.63,.48);
+      bed.box(0xd9b452,x,1.48,side*1.532,.2,.06,.025);
       bed.round(C.tire,x,.76,side*1.16,.71,.71,.48,Math.PI/2);
       bed.round(0x95a3a5,x,.76,side*1.4,.43,.43,.1,Math.PI/2);
       bed.round(frame,x,.76,side*1.46,.21,.21,.1,Math.PI/2);
@@ -382,10 +385,10 @@ export function createExcavatorView(scene, center = { x: 0, z: 0 }) {
     show() { root.visible = true; },
     hide() { root.visible = false; },
     // 按规则层的状态刷新画面
-    sync(session,dt=0,events={}) {
+    sync(session,dt=0,events={},wet=0) {
       const p = bucketPos(session);
       const lip = (events.dug || events.dumped || events.spilled) ? bucketLip(p,session.angle,session.bucket) : null;
-      burst(session,lip,events,dt);
+      burst(session,lip,events,dt,wet);
       if(!session.elapsed)exchange=0;
       if(events.truckDone && session.phase!=='done')exchange=1;
       exchange=Math.max(0,exchange-dt*.37);

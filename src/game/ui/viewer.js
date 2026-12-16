@@ -94,6 +94,33 @@ export function createViewerTools(onWeather, onSound = () => {}, viewer) {
     ['教学楼', [36, 22, 155], [0, 11, 81]],
     ['运动场', [ux(track.cx)+57, 52, uz(track.cy)+96], [ux(track.cx), 1, uz(track.cy)]],
   ];
+  if (viewer?.landmark) {
+    const {name, eye, target} = viewer.landmark;
+    presets.push([name,eye,target]);
+  }
+  const memory=document.createElement('aside');
+  memory.className='tour-memory';
+  memory.hidden=true;
+  memory.setAttribute('aria-live','polite');
+  function recall(name){
+    const row=viewer.memories?.get(name===viewer.landmark?.name?'古井':name);
+    memory.hidden=!row;
+    if(!row)return;
+    const close=document.createElement('button');
+    close.textContent='×';
+    close.setAttribute('aria-label','收起建设回忆');
+    close.onclick=()=>{memory.hidden=true;};
+    const stamp=document.createElement('small');
+    stamp.textContent='建设回忆　 /　第 '+row.day+' 天　·　'+row.title;
+    const decision=document.createElement('strong');
+    decision.textContent=row.decision;
+    memory.replaceChildren(close,stamp,decision);
+    if(row.quote){
+      const quote=document.createElement('p');
+      quote.textContent='“'+row.quote+'”';
+      memory.append(quote);
+    }
+  }
   if (viewer) {
     for (const [label, action] of [
       ...presets.map(([name, eye, target]) => [name, () => viewer.visit(eye, target)]),
@@ -102,12 +129,14 @@ export function createViewerTools(onWeather, onSound = () => {}, viewer) {
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = label;
-      button.onclick = action;
+      const remembered=viewer.memories?.has(label===viewer.landmark?.name?'古井':label);
+      if(remembered) button.classList.add('remembered');
+      button.onclick=()=>{action();recall(label);};
       views.append(button);
     }
   }
   body.append(school, views, keys, weather, hint, sound);
   panel.append(title, body);
-  document.body.appendChild(panel);
-  return () => panel.remove();
+  document.body.append(panel,memory);
+  return () => {panel.remove();memory.remove();};
 }

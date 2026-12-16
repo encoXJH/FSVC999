@@ -11,7 +11,7 @@ const BEACON_EXTRA = 16;         // 标杆比目标顶高出多少米
 // 塔吊：construction.js 里名字为 'tower-crane' 的组（带 userData.b / head / mast）。
 function findCranes(scene) {
   const list = [];
-  scene.traverse((o) => { if (o.name === 'tower-crane' && o.visible) list.push(o); });
+  scene.traverseVisible((o) => { if (o.name === 'tower-crane' && o.visible) list.push(o); });
   return list;
 }
 
@@ -19,13 +19,15 @@ function findCranes(scene) {
 // 聚类用实例矩阵的平移量：同一片的板房彼此相距几十米以内，不同片相隔上百米。
 function findCamps(scene) {
   const camps = [];
-  scene.traverse((o) => {
+  scene.traverseVisible((o) => {
     if (o.name !== 'worker-camp' || !o.visible) return;
     const points = [];
     const m = new THREE.Matrix4();
     const p = new THREE.Vector3();
-    o.traverse((child) => {
-      if (!child.isInstancedMesh) return;
+    // The yard, table and window lights also use instances, including hidden ones.
+    o.updateWorldMatrix(true,true);
+    o.traverseVisible((child) => {
+      if (!child.isInstancedMesh || child.name!=='camp-units') return;
       for (let i = 0; i < child.count; i++) {
         child.getMatrixAt(i, m);
         p.setFromMatrixPosition(m).applyMatrix4(child.matrixWorld);
@@ -71,7 +73,7 @@ export function createTyphoonPrepView(scene) {
     proxy.position.copy(center);
     proxy.userData = { id, kind, onHandle };
     group.add(proxy);
-    const glowMat = new THREE.MeshBasicMaterial({ color: HIGHLIGHT, transparent: true, opacity: 0.32, depthWrite: false, toneMapped: false });
+    const glowMat = new THREE.MeshBasicMaterial({ color: HIGHLIGHT, fog:false, transparent: true, opacity: 0.32, depthWrite: false, toneMapped: false });
     const glow = new THREE.Mesh(new THREE.BoxGeometry(size[0] + 1, size[1] + 1, size[2] + 1), glowMat);
     glow.position.copy(center);
     glow.renderOrder = 7;
@@ -83,13 +85,15 @@ export function createTyphoonPrepView(scene) {
   // 塔吊和工棚在画面上只有几个像素，面板写着"金框罩着"但玩家找不到。
   // 标杆比目标高出一截，远景里一眼能认出；点标杆或旗子也算点中；点完后一起变绿。
   function addBeacon(t, topY) {
-    const poleMat = new THREE.MeshBasicMaterial({ color: HIGHLIGHT, toneMapped: false });
+    const poleMat = new THREE.MeshBasicMaterial({ color: HIGHLIGHT, fog:false, toneMapped: false });
     const h = topY + BEACON_EXTRA;
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, h, 12), poleMat);
     pole.position.set(t.proxy.position.x, h / 2, t.proxy.position.z);
     const flag = new THREE.Mesh(new THREE.BoxGeometry(10, 6, 0.8), poleMat);
     flag.position.set(t.proxy.position.x + 5.6, h - 3.6, t.proxy.position.z);
     group.add(pole, flag);
+    t.flag=flag;
+    flag.userData=t.proxy.userData;
     // 点击盒从地面加高到标杆顶
     const size = t.proxy.geometry.parameters;
     t.proxy.scale.y = (h + 2) / size.height;
@@ -103,7 +107,7 @@ export function createTyphoonPrepView(scene) {
     addTarget(id, 'muster', new THREE.Vector3(x, 4, z), [16, 8, 16], null);
     const t = targets[targets.length - 1];
     addBeacon(t, MUSTER_POLE_HEIGHT - BEACON_EXTRA);
-    const padMat = new THREE.MeshBasicMaterial({ color: HIGHLIGHT, toneMapped: false });
+    const padMat = new THREE.MeshBasicMaterial({ color: HIGHLIGHT, fog:false, toneMapped: false });
     const pad = new THREE.Mesh(new THREE.RingGeometry(5.2, 6.4, 40), padMat);
     pad.rotation.x = -Math.PI / 2;
     pad.position.set(x, 0.35, z);
@@ -157,7 +161,7 @@ export function createTyphoonPrepView(scene) {
       group.updateMatrixWorld(true);
       raycaster.setFromCamera(ndc, camera);
       // 第一个还没处理的目标：处理过的目标不拦截点击，否则它后面的目标会被永远挡住
-      const hit = raycaster.intersectObjects(targets.map((t) => t.proxy), false).find((h) => !h.object.userData.done);
+      const hit = raycaster.intersectObjects(targets.flatMap(t=>t.flag?[t.proxy,t.flag]:[t.proxy]), false).find(h=>!h.object.userData.done);
       return hit ? { id: hit.object.userData.id, kind: hit.object.userData.kind } : null;
     },
     // 目标的世界坐标，测试和截图脚本用它换算屏幕位置

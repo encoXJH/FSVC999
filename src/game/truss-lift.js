@@ -5,6 +5,7 @@
 // 平面坐标：x 向右、z 向前（都是米），吊钩在屋顶上方移动；y 是吊钩高度（升/降）。
 // 6 段网架的落点从远到近排成一行。空钩回到料场、降下来就吊起下一段；吊着送到某个空着的落点、
 // 速度够慢且降下来就算放稳。吊着构件经过已装好的段时，升到 TRUSS_CLEAR_HEIGHT 以上就不会碰。
+import { advanceWorkClock } from './work-clock.js';
 import {
   TRUSS_SEGMENTS, TRUSS_TIME_LIMIT, TRUSS_FIELD, TRUSS_YARD, TRUSS_SLOT_Z0, TRUSS_SLOT_GAP, TRUSS_START_HEIGHT,
   TRUSS_WIND, TRUSS_SWAY, TRUSS_SPEED, TRUSS_LIFT_SPEED, TRUSS_MAX_HEIGHT, TRUSS_CLEAR_HEIGHT,
@@ -49,7 +50,7 @@ const axis = (keys, positive, negative) => (keys?.[positive] ? 1 : 0) - (keys?.[
 export function stepTrussLift(session, keys, dt) {
   const events = { picked: false, placed: false, bumped: false, finished: false };
   if (session.phase === 'done' || !(dt > 0)) return events;
-  session.elapsed += dt;
+  dt = advanceWorkClock(session, dt, TRUSS_TIME_LIMIT);
   const h = session.hook;
 
   // 加速度 = (目标速度 − 当前速度) × 阻尼：稳态速度正好是设定速度，松手后按指数衰减，

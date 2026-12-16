@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  EXC_TRUCKS, EXC_TIME_LIMIT, EXC_SLEW_SPEED, EXC_BOOM_SPEED, EXC_BUCKET_SPEED, EXC_LOAD,
-  EXC_DIG_R, EXC_DUMP_R, EXC_DUMP_MIN_HEIGHT, EXC_SPILL, EXC_DIG_ANGLE, EXC_TRUCK_ANGLE, EXC_REACH, EXC_RESULT, EXC_PARTIAL_TRUCKS,
+  EXC_TRUCKS, EXC_TIME_LIMIT, EXC_SLEW_ACCEL, EXC_SLEW_SPEED, EXC_BOOM_SPEED, EXC_BUCKET_SPEED, EXC_LOAD,
+  EXC_DUMP_MIN_HEIGHT, EXC_DIG_ANGLE, EXC_TRUCK_ANGLE, EXC_RESULT, EXC_PARTIAL_TRUCKS,
 } from '../src/game/data/config.js';
 import {
   startExcavator, stepExcavator, bucketPos, excavatorHint, excavatorStatus, excavatorResult,
@@ -14,7 +14,7 @@ const DT = 1 / 60;
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 // 回转有惯性：松手后还要转 w²/(2a)
 function slewKeys(session, dAngle) {
-  const left = dAngle - Math.sign(session.w) * (session.w * session.w) / (2 * 2.6);
+  const left = dAngle - Math.sign(session.w) * (session.w * session.w) / (2 * EXC_SLEW_ACCEL);
   return { slewLeft: left < -0.01, slewRight: left > 0.01 };
 }
 // 自动驾驶：和真人一样的流程——转到土堆上方、放下大臂挖一斗、抬起来转到卡车、翻斗卸土、收斗回去。
@@ -44,18 +44,20 @@ function digAll({ stopAfter = EXC_TRUCKS } = {}) {
   return s;
 }
 
-test('开局：铲斗空着、收着，停在正中', () => {
+test('开局：空斗收起，朝向土堆一侧但仍需回转', () => {
   const s = startExcavator();
-  assert.deepEqual([s.angle, s.w, s.boom, s.bucket, s.load, s.truck, s.trucks, s.phase, s.result], [0, 0, 0.25, 0, 0, 0, 0, 'dig', null]);
+  assert.deepEqual([s.angle, s.w, s.boom, s.bucket, s.load, s.truck, s.trucks, s.phase, s.result], [2.34, 0, 0.25, 0, 0, 0, 0, 'dig', null]);
   assert.equal(excavatorHint(s), 'slewToPile', '开局提示先转到土堆');
 });
 
 test('三个动作各管各的：回转、大臂、铲斗互不影响', () => {
   const s = startExcavator();
   for (let i = 0; i < 90; i++) stepExcavator(s, { ...idle, slewRight: true }, DT);
-  assert.ok(s.angle > 0.5, `按 D 一秒半，回转了 ${s.angle.toFixed(2)} 弧度`);
+  assert.ok(s.angle - startExcavator().angle > 0.5, '按 D 后实际发生回转');
   assert.equal(s.boom, 0.25, '回转不影响大臂');
   assert.equal(s.bucket, 0, '回转不影响铲斗');
+  for (let i = 0; i < 60; i++) stepExcavator(s, idle, DT);
+  s.angle = 0; // 远离车厢挡板，单独测大臂行程
   const a1 = s.angle;
   for (let i = 0; i < 30; i++) stepExcavator(s, { ...idle, boomDown: true }, DT);
   assert.ok(Math.abs(s.boom - (0.25 + EXC_BOOM_SPEED / 2)) < 1e-9, '按 S 半秒，大臂放低');
@@ -76,6 +78,9 @@ test('回转有惯性；大臂和铲斗有上下限', () => {
   for (let i = 0; i < 300; i++) stepExcavator(s, { ...idle, boomUp: true }, DT);
   assert.equal(s.boom, 0, '大臂抬到顶');
   for (let i = 0; i < 300; i++) stepExcavator(s, { ...idle, boomDown: true }, DT);
+  assert.ok(bucketPos(s).y >= EXC_DUMP_MIN_HEIGHT - 0.15 - 1e-9, '车厢限制大臂下降');
+  s.angle = 0;
+  for (let i = 0; i < 60; i++) stepExcavator(s, { boomDown: true }, DT);
   assert.equal(s.boom, 1, '大臂放到底');
   for (let i = 0; i < 300; i++) stepExcavator(s, { ...idle, bucketOpen: true }, DT);
   assert.equal(s.bucket, 1, '铲斗翻到底');
@@ -100,7 +105,7 @@ test('挖土要同时满足三个条件：对准土堆、大臂放下去、铲�
   const ev = stepExcavator(s, idle, DT);
   assert.equal(ev.dug, true);
   assert.deepEqual([s.phase, s.load], ['haul', 1]);
-  assert.equal(excavatorHint(s), 'slewToTruck');
+  assert.equal(excavatorHint(s), 'raiseOverTruck');
 });
 
 test('卸土：转到车斗上方翻斗，土进车斗；没对准就倒会洒掉', () => {
@@ -123,17 +128,19 @@ test('卸土：转到车斗上方翻斗，土进车斗；没对准就倒会洒�
   assert.equal(ok.spilled, 0);
 });
 
-test('每车约 3 斗；装满 4 车：进度提前（A）；限时要够用', () => {
+test('每车 3 斗；装满 2 车：进度提前（A）；限时要够用', () => {
   const s = digAll();
   assert.equal(s.trucks, EXC_TRUCKS, `装满 ${s.trucks}/${EXC_TRUCKS} 车`);
   assert.equal(s.phase, 'done');
   assert.equal(s.result, EXC_RESULT.full);
   assert.equal(excavatorResult(s), 'A');
-  assert.ok(Math.abs(1 / EXC_LOAD - Math.round(1 / EXC_LOAD)) < 1e-9, '一车的斗数是整数');
+  assert.equal(EXC_LOAD, 1 / 3);
+  assert.equal(s.spilled, 0);
   const ratio = s.elapsed / EXC_TIME_LIMIT;
-  console.log(`  自动驾驶装满 ${EXC_TRUCKS} 车用了 ${s.elapsed.toFixed(1)} 秒（限时 ${EXC_TIME_LIMIT} 秒，占 ${(ratio * 100).toFixed(0)}%）`);
+
   assert.ok(ratio < 0.7, `完美操作用了 ${s.elapsed.toFixed(1)} 秒，要给真人留余量`);
-  assert.ok(ratio > 0.25, '也不能太轻松');
+  const travel = Math.abs(EXC_DIG_ANGLE - startExcavator().angle) + (2 * EXC_TRUCKS / EXC_LOAD - 1) * Math.PI;
+  assert.ok(s.elapsed >= (travel - 2 * EXC_TRUCKS / EXC_LOAD * 0.24) / EXC_SLEW_SPEED, '不能跳过各斗之间的回转行程');
 });
 
 test('时间到了按装满的车数换算：装满全部车是 A，装满一半及以上是 B，更少是 C', () => {
@@ -166,7 +173,7 @@ test('时间到了按装满的车数换算：装满全部车是 A，装满一半
   assert.equal(excavatorResult(all), 'A');
 });
 
-test('当前步骤：转去土堆、放下大臂、收铲斗、转去卡车、抬臂、翻斗', () => {
+test('当前步骤：转去土堆、放下大臂、收铲斗、抬臂、转去卡车、翻斗', () => {
   const s = startExcavator();
   assert.equal(excavatorHint(s), 'slewToPile');
   s.angle = EXC_DIG_ANGLE; s.boom = 0.3;
@@ -175,6 +182,8 @@ test('当前步骤：转去土堆、放下大臂、收铲斗、转去卡车、�
   assert.equal(excavatorHint(s), 'closeBucket');
   stepExcavator(s, { ...idle, bucketClose: true }, 1);   // 收斗
   assert.equal(s.phase, 'haul');
+  assert.equal(excavatorHint(s), 'raiseOverTruck');
+  for (let i = 0; i < 38; i++) stepExcavator(s, { boomUp: true }, DT);
   assert.equal(excavatorHint(s), 'slewToTruck');
   // 转到了卡车，但大臂还放着（铲斗低于车斗挡板）：先抬臂，不然画面上铲斗会穿进车斗
   s.angle = EXC_TRUCK_ANGLE; s.bucket = 0.2; s.boom = 0.8;

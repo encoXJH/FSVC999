@@ -1,6 +1,6 @@
 // 10-JIEQI §5.1：点位为游戏摆件，不是校史遗址坐标。坐标使用 layout 的卫星像素。
 export const TRAIL_SPOTS = Object.freeze([
-  { id: 'stone', clue: 'X1', x: 515, z: 462, moved: { x: 553, z: 464 },
+  { id: 'stone', clue: 'X1', x: 506, z: 515, moved: { x: 576, z: 535 },
     title: '古井旁的绳槽', movedTitle: '河边移存的井栏', buriedTitle: '古井留样台',
     hint: '两道槽不到一指宽，槽壁却磨得发亮。黄师傅把麻绳绕过去，石头就能稳稳吊起来。',
     buriedHint: '井已回填，这块石头是回填前留存的样件。两道绳槽磨得发亮。' },

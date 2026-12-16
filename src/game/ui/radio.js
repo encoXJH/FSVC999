@@ -1,3 +1,4 @@
+import {voiceFace} from '../lip-sync.js';
 // src/game/ui/radio.js — 对讲：默认收起成底部的一个小按钮，新消息在按钮上方短暂浮现（带按钮的消息也能直接点）；
 // 点开（或按 Enter）才显示全部记录和输入框；空闲几秒自动收起，Esc 或"收起"按钮也能收。
 // 所有文字用 textContent 写入；按钮上的字来自 data/text.js。界面不判定任何规则。
@@ -124,6 +125,7 @@ export function createRadio(root, state, onSend, onAvatar, audio = null) {
     const avatar = document.createElement('div');
     avatar.className = 'avatar';
     avatar.textContent = speaker === 'tip' ? '💡' : (NPC_NAMES[speaker] || speaker)[0];
+    voiceFace(avatar,speaker);
     return avatar;
   }
   // 一条对讲消息的浮条（带它自己的按钮）；返回计时记录，打字机同步文字时写 item.content
@@ -142,10 +144,12 @@ export function createRadio(root, state, onSend, onAvatar, audio = null) {
     const content = document.createElement('span');
     words.append(speakerEl, content);
     textEl.append(words);
-    line.append(peekAvatar(speaker), textEl);
+    const face=peekAvatar(speaker);
+    line.append(face, textEl);
     const typing = !!opts.typewriter && text.length > 0;
     if (!typing) content.textContent = text;
     const item = pushPeek(line, text, { typing, needsAction: !!opts.action });
+    item.face=face;
     item.content = content;
     if (opts.action) {
       const button = document.createElement('button');
@@ -282,7 +286,10 @@ export function createRadio(root, state, onSend, onAvatar, audio = null) {
     logEl.appendChild(line);
     const channel = current ? 'dispatch-' + (++serial) : 'radio';
     if (current) transient.set(line,{current,channel});
-    audio?.speak(speaker, text, { queue: true, channel });
+    audio?.speak(speaker, text, { queue: true, channel, jaw:value=>{
+      avatar.moveJaw?.(value);
+      peek?.face?.moveJaw?.(value);
+    }});
     logEl.scrollTop = logEl.scrollHeight;
     // 最多保留 50 条
     while (logEl.children.length > 50) {

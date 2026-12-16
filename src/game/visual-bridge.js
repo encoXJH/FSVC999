@@ -83,14 +83,16 @@ export function isNightShift(state) {
 export function envFromState(state, realT) {
   const w = WEATHER[state.weather.today.type] || WEATHER.sunny;
   const night = isNightShift(state) ? 1 : 0;
-  const tod = night ? 21.0 : 10.0;
+  // 三月开工，夏季日照较高，冬季保留低角度暖光。
+  const season = Math.cos(((state.day || 1)-113)*Math.PI*2/365.2425);
+  const tod = night ? 21 : 9.45 + 1.2 * season;
   return {
     day: siteDay(state),
-    tod,
+    tod, season,
     cloud: w.env.cloud,
     rain: w.env.rain,
     wet: w.env.wet,
-    fog: w.env.fog,
+    fog: w.env.fog + (night ? 0 : (1-season)*.00008),
     night,
     wind: state.weather.today.type === 'typhoon' ? 1 : 0,
   };

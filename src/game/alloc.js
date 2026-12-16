@@ -50,6 +50,18 @@ export function missingWorkTrade(state) {
 // 返回 { assignments: { pkgId: { earth: n, structure: n, finish: n, cranes: n } } }
 // 每栋楼另外记下玩家亲自指派了多少（directed）和自己找活的有多少（idle），
 // 生产环节据此算效率：directed 满效率，idle 只有 DISPATCH_IDLE。
+export function rotatePeers(ids, packages, day) {
+  const order = [];
+  for (let i = 0; i < ids.length;) {
+    let end = i + 1;
+    while (end < ids.length && packages[ids[end]].priority === packages[ids[i]].priority) end++;
+    const first = i + (day - 1) % (end - i);
+    order.push(...ids.slice(first,end), ...ids.slice(i,first));
+    i = end;
+  }
+  return order;
+}
+
 export function allocate(state) {
   const assignments = {};
   const blank = () => ({ earth: 0, structure: 0, finish: 0, cranes: 0, directed: 0, idle: 0, cranesDirected: 0, cranesIdle: 0 });
@@ -86,8 +98,9 @@ export function allocate(state) {
     }
   }
 
-  // 轮询分配剩余队伍（直到工作面上限）：这些是没人指派、自己找活的
-  for (const id of workable) {
+  // 只轮换未指定的资源，不改变玩家锁定的先后顺序。
+  const freeOrder = state.flags?.rollingDispatch && !state.flags.fixedBriefOrder ? rotatePeers(workable,state.packages,state.day) : workable;
+  for (const id of freeOrder) {
     const pkg = state.packages[id];
     const def = PACKAGES[id];
     const phase = def.phases[pkg.phaseIdx];
@@ -123,7 +136,7 @@ export function allocate(state) {
       cranesLeft -= want;
     }
   }
-  for (const id of workable) {
+  for (const id of freeOrder) {
     const need = craneNeed(id);
     if (need === 0) continue;
     const slot = assignments[id] || (assignments[id] = blank());

@@ -1,6 +1,7 @@
+import {readSave} from '../save.js';
 import { VOICE_SETTINGS_TEXT } from '../data/text.js';
 
-export function createSettings(settings, { onChange, onClear, saveStatus, onSave } = {}) {
+export function createSettings(settings, { onChange, onClear, saveStatus, onSave, onArchive } = {}) {
   const mask = document.createElement('div');
   mask.id = 'settings-mask';
   mask.className = 'settings-mask';
@@ -122,6 +123,17 @@ export function createSettings(settings, { onChange, onClear, saveStatus, onSave
   describe();
   play.appendChild(detail);
   select('画质', 'quality', [['high', '高'], ['mid', '中'], ['low', '低']]);
+  select('渲染比例','resolution',[['70','70%'],['85','85%'],['100','100%']]);
+  select('经营帧率','fps',[['30','30'],['60','60'],['auto','不限']]);
+  const full=document.createElement('button');
+  full.className='display-full';
+  full.textContent='切换全屏';
+  full.onclick=async()=>{
+    try { if(document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen(); }
+    catch { status.textContent='请使用 F11 切换全屏'; }
+  };
+  play.append(full);
   range('总音量', 'master');
   range('音乐', 'music');
   range('音效', 'sfx');
@@ -141,7 +153,7 @@ export function createSettings(settings, { onChange, onClear, saveStatus, onSave
     if (!confirming) {
       confirming = true;
       clear.textContent = '再点一次确认清除';
-      status.textContent = '此操作只清除本局进度，保留校石题字';
+      status.textContent = '清除本局及自动备份，保留手动档案和题字';
       return;
     }
     const result = onClear?.();
@@ -161,13 +173,58 @@ export function createSettings(settings, { onChange, onClear, saveStatus, onSave
     status.textContent = onSave();
   };
   foot.append(clear,status,save,done);
-  panel.append(foot);
+  const archive=document.createElement('details');
+  archive.style.gridColumn='1/-1';
+  function slots(){
+    archive.replaceChildren();
+    const label=document.createElement('summary');
+    label.textContent='建设档案 · 手动存档与自动备份';
+    archive.append(label);
+    for(const slot of [1,2,3,'backup']){
+      const entry=readSave(undefined,slot);
+      const row=document.createElement('div');
+      row.className='settings-row archive-row';
+      const name=slot==='backup'?'自动备份':'档案 '+slot;
+      const heading=document.createElement('span');
+      heading.textContent=name;
+      const info=document.createElement('span');
+      info.textContent=entry.ok?'第 '+entry.state.day+' 天':entry.reason==='none'?'空档案':'无法读取';
+      row.append(heading,info);
+      const restore=document.createElement('button');
+      restore.disabled=!entry.ok;
+      restore.textContent='读取';
+      restore.setAttribute('aria-label','读取'+name);
+      restore.onclick=()=>{
+        if(!confirm('读取'+name+'？继续游玩后会更新自动存档。')) return;
+        try {
+          // A departing game's final autosave can rotate the backup during navigation.
+          sessionStorage.setItem('campus999.restore.'+slot,JSON.stringify(entry.state));
+          location.assign('?mode=game&continue=1&slot='+slot);
+        } catch {status.textContent='暂时无法读取，请检查浏览器存储空间';}
+      };
+      row.append(restore);
+      if(slot!=='backup' && !save.hidden && onArchive){
+        const write=document.createElement('button');
+        write.textContent='写入';
+        write.setAttribute('aria-label','写入'+name);
+        write.onclick=()=>{
+          if(entry.ok && !confirm('覆盖'+name+'？')) return;
+          status.textContent=onArchive(slot)?'已写入'+name:'写入失败';
+          slots();
+        };
+        row.append(write);
+      }
+      archive.append(row);
+    }
+  }
+  panel.append(archive,foot);
   done.onclick = () => hide();
 
   let afterClose;
   const open = (done) => {
     status.textContent = saveStatus?.() || '';
     save.hidden = !status.textContent || !onSave;
+    archive.open=false; slots(); panel.scrollTop=0;
     afterClose = typeof done === 'function' ? done : null; mask.style.display = 'flex'; close.focus({preventScroll:true}); };
   const hide = () => { mask.style.display = 'none'; status.textContent = ''; afterClose?.(); afterClose = null; confirming = false; clear.textContent = '清除存档'; };
   close.addEventListener('click', hide);

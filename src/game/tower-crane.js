@@ -10,6 +10,7 @@
 // 贴着支撑面时不能水平拖动（吊具搁在钢梁上、钢梁搁在屋面上），要先升起来。
 // 吊着的钢梁会摆动：吊钩的速度突然变化，钢梁因为惯性甩出去；越接近支撑面摆幅越小，搁稳时正好在吊钩正下方。
 // 结果换算成 E27 的三个选项键，结算完全沿用原事件。
+import { advanceWorkClock } from './work-clock.js';
 import {
   CRANE_BEAMS, CRANE_BEAM_LEN, CRANE_BEAM_H, CRANE_BEAM_W, CRANE_SLOT_X, CRANE_YARD_Z, CRANE_YARD_SHIFT, CRANE_YARD_HALF, CRANE_YARD_MARGIN,
   CRANE_ROOF, CRANE_BUILDING_HALF, CRANE_BUILDING_MARGIN, CRANE_YARD_FLOOR, CRANE_HOOK_DROP, CRANE_HOOK_HALF, CRANE_HOOK_REACH, CRANE_HOOK_GAP, CRANE_RIG,
@@ -154,7 +155,7 @@ function pathBlocker(session, target) {
 export function stepTowerCrane(session, keys, dt) {
   const events = { picked: false, placed: false, bumped: false, finished: false };
   if (session.phase === 'done' || !(dt > 0)) return events;
-  session.elapsed += dt;
+  dt = advanceWorkClock(session, dt, CRANE_TIME_LIMIT);
   const carrying = session.carrying >= 0;
   const hx = carrying ? HALF_W : CRANE_HOOK_HALF, hz = carrying ? HALF_LEN : CRANE_HOOK_REACH;
   const prevX = session.x, prevZ = session.z, prevVx = session.vx, prevVz = session.vz;

@@ -202,22 +202,48 @@ export function soilBurst(root) {
   chunks.frustumCulled = false;
   chunks.visible = false;
   root.add(chunks);
+  const alpha=new Uint8Array(32*32*4);
+  for(let i=0;i<1024;i++){
+    const r=Math.hypot(i%32-15.5,(i>>5)-15.5)/16;
+    alpha.set([255,255,255,255*Math.max(0,1-r*r)**3],i*4);
+  }
+  const mist=new T.DataTexture(alpha,32,32);
+  mist.magFilter=T.LinearFilter;
+  mist.needsUpdate=true;
+  const dustMaterial=new T.SpriteMaterial({map:mist,color:0xc9a477,transparent:true,depthWrite:false});
+  const dust=new T.Group();
+  for(let i=0;i<6;i++) dust.add(new T.Sprite(dustMaterial));
+  dust.visible=false;
+  root.add(dust);
   let burst = null;
-  return (session, p, events, dt) => {
+  return (session, p, events, dt, wet=0) => {
     if (!dt) {
       if (!session.elapsed) {
+        dust.visible=false;
         burst = null;
         chunks.visible = false;
       }
       return;
     }
     if (events.dug || events.dumped || events.spilled) {
-      burst = { p, age: 0, dig: events.dug, truck: events.dumped };
+      burst = { p, wet, age: 0, dig: events.dug, truck: events.dumped };
     }
     if (!burst) return;
     burst.age += dt;
     let visible = 0;
     const a = burst.p;
+    const age=burst.age-(burst.dig?0:.31);
+    dust.visible=burst.wet<.5 && age>0 && age<.98;
+    if(dust.visible){
+      dustMaterial.opacity=.27*Math.sin(age*Math.PI)*(1-2*burst.wet);
+      dust.children.forEach((sprite,i)=>{
+        const r=.36+.65*age;
+        sprite.position.set((burst.truck?0:a.x)+r*Math.sin(2.4*i)+age*.55,
+          (burst.truck?2.25:Math.min(a.y,1.4))+.24+age*(.48+.12*i),
+          (burst.truck?-EXC_DUMP_REACH:a.z)+r*Math.cos(2.4*i));
+        sprite.scale.setScalar(.86+age*1.65);
+      });
+    }
     for (let i = 0; i < count; i++) {
       const t = burst.age - (i % 9) * 0.023;
       const u = i * 2.4,

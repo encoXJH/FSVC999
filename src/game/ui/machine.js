@@ -180,7 +180,7 @@ export function createMachinePanel(
     button.addEventListener('keydown', (e) => {
       if ((e.code === 'Space' || e.code === 'Enter') && active()) {
         e.preventDefault();
-        press(code, true);
+        if (!e.repeat) press(code, true);
       }
     });
     const release = () => press(code, false);

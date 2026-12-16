@@ -1,3 +1,4 @@
+import {lastCall} from './last-call.js';
 import { stride } from '../gait.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { SphereGeometry, CircleGeometry, MeshBasicMaterial, InstancedMesh, MeshStandardMaterial, Object3D, Color } from 'three';
@@ -37,18 +38,18 @@ export function createArrival(scene) {
     target.setMatrixAt(target.count,part.matrix);
     target.setColorAt(target.count++,tint.setHex(color));
   }
-  return (visible, t) => {
+  const draw = (visible, t) => {
     soft.visible = shade.visible = mesh.visible = visible;
     if (!visible) return;
     soft.count=mesh.count=0;
     for (let i=0; i<24; i++) {
       const pair = i >> 1, lane = pair % 4;
       scale = .94 + (i*7 % 11)*.012;
-      const speed=1.28+lane*.045;
+      const speed=1.21+lane*.045+.09*Math.sin(pair*2.4);
       const phase=t*speed*Math.PI/(.56*scale)+i*2.17;
       const bob = .032 * Math.abs(Math.sin(phase));
-      x = -10 + lane * 5.6 + (i % 2) * 1.05 + Math.sin(pair * 1.5) * .85;
-      z = -4 + Math.floor(pair/4)*5.3 + (lane*3 % 5) + (i%2)*.42 - t*speed;
+      x = -10 + lane * 5.6 + (i % 2) * 1.05 + Math.sin(pair * 1.5) * .85 + .15*Math.sin(t*.63+pair);
+      z = -4 + Math.floor(pair/4)*5.3 + (lane*3 % 5) + (i%2)*.42 + .72*Math.cos(pair*1.7) - t*speed;
       part.rotation.x = -Math.PI / 2;
       part.position.set(x-.08, .01, z+.06);
       part.scale.set(.36*scale,.52*scale,1);
@@ -102,6 +103,13 @@ export function createArrival(scene) {
     soft.instanceMatrix.needsUpdate=soft.instanceColor.needsUpdate=true;
     mesh.instanceMatrix.needsUpdate = mesh.instanceColor.needsUpdate = true;
   };
+  draw.dispose=()=>{
+    scene.remove(mesh,shade,soft);
+    for(const m of [mesh,shade,soft]){ m.geometry.dispose(); m.dispose(); }
+    mesh.material.dispose();
+    shade.material.dispose();
+  };
+  return draw;
 }
 
 // 开工与开学共用校门轴线。镜头在切换时静止，之后跟随第一排学生。
@@ -114,7 +122,7 @@ export function schoolReel(core,audio,day,layer,reduced) {
     const open=stage>0;
     if(stage!==last){
       eyebrow.textContent=['第 1 天　 /　开工','第 '+day+' 天交付　 /　新学期','福州软件职业技术学院'][stage];
-      title.textContent=['那天，这里还没有门。','今天，他们从这里走进来。','第一声上课铃'][stage];
+      title.textContent=['那天，这里还没有门。','今天，他们从这里走进来。','你用了 '+day+' 天，建成了他们青春开始的地方。'][stage];
       if(open && last<1) audio.schoolBell();
       if(!reduced) title.animate([{opacity:0,transform:'translateY(8px)'},{opacity:1,transform:'none'}],{duration:650});
       last=stage;
@@ -123,11 +131,12 @@ export function schoolReel(core,audio,day,layer,reduced) {
     const elapsed=Math.max(0,t-2.5);
     const u=reduced?0:Math.min(1,elapsed/7.5);
     const move=u*u*(3-2*u);
+    const lift=move*move;
     students(open,reduced?3:elapsed);
     const cam=core.camera;
     cam.up.set(0,1,0);
-    cam.position.set(gate.x-5,2.65+move*3.4,gate.z+16-move*5.5);
-    cam.lookAt(gate.x-3,2.3+move*4,gate.z-7);
+    cam.position.set(gate.x-5+move*3,1.64+lift*16,gate.z+16-move*4+lift*9);
+    cam.lookAt(gate.x-3+move*3,2.2+lift*6,gate.z-7-lift*38);
     cam.fov=innerWidth<700?62:48;
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
@@ -139,31 +148,97 @@ export function schoolReel(core,audio,day,layer,reduced) {
     const updateShadow=shadow<0 || (open && !reduced && t-shadow>.24);
     if(updateShadow) shadow=t;
     const fade=reduced?0:Math.max(0,1-t*2,1-Math.abs(t-2.5)*3,(t-9.5)*2);
-    core.renderFrame(env,{usePostProcessing:true,updateShadow,draw:true,bar:.065,fade,pano:0,endDim:0,flash:0});
+    core.renderFrame(env,{usePostProcessing:true,updateShadow,draw:true,story:1,bar:.083,fade,pano:0,endDim:0,flash:0});
   }
-  return {draw,stop(){students(false,0);last=shadow=-1;}};
+  return {draw,dispose:students.dispose,stop(){students(false,0);last=shadow=-1;}};
 }
 
-export function playSchoolReel(core,audio,day,rate=1) {
+export async function playSchoolReel(core,audio,day,rate=1, memory=null, replay=false) {
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const actor=lastCall(core,gate);
   const layer=document.createElement('section');
   layer.className='arrival-title delivery-reel';
   layer.innerHTML='<div></div><strong></strong><button>翻开竣工回顾 →</button>';
   document.body.append(layer);
-  const reel=schoolReel(core,audio,day,layer,matchMedia('(prefers-reduced-motion: reduce)').matches);
+  if(replay) layer.querySelector('button').textContent='返回结算';
+  const reel=schoolReel(core,audio,day,layer,reduced);
+  layer.dataset.shot='silence';
+  let channel=null;
+  try {
+    actor.draw(0,0,reduced);
+    if(rate===1) channel=await audio.handover?.();
+  } catch(error) {
+    actor.dispose();reel.dispose();layer.remove();throw error;
+  }
   return new Promise((resolve,reject)=>{
-    let last=performance.now(),time=0,id;
+    let last=performance.now(),time=0,id,beat=-1;
+    const title=layer.querySelector('strong');
+    const line=layer.querySelector('div');
     function finish(error){
       cancelAnimationFrame(id);
+      channel?.dispose(); actor.dispose();
+      memory?.view.setVisible(false);
       reel.stop();
+      reel.dispose();
       layer.remove();
       if(error) reject(error); else resolve();
     }
     layer.querySelector('button').onclick=()=>finish();
     function frame(now){
-      if(!document.hidden) time+=Math.min(.15,(now-last)/1000)*rate;
+      if(!document.hidden){
+        const elapsed=channel?.elapsed?.();
+        // Follow the actual radio clock through dropped frames and background tabs.
+        if(time<5.6 && elapsed!=null) time=Math.max(time,Math.min(5.6,elapsed));
+        else time+=Math.min(.15,(now-last)/1000)*rate;
+      }
       last=now;
-      if(time>=10) return finish();
-      try {reel.draw(time);} catch(error){finish(error);return;}
+      if(document.hidden){id=requestAnimationFrame(frame);return;}
+      const cut=8.6+(memory?3.8:0);
+      if(time>=cut+10) return finish();
+      try {
+        if(time<8.6){
+          actor.draw(time,channel?.jaw()||0,reduced);
+          const next=time<2.65?0:time<4.8?1:2;
+          if(next===beat) return void (id=requestAnimationFrame(frame));
+          beat=next;
+          layer.dataset.shot=beat===2?'silence':'radio';
+          layer.style.background='';
+          line.textContent=beat===2?'':'工地频道　 /　交付日';
+          title.textContent=['经理，最后一车设备拉走了。','工地频道，通话结束。',''][beat];
+          if(!channel && beat!==1) audio.play(beat===0?'sfx_radio_static.mp3':'sfx_radio_click.mp3','sfx',.44);
+        } else if(time<cut){
+          actor.hide();
+          const u=(time-8.6)/3.8;
+          const start=beat!==3;
+          if(start){
+            beat=3; layer.dataset.shot='well';
+            layer.style.background='';
+            line.textContent='交付日　 /　黄师傅的井';
+            title.textContent={protected:'那口井，还在老地方。',moved:'井栏搬到了河边。',buried:'那年填井的地方，长出了草。'}[memory.well];
+            memory.view.setVisible(true);
+            core.rain.visible=false;
+            core.updateScene(()=>666,0,{night:0,siteDay:666});
+          }
+          const pt=memory.view.landmark(), cam=core.camera;
+          const drift=matchMedia('(prefers-reduced-motion: reduce)').matches?0:u;
+          cam.fov=48;
+          cam.position.set(pt.x+4-drift*2,5.4-drift,pt.z+10);
+          cam.lookAt(pt.x,1,pt.z);
+          cam.updateProjectionMatrix();cam.updateMatrixWorld();
+          const env={day:666,siteDay:666,tod:8.4,cloud:.18,rain:0,wet:0,fog:.0006,t:time};
+          env._derived=core.applyEnvironment(env);
+          core.renderFrame(env,{usePostProcessing:true,draw:true,updateShadow:start,story:1,bar:.083,
+            fade:Math.max(0,1-7*u,7*u-6),pano:0,endDim:0,flash:0});
+        } else {
+          if(beat!==4){
+            actor.hide();
+            beat=4; layer.dataset.shot='gate';
+            memory?.view.setVisible(false);
+            layer.style.background='';
+          }
+          reel.draw(time-cut);
+        }
+      } catch(error){finish(error);return;}
       id=requestAnimationFrame(frame);
     }
     id=requestAnimationFrame(frame);

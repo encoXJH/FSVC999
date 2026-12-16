@@ -1,9 +1,11 @@
 {
   "name": "campus-999",
+  "main": "desktop.cjs",
   "version": "1.0.0",
   "description": "《999天：一座校园的诞生》",
   "type": "module",
   "scripts": {
+    "desktop": "electron .",
     "start": "node --max-old-space-size=4096 server.mjs",
     "test": "node --max-old-space-size=4096 --test --test-concurrency=4 tests/*.test.mjs",
     "balance": "node --max-old-space-size=4096 scripts/balance.mjs",

@@ -6,7 +6,7 @@
 import { TIMELAPSE_EVERY, TIMELAPSE_SECONDS, TIMELAPSE_MARKS } from './data/config.js';
 
 import { WEATHER_SCRIPT } from './data/weather-script.js';
-import { siteShutdown, yardCleared } from './site-machinery.js';
+import { siteShutdown, yardCleared, yardRemaining } from './site-machinery.js';
 
 const storms = WEATHER_SCRIPT.filter(w => w.type === 'typhoon');
 const lerp = (a, b, k) => a + (b - a) * k;
@@ -18,7 +18,7 @@ export function recordFrame(state, vdays) {
   if (tl.frames.length && tl.frames[tl.frames.length - 1].day >= state.day) return false;
   if (state.day % TIMELAPSE_EVERY !== 0 && state.day !== 1) return false;
   tl.frames.push({ day: state.day, siteDay: state._siteDay ?? 0, vdays: { ...vdays }, cranes: state.cranes?.n,
-    stopped: state.packages && siteShutdown(state), yardCleared: state.flags && yardCleared(state) });
+    stopped: state.packages && siteShutdown(state), yardCleared: state.flags && yardCleared(state), yardRemaining:state.flags && yardRemaining(state) });
   return true;
 }
 
@@ -77,6 +77,7 @@ export function frameAt(state, t) {
     typhoon: !!storm,
     machinery: {
       stopped, count: sample.cranes ?? Infinity,
+      yardRemaining:sample.yardRemaining,
       yardCleared: sample.yardCleared ?? (lerp(a.siteDay, b.siteDay, f) >= 548),
       digging: () => !stopped, welding: () => !stopped,
       crane: id => level === 'full' || secured?.includes(id) ? 'secured' : stopped ? 'idle' : 'working',

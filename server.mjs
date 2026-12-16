@@ -2,7 +2,7 @@
 import { createServer } from 'node:http';
 import { readFile, stat, mkdir, unlink, rename, realpath } from 'node:fs/promises';
 import { existsSync, readFileSync, createReadStream } from 'node:fs';
-import { join, extname, resolve, relative } from 'node:path';
+import { delimiter, isAbsolute, join, extname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -30,7 +30,7 @@ let FFMPEG = null;
 try { FFMPEG = createRequire(import.meta.url)('ffmpeg-static'); } catch { /* 无编码器时仅回退浏览器朗读 */ }
 const PYTHON = ENV.TTS_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 const TTS_MODEL = join(ROOT, 'assets/game/tts/zh_CN-huayan-medium.onnx');
-const TTS_CACHE = join(ROOT, 'tmp/tts-cache');
+const TTS_CACHE = ENV.GAME_TTS_CACHE || join(ROOT, 'tmp/tts-cache');
 const REFERENCE_DIR = resolve(ROOT, ENV.TTS_REFERENCE_DIR ?? 'voice-local');
 const REFERENCE_SCRIPT = join(ROOT, 'scripts/tts-reference.py');
 const REFERENCE_MODEL = join(REFERENCE_DIR, 'sherpa-onnx-zipvoice-distill-int8-zh-en-emilia');
@@ -111,6 +111,13 @@ function referenceReady(gender) {
   return ENV.TTS_REFERENCE_DIR !== '' && existsSync(REFERENCE_SCRIPT)
     && REFERENCE_FILES.every((file) => existsSync(join(REFERENCE_MODEL, file)))
     && ['wav', 'txt'].every((ext) => existsSync(join(REFERENCE_DIR, `${gender}.${ext}`)));
+}
+
+// Source checkouts can use an installed encoder when the bundled binary is absent.
+if (!FFMPEG || !existsSync(FFMPEG)) {
+  const exe = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+  FFMPEG = (process.env.PATH || '').split(delimiter).filter(isAbsolute)
+    .map(dir => join(dir, exe)).find(path => existsSync(path));
 }
 
 function ttsAvailable() {
@@ -245,7 +252,10 @@ const server = createServer(async (req, res) => {
       createReadStream(fp).pipe(res);
       return;
     }
-    const data = await readFile(fp);
+    let data = await readFile(fp);
+    if (process.argv.includes('--dev') && fp === join(ROOT,'index.html')) {
+      data = data.toString('utf8').replace('<head>', '<head><meta name="campus-development" content="enabled">');
+    }
     res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' });
     res.end(data);
   } catch {
@@ -255,6 +265,11 @@ const server = createServer(async (req, res) => {
 
 // Windows 启动器等本机服务真正就绪再打开页面。固定端口优先，以保留浏览器存档。
 const desktop = process.argv.includes('--open') && process.platform === 'win32';
+export { server };
+export const ready = new Promise(resolve => {
+  server.once('listening',()=>resolve(true));
+  server.once('error',()=>resolve(false));
+});
 let port = PORT;
 server.on('error', error => {
   if (desktop && error.code === 'EADDRINUSE' && port < PORT + 9) {

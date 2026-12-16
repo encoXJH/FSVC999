@@ -1,3 +1,4 @@
+import {rememberDelivery,deliveryMemories} from './delivery-memory.js';
 import { TIMELAPSE_EVERY } from './data/config.js';
 // src/game/boot.js — 模式路由：game / film / viewer
 import * as THREE from 'three';
@@ -13,6 +14,7 @@ import { SPEEDS, DEMO_SPEEDS } from './data/config.js';
 import { WEATHER } from './data/climate.js';
 import { BUILDINGS } from '../layout.js';
 import { createPickBoxes, createPicker } from './picking.js';
+import { storyCamera } from './story-camera.js';
 import { createCameraRig } from './camera.js';
 import { execute } from './commands.js';
 import { createHud } from './ui/hud.js';
@@ -96,7 +98,7 @@ import { showCredits } from './ui/credits.js';
 import { showScore } from './ui/score.js';
 import { offlineStoneCandidates } from './ai/chronicle.js';
 import { createSettings } from './ui/settings.js';
-import { readStones, readSave, writeSave, clearSave, clearSaveIfUnchanged, loadSettings, saveSettings, serializeState, deserializeState } from './save.js';
+import { archiveSave, rememberWell, deliveredWell, readStones, readSave, writeSave, clearSave, clearSaveIfUnchanged, loadSettings, saveSettings, serializeState, deserializeState } from './save.js';
 import { createAudio } from './audio.js';
 import { ERROR_TEXT, FILM_TEXT } from './data/text.js';
 import { createDemo, DEMO_CHAPTERS } from './demo.js';
@@ -108,7 +110,7 @@ import { echoTrialFinished, echoTrialChoice, echoTrialExcerpt } from './echo-tri
 import { createEchoSiteView } from './echo-site-view.js';
 import { taskFor, faultyTools } from './term-tasks.js';
 import { showEchoTrial } from './ui/echo-trial.js';
-import { createDebugPanel } from './ui/debug.js';
+
 import { phaseWu, packageWu } from './effects.js';
 import { missingWorkTrade } from './alloc.js';
 import { COMPACT_PANEL_TEXT, DISPATCH_TEXT, SITE_GUIDANCE, START_TEXT, STEWARD_TEXT } from './data/text.js';
@@ -118,11 +120,17 @@ import { createCampusBook } from './ui/campus-book.js';
 import { createCineOverlay } from './ui/cine.js';
 
 const fill = (template, values) => String(template).replace(/\{(\w+)\}/g, (_, key) => values[key] ?? '');
-const entry = resolveEntry(location.search, performance.getEntriesByType('navigation')[0]?.type);
+const development = !!document.querySelector('meta[name="campus-development"][content="enabled"]');
+const search = new URLSearchParams(location.search);
+if (!development) {
+  search.delete('debug');
+  search.delete('jump');
+}
+const entry = resolveEntry(search, performance.getEntriesByType('navigation')[0]?.type);
 const q = entry.params;
-if (entry.nextSearch !== null) {
+if (entry.nextSearch !== null || search.toString() !== location.search.slice(1)) {
   const url = new URL(location.href);
-  url.search = entry.nextSearch;
+  url.search = entry.nextSearch ?? search.toString();
   history.replaceState(null, '', url);
 }
 
@@ -138,7 +146,7 @@ const mode = q.get('mode') || 'game';
 const demoMode = q.get('demo') === '1';
 const requestedSeed = Number(q.get('seed') || 20230301);
 const seed = demoMode || !Number.isFinite(requestedSeed) ? 20230301 : Math.trunc(requestedSeed) >>> 0;
-const debug = q.get('debug') === '1';
+const debug = development && q.get('debug') === '1';
 
 let activeState = null;
 let saveGuard = () => true;
@@ -225,15 +233,18 @@ function takeNewConfirmation() {
   } catch { return false; }
 }
 
+let renderScale=1;
 function renderRatio(quality) {
-  return quality === 'low' ? Math.min(.75, Math.sqrt(1100000 / Math.max(1,innerWidth*innerHeight))) : 1;
+  return renderScale * (quality === 'low' ? Math.min(.75, Math.sqrt(1100000 / Math.max(1,innerWidth*innerHeight))) : 1);
 }
 function applyRenderQuality(q) {
+  renderScale=Number(loadSettings().resolution)/100;
   const sizes = { high: 4096, mid: 2048, low: 1024 };
   const size = sizes[q] || 2048;
   core.sun.shadow.mapSize.set(size, size);
   if (core.sun.shadow.map) { core.sun.shadow.map.dispose(); core.sun.shadow.map = null; }
   core.bloom.enabled = q !== 'low';
+  core.setContactShadows(q === 'high', q === 'low');
   const ratio = renderRatio(q);
   core.renderer.setPixelRatio(ratio);
   core.composer.setPixelRatio(ratio);
@@ -542,7 +553,7 @@ async function startGame() {
       saveSettings(current);
       audio.applySettings(current);
       if (state && assistance() === 'off' && stewardOn(state)) setSteward(state, false);
-      if (scenePrepared && current.quality !== appliedQuality) setQuality(current.quality);
+      if (scenePrepared && (current.quality !== appliedQuality || Number(current.resolution)/100 !== renderScale)) setQuality(current.quality);
       if (state) configureTutorial(state, { allowed: tutorialAllowed, skipInSettings: current.skipTutorial });
     },
     onClear() {
@@ -555,6 +566,7 @@ async function startGame() {
       return result;
     },
     saveStatus: () => state && (saveEnabled || clearedLive) ? lastSaveStatus : '',
+    onArchive: slot=>saveEnabled && state?.phase==='play' && archiveSave(slot,state),
     onSave: () => {
       if (clearedLive) saveEnabled = true;
       const result = saveNow();
@@ -566,7 +578,16 @@ async function startGame() {
 
   // 正常模式先标题和开场；其他页面带来的明确选择可直接进入，避免重复点一次。
   if (!debug && !q.has('jump') && !demoMode) {
-    const saved = readSave();
+    const slot=q.has('continue') ? q.get('slot') || '' : '';
+    let saved=readSave(undefined,slot);
+    if(['1','2','3','backup'].includes(slot)){
+      try{
+        const key='campus999.restore.'+slot;
+        const snapshot=sessionStorage.getItem(key);
+        sessionStorage.removeItem(key);
+        if(snapshot) saved={ok:true,state:deserializeState(snapshot)};
+      }catch { /* Keep the validated on-disk slot. */ }
+    }
     let choice;
     const confirmedNew = takeNewConfirmation();
     if (q.has('new') && (!saved.ok || confirmedNew)) choice = { action: 'start' };
@@ -612,7 +633,7 @@ async function startGame() {
       if (settings.quality !== 'low') setTimeout(() => void core.initSurroundings({reportProgress:false,optional:true}), 650);
       return;
     }
-    const continued = choice.action === 'continue' ? readSave() : saved;
+    const continued = choice.action === 'continue' && !slot ? readSave() : saved;
     resume = choice.action === 'continue' && continued.ok;
     let chapterState = null;
     if (choice.action === 'chapter' && choice.chapter === JUDGE_CHAPTER.id) {
@@ -636,7 +657,7 @@ async function startGame() {
     if (!resume && choice.action !== 'chapter') saveEnabled = true;
     if (choice.action === 'chapter' && !echoTrial) startGameLoading();
     await launchScene({ earlySite: echoTrial, warmIntro: !resume });
-    if (!resume) await playIntro(core);
+    if (!resume) await playIntro(core, audio);
     document.getElementById('ui').style.display = 'none';
     state = judgeChapter ? createState(seed) : resume ? (chapterState || continued.state) : createState(seed);
   } else {
@@ -751,6 +772,33 @@ async function startGame() {
     const active = Object.keys(PACKAGES).filter((id) => state.packages[id].startDay && !state.packages[id].doneDay);
     active.sort((a, b) => Number(state.packages[b].priority === 'high') - Number(state.packages[a].priority === 'high') || a.localeCompare(b));
     return active[0] || (state.packages.P01.doneDay ? 'P02' : 'P01');
+  }
+  const story=storyCamera(core.camera,cameraRig.controls);
+  function updateTrailView(){
+    if(!trailView) return;
+    const status=trailSceneStatus(state);
+    if(story.id==='E03'&&!status.well) status.well='protected';
+    trailView.update(status);
+  }
+  function frameStory(id,pkgId){
+    if(demoMode || echoTrial || !pkgId || innerWidth<880 ||
+       matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+    const b=PACKAGES[pkgId]?.buildings.map(key=>BUILDINGS.find(x=>x.id===key)).find(Boolean);
+    const part=b?.parts[0];
+    const focus=part ? new THREE.Vector3(part.cx,id==='E20'?b.height:b.height*.38,part.cz) : new THREE.Vector3(0,0,50);
+    if(id==='E05'||id==='E08'){
+      const table=core.scene.getObjectByName('camp-table');
+      if(!table?.parent.visible || siteDay(state)<26 || siteDay(state)>=640)return false;
+      table.getWorldPosition(focus);focus.y=1.06;
+    }
+    if(id==='E03' && trailView){
+      updateTrailView();
+      focus.copy(trailView.landmark());focus.y=1;
+    }
+    if(!story.begin(id,focus,document.getElementById('modal-mask'))) return false;
+    cameraRig.pan.clear();
+    updateTrailView();
+    return true;
   }
   const canvas = core.renderer.domElement;
   const gardenView = createTermGardenView(core.scene);
@@ -1045,6 +1093,7 @@ async function startGame() {
   function chooseEvent(eventId, key, speech = '') {
     const r = applyChoice(state, eventId, key, speech);
     if (r.ok) {
+      if(story.id){story.stop();updateTrailView();}
       if (eventId === deferredEventId) deferredEventId = null;
       audio.stopSpeech('event');
       // 弹出角色回话
@@ -1097,7 +1146,7 @@ async function startGame() {
   // 玩法进行中又打开了别的面板（设置、事件卡、节气册）时不动机器。
   // 不用 modal.visible：它把节气册、回响队列也算进去，吊装进行中事件本身是激活的，会把按键全拦掉。
   function otherPanelOpen() {
-    return settingsPanel.visible || eventModal.visible || termCard.visible || almanac.visible;
+    return homeVisible || settingsPanel.visible || modal.visible;
   }
   // R：回到当前玩法的默认机位（转了视角找不到方向时用）。相机的 R / T 在玩法期间已停用（见 controls.js）。
   function resetHandsOnView() {
@@ -1272,6 +1321,7 @@ async function startGame() {
   }
   window.addEventListener('keydown', (e) => {
     if (!trussSession || trussPanel.finished) return;
+    if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
     if (e.code === 'KeyR') { if (!otherPanelOpen()) { e.preventDefault(); resetHandsOnView(); } return; }
     const key = TRUSS_KEYMAP[e.code];
     if (!key) return;
@@ -1531,7 +1581,7 @@ async function startGame() {
   window.addEventListener('keydown', (e) => {
     if (!handsOnGame || (handsOnGame !== 'crane' && handsOnGame !== 'exc')) return;
     const panel = handsOnGame === 'crane' ? cranePanel : excPanel;
-    if (panel.finished || panel.paused || homeVisible || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (panel.finished || panel.paused || homeVisible || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
     if (e.code === 'KeyR') { if (!otherPanelOpen()) { e.preventDefault(); resetHandsOnView(); } return; }
     const key = handsOnGame === 'crane' ? CRANE_KEYS[e.code] : MACHINE_KEYS[e.code];
     if (!key) return;
@@ -1659,6 +1709,7 @@ async function startGame() {
   }
   window.addEventListener('keydown', (e) => {
     if (handsOnGame !== 'pour' && handsOnGame !== 'pump') return;
+    if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
     const panel = handsOnGame === 'pour' ? pourPanel : pumpPanel;
     if (panel.finished) return;
     if (e.code === 'KeyR') { if (!otherPanelOpen()) { e.preventDefault(); resetHandsOnView(); } return; }
@@ -2204,6 +2255,7 @@ async function startGame() {
     const resumeSpeed = speed;
     changeSpeed(0);
     saveNow();
+    story.stop();
     homeCamera = {
       position: core.camera.position.clone(),
       target: cameraRig.controls.target.clone(),
@@ -2340,6 +2392,7 @@ async function startGame() {
   let endingStarted = false;
   const endingReady = () => state.phase === 'failed' || state.milestones.M4.done;
   async function startEnding() {
+    story.stop();
     radio.clearReminders();
     if (endingStarted) return;
     endingStarted = true;
@@ -2363,9 +2416,16 @@ async function startGame() {
       state.flags._finalSettled = true;
     }
     const content = buildEnding(state);
+    function wellMemory(){
+      if(!trailView || !state.flags.well) return null;
+      const status=trailSceneStatus(state);
+      trailView.update({...status,plaque:status.well!=='buried',complete:false,
+        spots:status.spots.map(spot=>({...spot,available:false}))});
+      return {view:trailView,well:status.well};
+    }
     content.stoneCandidates = offlineStoneCandidates(state, content);
-    window.__game.endingContent = content;
-    window.__game.endingStage = failed ? 'chronicle-wait' : 'completion';
+    sessionTools.endingContent = content;
+    sessionTools.endingStage = failed ? 'chronicle-wait' : 'completion';
     state.phase = 'ending';
     audio.setScene('ending');
     changeSpeed(0);
@@ -2379,8 +2439,12 @@ async function startGame() {
     if (!failed) await playCompletion(core, state, debug ? 6 : 1);
     if (!failed && state.milestones.M4.done) {
       try {
+        if (saveEnabled && !debug && !demoMode && !chapterTrial && !judgeChapter && !q.has('jump')){
+          rememberWell(state.flags.well);
+          rememberDelivery(state);
+        }
         const {playSchoolReel}=await import('./ui/arrival.js');
-        await playSchoolReel(core,audio,state.milestones.M4.day || state.day,debug?6:1);
+        await playSchoolReel(core,audio,state.milestones.M4.day || state.day,debug?6:1,wellMemory());
       } catch(error) { console.warn('校门镜头未完成，继续竣工回顾',error); }
     }
     if (!failed) {
@@ -2389,18 +2453,27 @@ async function startGame() {
     try {
       content.screenshot = content.comparison?.after || core.renderer.domElement.toDataURL('image/png');
     } catch { content.screenshot = null; }
-    window.__game.endingStage = 'ending';
+    sessionTools.endingStage = 'ending';
 
     content.delivery = failed ? null : [
       ['破土动工',1], ['场地交接',state.packages.P01.doneDay],
       ['主体封顶',state.milestones.M2.day], ['校园交付',state.milestones.M4.day]
     ].filter(([,day])=>day>0);
     await showEnding(content);
-    window.__game.endingStage = 'credits';
+    sessionTools.endingStage = 'credits';
     // 片尾默认 45 秒（按住空格 10 倍速，回车 / Escape / 按钮直接跳过）；调试模式缩短到 12 秒
     await showCredits(content.credits, { duration: debug ? 12000 : 45000 });
-    showScore(content, state, { showResults: true });
-    window.__game.endingStage = 'score';
+    showScore(content, state, {
+      showResults: true,
+      onReplay: !failed && timelapseDuration(state)>0 ? async () => {
+        await playTimelapse();
+        if (state.milestones.M4.done) {
+          const {playSchoolReel}=await import('./ui/arrival.js');
+          await playSchoolReel(core,audio,state.milestones.M4.day || state.day,debug?6:1,wellMemory(),true);
+        }
+      } : null,
+    });
+    sessionTools.endingStage = 'score';
     if (saveEnabled && endingSave !== null) clearSaveIfUnchanged(endingSave);
     saveEnabled = false;
   }
@@ -2693,7 +2766,7 @@ async function startGame() {
   });
 
   // 调试接口
-  window.__game = {
+  const sessionTools = development ? {
     state,
     audio,
     demo,
@@ -2885,11 +2958,12 @@ async function startGame() {
       state.milestones.M4 = { done: true, day: state.day, onTime: state.day <= 999 };
       for (const b of BUILDINGS) vis.set(b.id, 666);
     },
-  };
-  const debugPanel = debug ? createDebugPanel(gameUi, state, {
-    jump: window.__game.jump,
-    addCash: window.__game.addCash,
-    triggerEvent: window.__game.triggerEvent,
+  } : {};
+  if(development) window.__game=sessionTools;
+  const debugPanel = debug ? (await import('./ui/debug.js')).createDebugPanel(gameUi, state, {
+    jump: sessionTools.jump,
+    addCash: sessionTools.addCash,
+    triggerEvent: sessionTools.triggerEvent,
   }) : null;
   if (debugPanel) document.addEventListener('keydown', (event) => {
     if (event.key === 'F2') { event.preventDefault(); debugPanel.toggle(); }
@@ -2897,7 +2971,7 @@ async function startGame() {
 
   // 快进参数
   const jumpTo = Number(q.get('jump') || 0);
-  if (jumpTo > 1) window.__game.jump(jumpTo);
+  if (jumpTo > 1) sessionTools.jump(jumpTo);
 
   const clock = new THREE.Clock();
   let lastShadowUpdate = -Infinity;
@@ -2934,10 +3008,27 @@ async function startGame() {
     recordFrame(state, vdays);
   }
 
+
+  function suspendHandsOn() {
+    for (const keys of [trussKeys, handsOnKeys]) {
+      for (const key of Object.keys(keys)) keys[key] = false;
+    }
+    if (trussSession || craneSession) audio.motor('amb_truss_motor.mp3', 0);
+    if (excSession) audio.motor('amb_excavator.mp3', 0);
+    if (pourSession) audio.motor('amb_pour_flow.mp3', 0);
+    if (pumpSession) audio.motor('amb_pump_run.mp3', 0);
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) suspendHandsOn();
+  });
   function frameBody() {
     const dt = Math.min(clock.getDelta(), 0.1);
-    if (document.hidden || settingsPanel.visible) { cameraRig.pan.clear(); return; }
-    if (homeVisible || endingStarted || echoShown || judgeShown) return;
+    if (document.hidden || settingsPanel.visible || homeVisible) {
+      if (handsOnActive()) suspendHandsOn();
+      cameraRig.pan.clear();
+      return;
+    }
+    if (endingStarted || echoShown || judgeShown) return;
     if (renderedArea !== innerWidth * innerHeight) {
       renderedArea = innerWidth * innerHeight;
       if (appliedQuality === 'low') {
@@ -2947,9 +3038,12 @@ async function startGame() {
       }
     }
     if (cine.active) { renderCine(dt); return; }
-    cameraRig.update(dt);
-    camFly.update(dt);
-    if (!camFly.flying) keepCameraOutOfBuildings();   // 镜头飞行途中不拦：飞行路径是直线，拦了会在楼里外跳
+    if(story.id && (!eventModal.visible || state.events.active!==story.id)) story.stop();
+    if(!story.update(dt)){
+      cameraRig.update(dt);
+      camFly.update(dt);
+      if (!camFly.flying) keepCameraOutOfBuildings();
+    }   // 镜头飞行途中不拦：飞行路径是直线，拦了会在楼里外跳
     if (echoTrial && !modal.visible && echoTrialFinished(state)) {
       echoShown = true;
       echoCue.hidden = true;
@@ -2966,21 +3060,23 @@ async function startGame() {
     if (!echoTrial && endingReady()) { void startEnding(); return; }
     demo?.tick();
     if (consequenceQueue.length && !consequenceCard.visible) showNextConsequence();
+    const blocked = handsOnActive() && otherPanelOpen();
+    if (blocked) suspendHandsOn();
     // 限时玩法按"实际在玩的帧时间"计时（和吊装一样用 dt），不用墙上时钟：
     // 切到别的标签页再回来时，墙上时钟已经走完，玩法会直接判负。
-    if (prepSession && !prepPanel.finished) {
+    if (!blocked && prepSession && !prepPanel.finished) {
       prepLeftMs -= dt * 1000;
       const left = prepLeftMs / 1000;
       prepPanel.tick(left);
       if (left <= 0) { finishAttempt(prepAttempts, prepLevel(prepSession), false); prepPanel.finish(); }
     }
-    if (inspectionSession && !inspectionPanel.finished) {
+    if (!blocked && inspectionSession && !inspectionPanel.finished) {
       inspectionLeftMs -= dt * 1000;
       const left = inspectionLeftMs / 1000;
       inspectionPanel.tick(left);
       if (left <= 0) { finishAttempt(inspectionAttempts, inspectionResult(inspectionSession), false); inspectionPanel.finish(); }
     }
-    if (trussSession && !trussPanel.finished) {
+    if (!blocked && trussSession && !trussPanel.finished) {
       const events = stepTrussLift(trussSession, trussKeysForCamera(), Math.min(dt, 0.1));
       trussView.sync(trussSession);
       // 面板的"偏左/偏右/偏远/偏近"按当前画面朝向显示，镜头转了读数也跟着变
@@ -2991,28 +3087,28 @@ async function startGame() {
       if (events.bumped) audio.play('sfx_truss_clang.mp3', 'sfx', 0.9);
       // 卷扬机运转声：按住方向键或升降键时响，松开就停
       const moving = trussKeys.left || trussKeys.right || trussKeys.up || trussKeys.down || trussKeys.lift || trussKeys.lower;
-      audio.motor('amb_truss_motor.mp3', moving ? 0.5 : 0);
+      audio.motor('amb_truss_motor.mp3', !events.finished && moving ? 0.5 : 0);
       if (events.finished) trussPanel.finish();
     }
     // 混凝土浇筑 / 基坑抽水：按帧推进，刷新画面和面板
-    if (pourSession && !pourPanel.finished) {
+    if (!blocked && pourSession && !pourPanel.finished) {
       const events = stepConcretePour(pourSession, handsOnKeys, Math.min(dt, 0.1));
       pourView.sync(pourSession);
       pourPanel.update();
       updateCameraFollow(pourSession.x);
       // 现场声：按住空格出料时响出料声，松开就停；一格刚浇到合格、刚溢出各有一声提示
-      audio.motor('amb_pour_flow.mp3', pourSession.pouring ? 0.55 : 0);
+      audio.motor('amb_pour_flow.mp3', !events.finished && pourSession.pouring ? 0.55 : 0);
       if (events.filled) audio.play('sfx_pour_ok.mp3', 'sfx', 0.9);
       if (events.overflowed) audio.play('sfx_pour_over.mp3', 'sfx', 0.9);
       if (events.finished) { noteHandsOnResult(pourAttempts, pourSession, pourCompleted(pourSession)); pourPanel.finish(); }
     }
-    if (pumpSession && !pumpPanel.finished) {
+    if (!blocked && pumpSession && !pumpPanel.finished) {
       const events = stepPitPump(pumpSession, handsOnKeys, Math.min(dt, 0.1));
       pumpView.sync(pumpSession, performance.now() / 1000, core.camera);
       pumpPanel.update();
       updateCameraFollow(pumpSession.x);
       // 现场声：按住空格抽水时响水泵声，松开就停；一处积水刚降到安全线以下有一声提示
-      audio.motor('amb_pump_run.mp3', pumpSession.pumping ? 0.5 : 0);
+      audio.motor('amb_pump_run.mp3', !events.finished && pumpSession.pumping ? 0.5 : 0);
       if (events.cleared) audio.play('sfx_pump_safe.mp3', 'sfx', 0.9);
       if (events.finished) { noteHandsOnResult(pumpAttempts, pumpSession, pumpCompleted(pumpSession)); pumpPanel.finish(); }
     }
@@ -3027,7 +3123,7 @@ async function startGame() {
       cranePanel.notify(events);
       craneView.sync(craneSession, running ? dt : 0);
       cranePanel.update();
-      audio.motor('amb_truss_motor.mp3', craneKeys.left || craneKeys.right || craneKeys.forward || craneKeys.back || craneKeys.hoistUp || craneKeys.hoistDown ? 0.4 : 0);
+      audio.motor('amb_truss_motor.mp3', running && (craneKeys.left || craneKeys.right || craneKeys.forward || craneKeys.back || craneKeys.hoistUp || craneKeys.hoistDown) ? 0.4 : 0);
       if (events.picked) audio.play('sfx_truss_hoist.mp3', 'sfx', 0.9);
       if (events.placed) audio.play('sfx_truss_place.mp3', 'sfx', 0.9);
       if (events.bumped) audio.play('sfx_truss_clang.mp3', 'sfx', 0.9);
@@ -3039,9 +3135,9 @@ async function startGame() {
       const running = !excPanel.paused && !otherPanelOpen() && (excSession.elapsed || Object.values(keys).some(Boolean));
       const events = stepExcavator(excSession, keys, running ? dt : 0);
       excPanel.notify(events);
-      excView.sync(excSession, running ? dt : 0, events);
+      excView.sync(excSession, running ? dt : 0, events, envCur.wet);
       excPanel.update();
-      audio.motor('amb_excavator.mp3', machineKeys.slewLeft || machineKeys.slewRight || machineKeys.up || machineKeys.down || machineKeys.close || machineKeys.open ? 0.45 : 0);
+      audio.motor('amb_excavator.mp3', running && (machineKeys.slewLeft || machineKeys.slewRight || machineKeys.up || machineKeys.down || machineKeys.close || machineKeys.open) ? 0.45 : 0);
       if (events.dug) audio.play('sfx_pour_ok.mp3', 'sfx', 0.6);
       if (events.dumped) audio.play('sfx_pump_safe.mp3', 'sfx', 0.6);
       if (events.spilled) audio.play('sfx_pour_over.mp3', 'sfx', 0.7);
@@ -3057,7 +3153,8 @@ async function startGame() {
       const ev = getActiveEvent(state);
       if (ev) {
         const scenePkg = eventScenePackage(ev);
-        ev.location = PACKAGES[scenePkg]?.name || '';
+        const atCamp=(ev.id==='E05'||ev.id==='E08') && siteDay(state)>=26 && siteDay(state)<640;
+        ev.location = ev.id === 'E22' ? '校园正门' : atCamp?'项目部 · 工棚':PACKAGES[scenePkg]?.name || '';
         if (!demoMode) ev.decision = stewardBriefing(state, ev);
         ev.echoGuided = echoTrial && ev.id === ECHO_TRIAL.eventId;
         // 动手题只让玩家亲手做；无人演示、调试快进仍按选项键作答。
@@ -3091,8 +3188,11 @@ async function startGame() {
           if (ev.card?.task?.kind === 'wiring' && ev.taskInteractive) openTask(ev); else closeTask();
           if (ev.decision) saveNow();
           if (ev.id === 'E01' && state.tutorial.fastStart === true) changeSpeed(0);
-          audio.speak(ev.speaker, ev.text, { queue: true, channel: 'event' });
-          if (scenePkg && !ev.echoGuided && !taskOpen) focusPackage(scenePkg, ev.id === 'E01' ? 260 : 190);
+          audio.speak(ev.speaker, ev.text, { queue: true, channel: 'event', jaw:ev.kind ? undefined : eventModal.jaw });
+          if ((scenePkg || atCamp) && !ev.echoGuided && !taskOpen && !ev.kind) {
+            if (!camFly.flying && frameStory(ev.id,scenePkg || 'P01')) markerStart=-Infinity;
+            else if (scenePkg && !matchMedia('(prefers-reduced-motion: reduce)').matches) focusPackage(scenePkg, ev.id === 'E01' ? 260 : 190);
+          }
           audio.play('sfx_event.mp3');
         }
       }
@@ -3265,12 +3365,12 @@ async function startGame() {
     if (machinery.stopped !== stoppedLastFrame) shadowDirty = true;
     stoppedLastFrame = machinery.stopped;
     if (!machinery.stopped) siteTime += dt;
-    core.updateScene((b) => vis.get(b.id), siteTime, { night: derived.night, siteDay: sd, machinery });
+    core.updateScene((b) => vis.get(b.id), siteTime, { night: derived.night, siteDay: sd, machinery, holiday:[330,685].some(start=>state.day>=start && state.day<start+15), wet:envCur.wet, rain:envCur.rain, low:settings.quality==='low' });
     // 镜头推近或拉远时挖掘机会换细节级别，阴影缓存要跟着重算一次
     if (core.constr.lodChanged) shadowDirty = true;
     core.rain.material.uniforms.uCam.value.copy(core.camera.position);
     core.rain.visible = derived.rainK > 0.01;
-    core.renderFrame(envRender, { usePostProcessing: true, updateShadow: false, draw: true, bar: 0, pano: 0, endDim: 0 });
+    core.renderFrame(envRender, { story:story.id?1:.32, usePostProcessing: true, updateShadow: false, draw: true, bar: 0, pano: 0, endDim: 0 });
     core.camera.position.copy(shakeBase);
     echoScenePrimed = true;
 
@@ -3278,9 +3378,9 @@ async function startGame() {
     uiAcc += dt;
     if (uiAcc >= 0.1) {
       uiAcc = 0;
-      audio.update(state, machinery, machineAssignments);
+      audio.update(state, machinery, machineAssignments,core.constr.crewDistance,envCur.rain);
       radio.update();   // 对讲空闲到点收起；收起的消息浮条到点淡出
-      trailView?.update(trailSceneStatus(state));
+      updateTrailView();
       gardenView.update(getConsequence(state, 'guyu'), state.day);
       hud.update();
       // 分配器每次刷新只算一次：工程包面板（塔吊警告）和调度面板共用同一份结果
@@ -3331,7 +3431,11 @@ async function startGame() {
     }
 
   }
+  let nextRender=0;
   function frame(now = performance.now()) {
+    const interval=settings.fps==='auto'?0:1000/Number(settings.fps);
+    if(interval && now+.5<nextRender){requestAnimationFrame(frame);return;}
+    nextRender=(nextRender>0 && now-nextRender<interval ? nextRender : now)+interval;
     fpsFrames++;
     if (now - fpsMark >= 500) {
       fps = fpsFrames * 1000 / (now - fpsMark);
@@ -3358,6 +3462,17 @@ if (mode === 'viewer') {
   const { startViewer } = await loadRendering();
   applyRenderQuality(loadSettings().quality);
   const viewer = await startViewer();
+  viewer.memories=deliveryMemories();
+  const well = deliveredWell();
+  if (well) {
+    const relic = createTrailSceneView(core.scene, core.camera, core.renderer.domElement);
+    const status = trailSceneStatus({flags:{well,_wellFollowup:true}});
+    relic.update(status);
+    const target = relic.landmark();
+    viewer.landmark = { name: { protected:'原址古井', moved:'河边井栏', buried:'回填旧址' }[well],
+      eye:[target.x+4, 5.5, target.z+10], target:[target.x,1.1,target.z] };
+    viewer.reset();
+  }
   const audio = createAudio(loadSettings());
   audio.setScene('viewer');
   window.__viewer.audio = audio;

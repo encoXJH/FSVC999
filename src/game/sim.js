@@ -404,6 +404,15 @@ export function stepDay(state) {
 
   // 5. 分配
   const assignments = allocate(state);
+  if (state.flags.rollingDispatch && !state.flags.fixedBriefOrder && state.policies.shift === 'night' &&
+      Object.values(assignments).filter(a => a.idle + a.directed > 0).length >= 3) {
+    const penalty = state.npcs.li.aff >= 60 ? 1 : 3;
+    mods.qualityDelta -= penalty;
+    if (!state.flags.nightReview) {
+      state.flags.nightReview = true;
+      state.npcLines.push({ speaker:'li', text:'经理，三处以上一起上夜班，当班质量会吃亏。把次要的工序挪到白天吧。' });
+    }
+  }
 
   // 6. 按当天实际派工统一备料，手动和托管共用，供应商停供时不下单。
   if (!materialsCutOff(state) && Object.entries(assignments).some(([id, crew]) =>

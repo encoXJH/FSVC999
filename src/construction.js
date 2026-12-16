@@ -1,3 +1,5 @@
+import {campLife} from './game/camp-life.js';
+import {roadEffects} from './game/road-effects.js';
 import { fieldCrew } from './game/field-crew.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -21,10 +23,31 @@ function clipMat(params, clip, extra = {}) {
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
       varying vec3 vWp; uniform vec2 uClip; ${extra.night ? 'uniform float uNight;' : ''} ${extra.lit ? 'uniform float uLit;' : ''}`)
       .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif(vWp.y<uClip.x||vWp.y>uClip.y) discard;');
+    if(extra.facade){
+      sh.uniforms.uFacadeSky=extra.facade.skyHorizon;
+      sh.uniforms.uRainFilm=extra.facade.wet;
+      // Only the blue-grey panes in the atlas take a view-dependent sky reflection.
+      // Keep opaque mortar and stone matte, including in the construction reveal.
+      sh.fragmentShader='uniform vec3 uFacadeSky; uniform float uRainFilm;\n'+sh.fragmentShader
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+          float pane=smoothstep(.017,.091,diffuseColor.b-diffuseColor.r)
+                    *(1.-smoothstep(.58,.88,diffuseColor.r));
+          float splash=(1.-smoothstep(.1,2.8,vWp.y))*uRainFilm;
+          diffuseColor.rgb*=1.-splash*.19*(1.-pane);
+          roughnessFactor=mix(.87-.21*uRainFilm,.21-.06*uRainFilm,pane);`)
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          vec3 eye=normalize(cameraPosition-vWp);
+          vec3 n=normalize(cross(dFdx(vWp),dFdy(vWp)));
+          float fresnel=pow(1.-clamp(abs(dot(n,eye)),0.,1.),3.);
+          vec3 reflected=reflect(-eye,n);
+          float horizon=smoothstep(-.15,.32,reflected.y);
+          totalEmissiveRadiance+=pane*(.12+.41*fresnel)*(1.-uNight)*
+            mix(vec3(.044,.071,.065),uFacadeSky,horizon);`);
+    }
     if (extra.night) sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>',
       `#include <emissivemap_fragment>\ntotalEmissiveRadiance*=uNight*${extra.lit ? 'uLit' : '1.'}*0.85;`);
   };
-  m.customProgramCacheKey = () => 'clip' + (extra.night ? 'n' : '') + (extra.lit ? 'l' : '');
+  m.customProgramCacheKey = () => (extra.facade ? 'facade' : 'clip') + (extra.night ? 'n' : '') + (extra.lit ? 'l' : '');
   return m;
 }
 
@@ -63,8 +86,8 @@ function sharedMats() {
   if (shared.ok) return shared;
   shared.ok = true;
   const conc = concreteTexture(), soil = soilTexture();
-  shared.concrete = new THREE.MeshStandardMaterial({ map: conc, roughness: 0.94 });
-  shared.dirt = new THREE.MeshStandardMaterial({ map: soil, roughness: 1 });
+  shared.concrete = new THREE.MeshStandardMaterial({ map: conc, bumpMap: conc, bumpScale:.018, roughness: 0.94 });
+  shared.dirt = new THREE.MeshStandardMaterial({ map: soil, bumpMap: soil, bumpScale:.045, roughness: 1 });
   shared.dirtDark = new THREE.MeshStandardMaterial({ map: soil, color: 0xb8a48c, roughness: 1 });
   // 坑内几乎全天在坑壁的阴影里，只有环境光；给一点自发光把坑底从"近乎全黑"拉回能看清土色
   shared.pitWall = new THREE.MeshStandardMaterial({ map: pitWallTexture(), emissiveMap: pitWallTexture(), emissive: 0xffffff, emissiveIntensity: 0.2, side: THREE.BackSide, roughness: 1 });
@@ -380,7 +403,24 @@ function makeTruck(color) {
   g.add(merged([box(2.0, 1.9, 2.4, 2.7, 1.95, 0)], S.white));
   g.add(merged([box(2.04, 0.8, 2.44, 2.7, 2.35, 0)], S.glass, false));
   const dark = [box(8.0, 0.5, 2.0, 0, 0.85, 0)];
-  for (const wx of [-3.0, -1.6, 2.7]) for (const wz of [-1.1, 1.1]) dark.push(cyl(0.55, 0.45, wx, 0.55, wz, 'z', 12));
+  for (const wx of [-3.0, -1.6, 2.7]) for (const wz of [-1.1, 1.1]) dark.push(cyl(0.55, 0.45, wx, 0.55, wz, 'z', 24));
+  const trim=[];
+  for(const side of [-1,1]){
+    dark.push(box(.09,.45,.21,3.39,2.36,side*1.43),box(.08,.08,.4,3.39,2.55,side*1.29));
+    trim.push(box(5.67,.09,.13,-1.2,2.71,side*1.23));
+    for(let j=0;j<6;j++)trim.push(box(.085,1.24,.079,-3.8+j*1.04,2.06,side*1.29));
+    for(const wx of [-3,-1.6,2.7])trim.push(cyl(.285,.06,wx,.55,1.328*side,'z',20));
+  }
+  for(let i=0;i<4;i++)dark.push(box(.09,.065,1.25,3.71,1.34+i*.103,0));
+  trim.push(box(2.21,.09,2.56,2.68,2.98,0));
+  for(const side of [-1,1]){
+    dark.push(box(.11,.88,.11,3.69,2.35,side*1.18),box(.08,.86,.1,2.26,2.35,side*1.22));
+    trim.push(box(.12,.11,.6,3.74,1.14,side*.78));
+    for(const x of [-3,-1.6,2.7]){
+      dark.push(cyl(.13,.052,x,.55,1.37*side,'z',12));
+    }
+  }
+  g.add(merged(trim,S.white));
   g.add(merged(dark, S.dark));
   const hl = merged([box(0.1, 0.3, 0.5, 3.72, 1.3, 0.8), box(0.1, 0.3, 0.5, 3.72, 1.3, -0.8)], S.lamp, false); g.add(hl);
   g.userData.hl = hl;
@@ -1338,7 +1378,7 @@ function buildPart(b, p, U, root) {
   root.add(grp);
   const u = b.U;
   const tex = facadeTextures(b.style, b.floors, b.gf / H, !!b.glass && p === b.parts[0], b.tint);
-  const fMat = clipMat({ map: tex.map, emissiveMap: tex.emissive, emissive: 0xffffff, roughness: 0.82, metalness: 0.02, normalMap: tex.normal, normalScale: new THREE.Vector2(1, 1) }, u.faClip, { night: U.night, lit: u.lit });
+  const fMat = clipMat({ map: tex.map, emissiveMap: tex.emissive, emissive: 0xffffff, roughness: 0.82, metalness: 0.02, normalMap: tex.normal, normalScale: new THREE.Vector2(.78, .78) }, u.faClip, { night: U.night, lit: u.lit, facade:U });
   const rMat = clipMat({ map: roofTexture(b.style === 'gym' ? 'gym' : b.style === 'podium' ? 'deck' : 'flat'), roughness: 0.9 }, u.roofClip);
   let shell;
   if (b.style === 'ship') {
@@ -2091,23 +2131,49 @@ function makeCamp() {
   };
   // 屋顶板和板房共用同一组实例矩阵，所以几何体自己要先抬到板房顶面（板房中心到顶 1.4m，再留 0.15m 檐口）
   const walls = [inst(longGeo, wall), inst(endGeo, endWall), inst(tileBox(6.3, 0.22, 3.3, 1.6).translate(0, 1.55, 0), roofBlue)];
+  walls[0].name='camp-units';
   // project sign board：文字两端留白，板宽按标语实际宽度定
   const signText = '福州软件职业技术学院 · 新校区建设项目部';
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(34, 3.2), new THREE.MeshStandardMaterial({ map: bannerTexture(signText, '#1d4f9a'), roughness: 0.7 }));
   sign.position.set(ux(600), 9, uz(758) - 0.3); sign.rotation.y = 0; g.add(sign);
   // 板房按进场天数逐间显示：用实例数控制，不拆成更多绘制
-  const update = (siteDay) => {
+  const life=campLife(g,units,ux(560)+7.6,uz(760)+3.5);
+  const update = (siteDay,t,env) => {
     let n = 0;
     while (n < days.length && days[n] < siteDay) n++;
     for (const im of walls) im.count = n;
     sign.visible = siteDay > 10;
+    life(n,t,env);
+    const remaining=Math.ceil(bays*(env.machinery?.yardRemaining??1));
+    for(const batch of yard.children)batch.count=remaining;
   };
   // material yard on the sports field: rebar bundles & formwork stacks
   const yard = new THREE.Group();
-  for (let i = 0; i < 70; i++) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(9 + rand() * 4, 0.6 + rand() * 1.2, 2 + rand() * 2), rand() < 0.5 ? S.rebar : S.plywood);
-    m.position.set(ux(1060 + rand() * 120), 0.5, uz(400 + rand() * 280)); m.rotation.y = rand() < 0.5 ? 0 : Math.PI / 2; m.castShadow = true; m.receiveShadow = true; yard.add(m);
+  // Each bay is a matched pair of bundles. Clear the south end first.
+  const pallets=[],bands=[],sheets=[],steel=[];
+  for(const dz of [-2.25,2.25]){
+    for(const x of [-4,0,4])pallets.push(box(.36,.21,3.35,x,.12,dz));
+    for(const x of [-3.55,3.55])bands.push(box(.14,1.26,3.09,x,.84,dz));
   }
+  for(let k=0;k<5;k++)sheets.push(box(10.4,.224,3,0,.346+k*.249,2.25));
+  steel.push(box(11.1,1.02,3,0,.744,-2.25));
+  for(let k=0;k<10;k++)steel.push(cyl(.143,11.1,0,1.31,-3.6+k*.30,'x',8));
+  const parts=[[pallets,S.plywood],[bands,S.dark],[sheets,S.plywood],[steel,S.rebar]];
+  const bays=40;
+  for(const [pieces,material] of parts){
+    const batch=new THREE.InstancedMesh(mergeGeometries(pieces,false),material,bays);
+    const matrix=new THREE.Matrix4();
+    for(let n=0;n<bays;n++){
+      const row=Math.floor(n/4),col=n%4;
+      matrix.makeScale(.96+.035*((row+col)%3),.85+.12*((row*3+col)%4),1);
+      matrix.setPosition(ux(1120)+[-25,-12,12,25][col],.025,uz(542)+(row-4.5)*14);
+      batch.setMatrixAt(n,matrix);
+    }
+    batch.castShadow=batch.receiveShadow=true;
+    yard.add(batch);
+  }
+  // Preserve the legacy random stream used for the rest of the campus.
+  for(let i=0;i<70*7;i++)rand();
   g.add(yard);
   return { g, yard, update };
 }
@@ -2457,16 +2523,17 @@ function makeSiteTraffic(root, count = 14) {
   const trucks = [];
   for (let i = 0; i < count; i++) {
     const t = makeTruck([0xd4882b, 0x2f6fb5, 0xe2c044, 0x9c3b2e][i % 4]);
+    t.name='site-hauler';
     t.userData.path = paths[i % 2]; t.userData.off = rand(); t.userData.speed = 0.012 + rand() * 0.006;
     root.add(t); trucks.push(t);
   }
   return trucks;
 }
 
-function updateSiteTraffic(trucks, siteDay, t, night) {
+function updateSiteTraffic(trucks, siteDay, t, night, machinery) {
   // trucks
   trucks.forEach((tr, i) => {
-    const on = siteDay > 6 + i * 2 && siteDay < 600 - i * 3;
+    const on = !machinery?.stopped && !machinery?.preparing && machinery?.staffed!==false && siteDay > 6 + i * 2 && siteDay < 600 - i * 3;
     tr.visible = on;
     if (!on) return;
     const path = tr.userData.path;
@@ -2497,10 +2564,10 @@ export function createEarlySiteConstruction(U) {
     fence.g.visible = fk > 0;
     fence.segs.forEach((mesh, i) => { mesh.visible = (i / fence.segs.length) < fk; });
     camp.g.visible = siteDay > 6;
-    camp.update(siteDay);
+    camp.update(siteDay,t,env);
     camp.yard.visible = siteDay > 11;
     updateExcavators(excavators, env.camera);
-    updateSiteTraffic(trucks, siteDay, t, env.night);
+    updateSiteTraffic(trucks, siteDay, t, env.night,env.machinery);
   }
   markStatic(fence.g);
   markStatic(marks.g);
@@ -2619,6 +2686,7 @@ export async function createConstruction(U, report) {
   const camp = makeCamp(); camp.g.name = 'worker-camp'; root.add(camp.g);
 
   const trucks = makeSiteTraffic(root);
+  const trails=roadEffects(root,trucks);
   const updateCrew = fieldCrew(root);
   // night welding sparks
   const sparkN = 400;
@@ -2635,6 +2703,7 @@ export async function createConstruction(U, report) {
   // pits for the ground shader
   const pitList = parts.filter((p) => p.part).map((p) => p);
   const excavators = parts.map((P) => P.exc);
+  let crewDistance=Infinity;
   let lodChanged = false;   // 本次 update 是否有挖掘机换了细节级别（游戏循环据此重算阴影）
 
   function update(day, t, env) {
@@ -2781,14 +2850,15 @@ export async function createConstruction(U, report) {
     // 永久围墙：施工围挡拆除前（第 610 天起）建成
     wallFence.g.visible = siteDay > 610;
     camp.g.visible = siteDay > 6 && siteDay < 640;
-    camp.update(siteDay);
+    camp.update(siteDay,t,env);
     camp.yard.visible = siteDay > 150 && (env.machinery ? !env.machinery.yardCleared : siteDay < 548);
     lodChanged = updateExcavators(excavators, env.camera);
     lights.visible = siteDay > 20 && siteDay < 640;
     lights.children.forEach((l) => { if (l.material === S.lamp) l.visible = night > 0.3; });
 
-    updateSiteTraffic(trucks, siteDay, t, night);
-    updateCrew(BUILDINGS, env.machinery, env.camera, t);
+    updateSiteTraffic(trucks, siteDay, t, night,env.machinery);
+    trails(t,env);
+    crewDistance=updateCrew(BUILDINGS, env.machinery, env.camera, t);
 
     // sparks at structure tops at night
     const sp = sparks.geometry.attributes.position;
@@ -2824,6 +2894,7 @@ export async function createConstruction(U, report) {
 
   return {
     root, update, pitCount: pitList.length,
+    get crewDistance(){return crewDistance;},
     get lodChanged() { return lodChanged; },
     setManualTruss(active) {
       manualTruss = active;

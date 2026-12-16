@@ -4,6 +4,7 @@
 // 正下方的水位降得最快，两侧按距离衰减。限时内把所有积水都抽到安全线以下就是抽排成功。
 // "雨势"用带固定周期的确定性函数给出（不用随机数）：一阵大一阵小，同一局可复现。
 // 结果换算成原来 E07 的三个选项键，结算完全沿用原事件。
+import { advanceWorkClock } from './work-clock.js';
 import {
   PUMP_TIME_LIMIT, PUMP_FIELD, PUMP_PIPE_SPEED, PUMP_PIPE_DAMP, PUMP_RATE, PUMP_RADIUS, PUMP_RAIN_RATE,
   PUMP_SAFE_LEVEL, PUMP_START_LEVEL, PUMP_SPOTS, PUMP_RESULT, PUMP_PARTIAL,
@@ -43,7 +44,7 @@ const axis = (keys, positive, negative) => (keys?.[positive] ? 1 : 0) - (keys?.[
 export function stepPitPump(session, keys, dt) {
   const events = { finished: false, cleared: false, allSafe: false };
   if (session.phase === 'done' || !(dt > 0)) return events;
-  session.elapsed += dt;
+  dt = advanceWorkClock(session, dt, PUMP_TIME_LIMIT);
 
   // 抽水管左右移动：有加减速（做法和布料杆一样），松手后滑行一小段才停，不会超出基坑
   session.vx += (axis(keys, 'right', 'left') * PUMP_PIPE_SPEED - session.vx) * PUMP_PIPE_DAMP * dt;

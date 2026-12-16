@@ -1724,7 +1724,7 @@ summary {
 .radio-peek-line .dispatch-locate { flex-shrink: 0; margin: 0; white-space: nowrap; }
 .radio-peek-line.out { opacity: 0; }
 .radio-peek-line.hint { border-left-color: var(--gold-dim); color: var(--gold); }
-.radio-peek-line .avatar { flex-shrink: 0; }
+.radio-peek-line .avatar { flex-shrink: 0; width: 34px; height: 34px; border-radius: 50%; }
 .radio-peek-line .speaker { color: var(--gold); margin-right: 4px; }
 /* 动手玩法和需要玩家注意的卡片出现时，浮条让开（记录本来就被这些状态隐藏） */
 #game-ui.st-handson #radio-peek, #game-ui.scene-focus #radio-peek { display: none; }
@@ -1745,3 +1745,11 @@ summary {
 #hud-radio.folded .radio-peek-line { pointer-events: auto; }
 #game-ui.st-overlay #radio-peek { display: none; }
 #game-ui.st-handson #hud-radio { visibility: hidden; }
+
+.settings-panel details summary {cursor:pointer;color:#edcd91;letter-spacing:.05em;padding:6px 0}
+.settings-panel .archive-row {grid-template-columns:76px 1fr 62px 62px;border-top:1px solid #fff1}
+.archive-row span:nth-child(2){color:#a6bfc0;font-variant-numeric:tabular-nums}
+.settings-panel .archive-row button,.settings-panel .display-full{border:1px solid #ffffff29;padding:6px;color:#f3d9a5}
+.settings-panel .display-full{margin:6px 0 10px 78px}
+.settings-panel .archive-row button:disabled{opacity:.32;cursor:default}
+.settings-panel .archive-row button:enabled:hover,.settings-panel .display-full:hover{background:#efd09622}

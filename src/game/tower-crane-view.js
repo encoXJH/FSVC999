@@ -215,8 +215,18 @@ export function createTowerCraneView(scene, center = { x: 0, z: 0 }) {
   // ---------- 变幅小车和吊钩：挂在起重臂下，沿臂前后移动 ----------
   const trolley = new THREE.Group();
   trolley.add(mesh([box(2.2, 0.5, 2.2, 0, 1.1, 0), box(0.5, 0.5, 1.6, 0, 0.7, -0.7), box(0.5, 0.5, 1.6, 0, 0.7, 0.7)], std(C.craneDark, { metalness: 0.3 })));
+  const rollers=kit(trolley);
+  for(const side of [-1,1]){
+    rollers.box(0xe1a038,0,1.12,side*1.12,2.18,.24,.055);
+    for(const x of [-.78,.78]){
+      rollers.round(0x252e31,x,1.32,side*1.02,.29,.29,.28,Math.PI/2);
+      rollers.round(0x94a5a4,x,1.32,side*1.18,.17,.17,.065,Math.PI/2);
+      rollers.round(0x303638,x,1.32,side*1.22,.08,.08,.06,Math.PI/2);
+    }
+  }
+  rollers.build();
   slew.add(trolley);
-  const overheadMaterials = [jib.material, ties.material, trolley.children[0].material];
+  const overheadMaterials = [jib.material, ties.material, ...trolley.children.map(child=>child.material)];
   for (const mat of overheadMaterials) mat.transparent = true;
   // 钢丝绳：四根，从小车垂到吊钩；长度随吊钩高度变化
   const ropes = [];

@@ -209,18 +209,92 @@ async function initSurroundings({ reportProgress = true, optional = false } = {}
 const rt = new THREE.WebGLRenderTarget(W, H, { samples: 4, type: THREE.HalfFloatType });
 const composer = new EffectComposer(renderer, rt);
 composer.addPass(new RenderPass(scene, camera));
+// 高画质复用主场景深度。成对取样抵消斜面坡度，限制采样距离以免轮廓发黑。
+const contact = new ShaderPass({
+  uniforms:{lens:{value:0},tDiffuse:{value:null},depthMap:{value:null},planes:{value:new THREE.Vector2()}},
+  vertexShader:'varying vec2 uv0; void main(){ uv0=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+  fragmentShader:`
+    uniform sampler2D tDiffuse,depthMap; uniform float lens;
+    uniform vec2 planes;
+    varying vec2 uv0;
+    float depthAt(vec2 uv){
+      return planes.x*planes.y / (planes.y-texture2D(depthMap,uv).r*(planes.y-planes.x));
+    }
+    void main(){
+      vec4 color=texture2D(tDiffuse,uv0);
+      float z=depthAt(uv0);
+      vec2 size=vec2(textureSize(depthMap,0));
+      // Gather only behind the focus plane. Reject foreground samples at silhouettes.
+      if(lens>0.){
+        float radius=smoothstep(1.16,4.,z/lens)*min(10.,size.y*.012);
+        if(radius>.45){
+          vec3 sum=color.rgb;
+          float weight=1.;
+          for(int i=0;i<16;i++){
+            float a=float(i)*2.399963;
+            vec2 uv=uv0+vec2(cos(a),sin(a))*sqrt((float(i)+.5)/16.)*radius/size;
+            float w=smoothstep(1.15,1.8,depthAt(uv)/lens);
+            sum+=texture2D(tDiffuse,uv).rgb*w;
+            weight+=w;
+          }
+          color.rgb=sum/weight;
+        }
+        gl_FragColor=color;
+        return;
+      }
+      float r=clamp(size.y*0.65/z,2.,15.);
+      float ao=0.;
+      for(int j=0;j<4;j++){
+        float a=float(j)*2.4;
+        vec2 d=vec2(cos(a),sin(a))*r*(.46+.18*float(j))/size;
+        vec2 h=z-vec2(depthAt(uv0+d),depthAt(uv0-d));
+        float unit=z*r/size.y;
+        ao+=smoothstep(.12,1.5,(h.x+h.y)/unit)*(1.-smoothstep(2.,7.,length(h)/unit));
+      }
+      gl_FragColor=vec4(color.rgb*(1.-ao*.067*(1.-smoothstep(450.,850.,z))),color.a);
+    }`,
+});
+contact.enabled=false;
+const drawContact=contact.render.bind(contact);
+contact.render=(renderer,write,read,...args)=>{
+  contact.uniforms.depthMap.value=read.depthTexture;
+  contact.uniforms.planes.value.set(camera.near,camera.far);
+  drawContact(renderer,write,read,...args);
+};
+composer.addPass(contact);
+function focusShot(distance){
+  const wasEnabled=contact.enabled,low=composer.renderTarget1.samples===0;
+  if(!wasEnabled && !low) setContactShadows(true,false);
+  contact.uniforms.lens.value=distance;
+  const restore=()=>{
+    contact.uniforms.lens.value=0;
+    if(!wasEnabled && !low) setContactShadows(false,false);
+  };
+  restore.set=distance=>{contact.uniforms.lens.value=distance;};
+  return restore;
+}
+function setContactShadows(enabled, low=false){
+  const samples=low?0:4;
+  if(contact.enabled===enabled && composer.renderTarget1.samples===samples) return;
+  for(const target of [composer.renderTarget1,composer.renderTarget2]){
+    target.dispose();
+    target.samples=samples;
+    target.depthTexture=enabled ? new THREE.DepthTexture(target.width,target.height) : null;
+  }
+  contact.enabled=enabled;
+}
 const bloom = new UnrealBloomPass(new THREE.Vector2(W, H), 0.35, 0.55, 0.9);
 composer.addPass(bloom);
 const GradeShader = {
   uniforms: {
     tDiffuse: { value: null }, tPano: { value: null }, uSunUV: { value: new THREE.Vector2(0.5, 0.5) }, uSunVis: { value: 0 },
-    uRay: { value: 0.3 }, uTime: { value: 0 }, uBar: { value: BAR / H }, uFade: { value: 0 }, uPano: { value: 0 }, uYaw: { value: 0 },
+    uStory: {value:0}, uRay: { value: 0.3 }, uTime: { value: 0 }, uBar: { value: BAR / H }, uFade: { value: 0 }, uPano: { value: 0 }, uYaw: { value: 0 },
     uInvProj: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() }, uTint: { value: new THREE.Vector3(1, 1, 1) },
     uSat: { value: 1 }, uEndDim: { value: 0 }, uFlash: { value: 0 },
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
   fragmentShader: `
-    uniform sampler2D tDiffuse, tPano; uniform vec2 uSunUV; uniform float uSunVis,uRay,uTime,uBar,uFade,uPano,uYaw,uSat,uEndDim,uFlash;
+    uniform sampler2D tDiffuse, tPano; uniform vec2 uSunUV; uniform float uStory,uSunVis,uRay,uTime,uBar,uFade,uPano,uYaw,uSat,uEndDim,uFlash;
     uniform mat4 uInvProj, uCamWorld; uniform vec3 uTint; varying vec2 vUv;
     float h21(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
     float vn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y); }
@@ -239,6 +313,14 @@ const GradeShader = {
       c*=uTint;
       c=mix(c, c*vec3(0.94,1.0,1.06), (1.-smoothstep(0.,.45,L))*0.6);
       c=mix(c, c*vec3(1.05,1.0,0.93), smoothstep(.5,1.,L)*0.5);
+      // Lift cool blacks and roll bright paving into a warmer shoulder.
+      if(uStory>0.){
+        float shade=1.-smoothstep(.02,.48,L);
+        vec3 ink=c+vec3(.013,.031,.039)*shade;
+        ink += vec3(.036,.012,-.025)*smoothstep(.19,.8,L);
+        ink -= .055*smoothstep(vec3(.78),vec3(1.06),ink);
+        c=mix(c,ink,uStory);
+      }
       // real panorama dissolve
       if(uPano>0.){
         vec4 ndc=vec4(vUv*2.-1.,1.,1.); vec4 v=uInvProj*ndc; v/=v.w; vec3 dir=normalize((uCamWorld*vec4(v.xyz,0.)).xyz);
@@ -426,7 +508,7 @@ function applyEnvironment(env) {
 
 // updateScene：constr.update 和 trees.update
 function updateScene(dayOrFn, t, env) {
-  constr.update(dayOrFn, t, { night: env.night, siteDay: env.siteDay, camera, machinery: env.machinery });
+  constr.update(dayOrFn, t, { ...env, camera });
   if (trees) trees.userData.update(env.siteDay ?? (typeof dayOrFn === 'number' ? dayOrFn : 666), t);
 }
 
@@ -440,6 +522,11 @@ function renderFrame(env, opts = {}) {
   const facing = tmpV.z < 1 && Math.abs(tmpV.x) < 1.6 && Math.abs(tmpV.y) < 1.6;
   g.uSunUV.value.set(tmpV.x * 0.5 + 0.5, tmpV.y * 0.5 + 0.5);
   g.uSunVis.value = opts.usePostProcessing && facing ? (1 - ov) * ss(el, -2, 3) * (1 - ss(el, 30, 50)) : 0;
+  const season = (env.season ?? 0)*(1-night);
+  const amber=(1-ss(el,5,24))*ss(el,-3,5)*(1-ov);
+  const cold=Math.min(1,env.wet||0)*(1-night);
+  g.uTint.value.set(1-.016*season+.056*amber-.028*cold,1+.012*season,1+.032*season-.061*amber+.037*cold);
+  g.uStory.value=opts.story ?? 0;
   g.uTime.value = t;
   g.uBar.value = opts.bar ?? (window.camOverride ? 0 : BAR / window.innerHeight);
   g.uFade.value = opts.fade ?? (1 - ss(t, 0, 1.4));
@@ -511,7 +598,7 @@ const MODEL_TIME = 15;
 // 把原来的"模块加载即启动查看器"包成函数，由 boot.js 按模式调用。
 // 渲染核心对象通过 core 导出，供游戏模式复用。
 const core = {
-  renderer, scene, camera, composer, U, sun, hemi, siteLights, gradePass, bloom,
+  renderer, scene, camera, composer, focusShot, setContactShadows, U, sun, hemi, siteLights, gradePass, bloom,
   get constr() { return constr; }, get trees() { return trees; }, get rain() { return rain; },
   renderAt, setupControls, init, initSurroundings, resize, sampleShot,
   applyEnvironment, updateScene, renderFrame, warmConstructionShaders,
@@ -609,6 +696,7 @@ async function startViewer() {
       if (!running) return;
       stopDrag();
       cameraRig.reset();
+      cameraRig.controls.minDistance = Math.hypot(...eye.map((n,i)=>n-target[i])) < 40 ? 7 : 40;
       camera.position.fromArray(eye);
       cameraRig.controls.target.fromArray(target);
       cameraRig.controls.update();

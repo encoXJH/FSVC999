@@ -32,9 +32,9 @@ export const EVENTS = Object.freeze({
       { key: 'B', label: '宿舍和食堂先行（保开学）', hint: '开学↑', tag: 'safe',
         effects: ['priority P06 high', 'priority P07 high', 'priority P09 high', 'aff.zheng +5', 'mem zheng "你先想到了孩子们住哪、吃什么" w3'],
         reply: { npc: 'zheng', text: '孩子们要住，要吃。你想得周到。' } },
-      { key: 'C', label: '全面铺开', hint: '塔吊压力↑', tag: 'cheap',
-        effects: ['morale +2'],
-        reply: { npc: 'li', text: '也行。就怕摊子铺大了，塔吊不够分。' } },
+      { key: 'C', label: '全面铺开', hint: '同档轮派 · 夜班多线施工有质量风险', tag: 'cheap',
+        effects: ['morale +2', 'flag rollingDispatch'],
+        reply: { npc: 'li', text: '手派的照旧。剩下的人和塔吊，同一优先级每天轮着先挑。夜里三处同时干，巡检就顾不过来了。' } },
     ],
   },
   E03: {
@@ -45,13 +45,13 @@ export const EVENTS = Object.freeze({
     text: '挖掘机停了。{pkg}基坑的西北角，挖出一圈青石井栏，井里还有水。黄师傅蹲在坑边看了很久："这口井，我小时候跟外婆来打过水。"郑处长在电话里说："你们看着办，别耽误工期。"',
     variants: [{ if: 'aff.huang<=-30', text: '黄师傅没再说话，转身走了。', modifyA: { cash: -200 } }],
     options: [
-      { key: 'A', label: '原址保护，改成景观井', hint: '资金↓↓ 工期↓↓ 人心↑↑', tag: 'moral',
+      { key: 'A', label: '原址保护，改成景观井', hint: '150 万 · 本工程延后 20 天 · 信任 +4', tag: 'moral',
         effects: ['cash -150', 'delay {pkg} 20', 'trust +4', 'aff.huang +20', 'flag well=protected', 'mem huang "你把外婆的井留在了原地" w5', 'fact "第{day}天，基坑里挖出一口古井，它被留在了原地" w4'],
         reply: { npc: 'huang', text: '……后生，谢谢你。井栏我亲手来护。' } },
-      { key: 'B', label: '编号迁移，挪到水系边上', hint: '资金↓ 工期↓', tag: 'safe',
+      { key: 'B', label: '编号迁移，挪到水系边上', hint: '80 万 · 本工程延后 8 天', tag: 'safe',
         effects: ['cash -80', 'delay {pkg} 8', 'aff.huang +8', 'flag well=moved', 'mem huang "井栏被一块块编了号，挪到了河边" w3'],
         reply: { npc: 'huang', text: '挪就挪吧。挪到有水的地方，它不孤单。' } },
-      { key: 'C', label: '回填，继续施工', hint: '工期不变 人心↓↓', tag: 'fast',
+      { key: 'C', label: '回填，继续施工', hint: '工期不变 · 黄师傅好感 −25', tag: 'fast',
         effects: ['aff.huang -25', 'morale -3', 'flag well=buried', 'mem huang "那口井被填了" w5'],
         reply: { npc: 'huang', text: '（沉默很久）……你是经理，你说了算。' } },
     ],
@@ -381,6 +381,10 @@ export const EVENTS = Object.freeze({
   E19: {
     id: 'E19', title: '小陆想拜师', speaker: 'huang', art: 'apprentice', once: true,
     trigger: { dayMin: 400, cond: 'anyPkg.FA && aff.huang>=0' },
+    variants: [
+      { if: 'well==protected', text: '黄师傅把小陆带到井栏边：“当初这口井，你肯等二十天。今天这孩子想跟我学手艺，你肯不肯再给点时间？”' },
+      { if: 'well==moved', text: '黄师傅指着水边的井栏：“那回搬井，石头上的编号全是小陆写的，一个没错。他想拜师，你看呢？”' },
+    ],
     text: '小陆是贵州来的，十九岁，干活毛躁，可每天收工都蹲在黄师傅旁边看他干活。今天他终于开口了："师傅，你收我吧。"黄师傅看向你："后生，带徒弟要分心的，你说了算。"',
     options: [
       { key: 'A', label: '支持，正式拜师', hint: '效率略↓ 质量↑ 人心↑↑', tag: 'moral',

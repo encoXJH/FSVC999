@@ -38,7 +38,7 @@ export function showTitle({
     const heading = element('h1', 'cover-heading', '999');
     heading.append(element('span', '', '天'));
     hero.append(
-      element('div', 'cover-overline', 'THE MAKING OF A CAMPUS'),
+      element('div', 'cover-overline', '工地频道　 /　THE MAKING OF A CAMPUS'),
       heading,
       element('div', 'cover-subtitle', '一座校园的诞生'),
       element('p', 'cover-copy', '从第一铲土，到第一声上课铃。')

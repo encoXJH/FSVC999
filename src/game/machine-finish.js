@@ -63,5 +63,5 @@ export function enamel(color,roughness=.46,metalness=.29){
     surface.wrapS=surface.wrapT=RepeatWrapping;
     surface.anisotropy=4;
   }
-  return new MeshStandardMaterial({color,map:surface,roughnessMap:surface,roughness,metalness});
+  return new MeshStandardMaterial({color,map:surface,roughnessMap:surface,bumpMap:surface,bumpScale:.003,roughness,metalness});
 }

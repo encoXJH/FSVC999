@@ -214,6 +214,15 @@ export function createMetricsPanel(root, state, onCrew, onPolicy, pauseForPlan, 
   })]));
   const budget = node('div', 'dispatch-budget');
   budget.title = '在场队伍与塔吊的标准日费合计，不含政策调整、春节折扣或进退场费用';
+  const line=node('span','daily-cost');
+  const ledger=node('div','cost-breakdown');
+  const bands=new Map();
+  for(const id of crews.keys()){
+    const band=node('span','cost-share');
+    bands.set(id,band);
+    ledger.append(band);
+  }
+  budget.append(line,ledger);
   crewBody.after(budget);
   const supply = node('div', 'dispatch-supply');
   const quantities = node('span');
@@ -265,7 +274,16 @@ export function createMetricsPanel(root, state, onCrew, onPolicy, pauseForPlan, 
       if (plus.disabled !== full) plus.disabled = full;
     }
     const forecast = `基准日费 ${daily.toFixed(1)} 万` + (expected ? ` · 到齐 ${(daily + expected).toFixed(1)} 万` : '');
-    if (budget.textContent !== forecast) budget.textContent = forecast;
+    if (line.textContent !== forecast) line.textContent = forecast;
+    for(const [id,band] of bands){
+      const resource=id==='crane'?state.cranes:state.crews[id];
+      const cost=resource.n*TRADES[id].dailyCost;
+      const share=daily?100*cost/daily:0;
+      const width=share.toFixed(3)+'%';
+      if(band.style.getPropertyValue('--share')!==width)band.style.setProperty('--share',width);
+      const hint=TRADES[id].name+' · 每天 '+cost.toFixed(1)+' 万';
+      if(band.title!==hint)band.title=hint;
+    }
     for (const [id, { select }] of policies) {
       if (select.value !== state.policies[id]) select.value = state.policies[id];
     }

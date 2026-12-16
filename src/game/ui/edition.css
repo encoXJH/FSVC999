@@ -1069,3 +1069,49 @@ border-left:3px solid #89e6c6;padding:10px 16px;font-size:15px;font-variant-nume
 .dispatch-change small{color:#b9dfd9}
 .dispatch-change:last-of-type{margin-bottom:12px}
 
+#game-ui #modal-mask .story-return {
+  position:absolute; right:2.5vw; bottom:7vh; pointer-events:auto;
+  padding:10px 17px; color:#ffe7ae; background:#0b202be8;
+  border:1px solid #f2d18780; border-radius:4px; cursor:pointer;
+}
+#game-ui #modal-mask .story-return:is(:hover,:focus-visible) {background:#f3cf80;color:#11222b}
+
+/* Keep dialogue inside the lower safe area and controls in the letterbox. */
+.arrival-title.delivery-reel {box-sizing:border-box;justify-content:flex-end;padding:0 6vw 12vh;
+  background:linear-gradient(to top,#061019bf 8%,transparent 33%);pointer-events:auto}
+.delivery-reel>div {font:500 clamp(11px,1vw,15px) var(--sans);letter-spacing:.2em;color:#ffe3a2}
+.arrival-title.delivery-reel strong {max-width:92vw;margin:1.2vh 0 0;line-height:1.5;
+  font:500 clamp(17px,2.1vw,34px)/1.5 var(--serif);letter-spacing:.07em;text-wrap:balance;
+  color:#fff7e7;text-shadow:0 2px 6px #000,0 1px 20px #0008;animation:none}
+.arrival-title.delivery-reel button {position:absolute;right:4vw;bottom:1vh;border:none;
+  background:transparent;padding:1.2vh .6em;font:13px var(--sans);color:#d2d2c9;opacity:.74}
+.arrival-title.delivery-reel button:is(:focus-visible,:hover) {opacity:1;color:#ffdf95}
+.delivery-reel[data-shot=silence] {background:none}
+.delivery-reel[data-shot=radio] strong {font-family:var(--sans);font-size:clamp(17px,1.7vw,28px)}
+
+.viewer-views button.remembered::before {content:'◆';font-size:.65em;color:#d7a458;margin-right:.32em}
+.tour-memory {position:fixed;left:4vw;bottom:6vh;z-index:40;width:min(350px,80vw);padding:20px 24px;
+ color:#fff1d4;background:linear-gradient(110deg,#0d232bf5,#10212bea);border-left:2px solid #e8bd72;
+ box-shadow:0 14px 42px #0003;font-family:var(--serif)}
+.tour-memory small{color:#f0ca85;font:13px var(--sans);letter-spacing:.09em}
+.tour-memory strong{display:block;margin-top:12px;font-size:20px;font-weight:500}
+.tour-memory p{font-size:15px;color:#d1dfda;line-height:1.7;margin:10px 0 0}
+.tour-memory button{float:right;background:transparent;color:#ffe2ab;border:0;font-size:21px;cursor:pointer}
+#hud-right .dispatch-budget{padding:8px 10px;background:#091d25;border-radius:5px}
+.cost-breakdown{display:flex;overflow:hidden;height:4px;border-radius:2px;background:#ffffff15;margin-top:6px}
+.cost-share{width:var(--share);background:#dbb37a}
+.cost-share:nth-child(2){background:#80c2b0}
+.cost-share:nth-child(3){background:#94b1df}
+.cost-share:nth-child(4){background:#e68e68}
+#hud-right .crew-row .label::before{content:'';display:inline-block;width:6px;height:6px;border-radius:1px;margin:0 6px 2px 0;background:#dbb37a}
+#hud-right [data-dispatch-target=structure] .label::before{background:#80c2b0}
+#hud-right [data-dispatch-target=finish] .label::before{background:#94b1df}
+#hud-right [data-dispatch-target=crane] .label::before{background:#e68e68}
+
+#game-ui.st-handson #hud-top .speed button {display:none}
+#game-ui.st-handson #hud-top .speed::before {content:'经营已暂停';color:#f0d18e;font-size:12px}
+#game-ui.st-handson #typhoon-prep {top:auto;bottom:14px;width:min(540px,calc(100vw - 58px));padding:8px 14px}
+#game-ui.st-handson #typhoon-prep:has(.typhoon-prep-guide:not([hidden])) {pointer-events:none}
+#game-ui.st-handson #typhoon-prep button {pointer-events:auto}
+#game-ui.st-handson #typhoon-prep .typhoon-prep-kind {padding:3px 8px}
+#game-ui.st-handson #typhoon-prep .typhoon-prep-time {font-size:21px}

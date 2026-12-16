@@ -183,6 +183,22 @@ export function buildSiteCanvases() {
       c.beginPath(); c.moveTo(...P(...pts[0])); for (const p of pts.slice(1)) c.lineTo(...P(...p));
       c.lineCap = cap; c.lineWidth = 13 * SC; c.strokeStyle = c === g ? asphalt : dayCol(540); c.stroke();
     }
+    // Bake drainage grates and patched asphalt into the road, away from junctions.
+    for(let j=1;j<pts.length;j++){
+      const [x,y]=pts[j-1],dx=pts[j][0]-x,dy=pts[j][1]-y;
+      const length=Math.hypot(dx,dy);
+      g.save();g.translate(...P(x,y));g.rotate(Math.atan2(dy,dx));g.scale(SC,SC);
+      for(let d=23;d<length-16;d+=42){
+        g.fillStyle='rgba(31,39,44,.21)';
+        g.fillRect(d-3,1.2,7.8,3.1);
+        for(const side of [-1,1]){
+          g.fillStyle='#323e44';g.fillRect(d,side*5.4-.5,2.3,1);
+          g.fillStyle='#829093';
+          for(let k=1;k<5;k++)g.fillRect(d+.45*k,side*5.4-.44,.12,.88);
+        }
+      }
+      g.restore();
+    }
     g.beginPath(); g.moveTo(...P(...pts[0])); for (const p of pts.slice(1)) g.lineTo(...P(...p));
     g.setLineDash([10, 12]); g.lineWidth = 1.2; g.strokeStyle = 'rgba(255,255,255,0.6)'; g.stroke(); g.setLineDash([]);
   }
@@ -549,7 +565,7 @@ export function createGround(satTex, site, U) {
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
       varying vec3 vW; uniform sampler2D uSat,uFinal,uDayMap,uMask; uniform vec2 uSat0,uSat1,uSite0,uSite1,uSiteOfs,uSatSize;
       uniform float uDay,uWet,uNight; uniform vec3 uSkyH; uniform vec4 uPits[${MAX_PITS}]; uniform vec4 uPitInfo[${MAX_PITS}];
-      float gWater=0.; ${NOISE}
+      float gWater=0., puddle=0.; ${NOISE}
       float coastX(float z){ return 700.-0.2*z+28.*sin(z*0.0042)+14.*sin(z*0.013+1.3); }`)
       .replace('#include <map_fragment>', `
       for(int i=0;i<${MAX_PITS};i++){ vec4 p=uPits[i]; vec4 q=uPitInfo[i]; if(q.y<0.01) continue;
@@ -586,12 +602,14 @@ export function createGround(satTex, site, U) {
       site*=mix(1., 0.94+0.12*vnoise(vW.xz*2.3), f*step(1.,fday)*(1.-msk.g));
       gWater=msk.g*step(fday, uDay-2.)*f;
       base=mix(base, site, msk.r);
-      base*=1.-uWet*0.38*(1.-gWater);
+      puddle=msk.r*(1.-msk.g)*smoothstep(.3,.92,uWet)*smoothstep(.59,.66,.55*mid+.30*clod+.15*grit);
+      base*=1.-uWet*.34*(1.-gWater)-.22*puddle;
+      base=mix(base,vec3(.23,.17,.115),.22*track*uWet*msk.r*(1.-f));
       diffuseColor.rgb*=base;`)
-      .replace('#include <roughnessmap_fragment>', `float roughnessFactor=mix(roughness, 0.25, uWet*0.7); roughnessFactor=mix(roughnessFactor,0.06,gWater);`)
+      .replace('#include <roughnessmap_fragment>', `float roughnessFactor=mix(roughness, 0.25, uWet*0.7); roughnessFactor=mix(roughnessFactor,0.06,max(gWater,puddle));`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       { vec3 V=normalize(cameraPosition-vW); float fr=pow(1.-max(V.y,0.),4.);
-        totalEmissiveRadiance+=uSkyH*fr*(gWater*0.9+uWet*0.35)*(1.-uNight*0.6); }`);
+        totalEmissiveRadiance+=uSkyH*fr*(gWater*0.9+uWet*0.28+puddle*.65)*(1.-uNight*0.6); }`);
   };
   const geo = new THREE.PlaneGeometry(16000, 16000, 1, 1);
   geo.rotateX(-Math.PI / 2);

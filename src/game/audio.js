@@ -1,3 +1,4 @@
+import {animateVoice,opening,browserJaw} from './lip-sync.js';
 import { PACKAGES } from './data/packages.js';
 import { WEATHER } from './data/climate.js';
 import { speechProfile, pickVoice } from './data/voice.js';
@@ -223,17 +224,69 @@ export function createAudio(settings) {
     stopNode(node);
     musicNodes.delete(node);
   }
+  const motors = new Map();
   function stopSiteAudio() {
     // 加载完成后的旧回调即使遇到「继续」也不能复活。
     siteAudioRevision++;
     for (const node of ambientNodes.values()) stopNode(node);
     for (const node of effectNodes) stopNode(node);
     ambientNodes.clear();
+    motors.clear();
     effectNodes.clear();
     lastPlay.clear();
     if (activeSpeech || speechQueue.length) stopSpeech();
   }
-  // Four soft, overlapping notes with a short metallic overtone.
+  async function handover(){
+    const keys=['handover0.mp3','handover1.mp3','sfx_radio_static.mp3','sfx_radio_click.mp3'];
+    const clips=await Promise.all(keys.map(load));
+    if(!ctx || scene!=='ending') return null;
+    const nodes=[];
+    const start=ctx.currentTime;
+    // The last vehicle crosses the frame, then recedes before the second line.
+    const pass=ctx.createGain(),pan=ctx.createStereoPanner();
+    pass.connect(pan).connect(buses.sfx);
+    pan.pan.setValueAtTime(-.18,start);
+    pan.pan.linearRampToValueAtTime(.83,start+2.38);
+    pass.gain.setValueAtTime(0,start);
+    pass.gain.linearRampToValueAtTime(.044,start+1.55);
+    pass.gain.exponentialRampToValueAtTime(.0001,start+2.74);
+    for(const harmonic of [1,2,3,5]){
+      const tone=ctx.createOscillator(),level=ctx.createGain();
+      level.gain.value=1/harmonic;
+      tone.frequency.setValueAtTime(69*harmonic,start);
+      tone.frequency.linearRampToValueAtTime(74*harmonic,start+1.5);
+      tone.frequency.linearRampToValueAtTime(60*harmonic,start+2.4);
+      tone.connect(level).connect(pass);
+      tone.start(start);tone.stop(start+2.8);
+      nodes.push(tone);
+    }
+    const offsets=[.16,2.74,0,4.73];
+    const voice=settings.speech && voiceLevel()>0;
+    const music=buses.music.gain;
+    music.setTargetAtTime(settings.music*.12,start,.16);
+    clips.forEach((clip,i)=>{
+      if(!clip || (i<2 && !voice)) return;
+      const src=ctx.createBufferSource(),gain=ctx.createGain();
+      src.buffer=clip;
+      gain.gain.value=i<2?.88:.36;
+      src.connect(gain).connect(i<2?buses.voice:buses.sfx);
+      src.start(start+offsets[i]);
+      nodes.push(src);
+    });
+    return {
+      elapsed(){return ctx.state==='running'?ctx.currentTime-start:null;},
+      jaw(){
+        if(!voice || ctx.state!=='running') return 0;
+        const t=ctx.currentTime-start,i=t<offsets[1]?0:1,clip=clips[i];
+        return clip?opening(clip.getChannelData(0),clip.sampleRate,t-offsets[i]):0;
+      },
+      dispose(){
+        for(const src of nodes){src.stop();src.disconnect();}
+        pass.disconnect();pan.disconnect();
+        music.setTargetAtTime(settings.music,ctx.currentTime,.62);
+      }
+    };
+  }
   function schoolBell() {
     if (!ctx || !buses) return;
     [659.25, 523.25, 587.33, 392].forEach((hz, i) => {
@@ -293,26 +346,28 @@ export function createAudio(settings) {
     viewerSound = enabled;
     if (ctx || (viewerSound && WEATHER[weather].env.rain > 0 && ensure())) mixViewerWeather();
   }
-  function update(state, machinery, assignments) {
+  function update(state, machinery, assignments, distance=Infinity, rain=null) {
     if (!ctx || !siteAudioEnabled()) return;
     const crews = Object.values(state.crews).reduce((a, c) => a + c.n, 0);
-    const active = !machinery?.stopped && crews > 0;
+    const active = !machinery?.stopped && !machinery?.preparing && machinery?.staffed!==false && crews > 0;
+    const proximity=1/(1+(distance/65)**2);
     const jobs = Object.entries(assignments || {});
     const digging = jobs.some(([id, a]) => a.earth && PACKAGES[id]?.phases[state.packages[id].phaseIdx] === 'EX');
     const hoisting = jobs.reduce((n, [, a]) => n + (a.structure ? a.cranes : 0), 0) > Number(!!machinery?.pausedForRepair);
     const weather = state.weather.today.type;
-    void setAmbient('amb_site_day.mp3', active ? 0.3 : 0);
-    void setAmbient('amb_excavator.mp3', active && digging ? 0.45 : 0);
-    void setAmbient('amb_rain.mp3', ['light_rain', 'heavy_rain', 'storm', 'typhoon'].includes(weather) ? 0.55 : 0);
+    void setAmbient('amb_site_day.mp3', active ? .17+.23*proximity : 0);
+    void setAmbient('amb_excavator.mp3', active && digging ? .21+.31*proximity : 0);
+    void setAmbient('amb_rain.mp3', Math.min(.68,.72*(rain ?? WEATHER[weather]?.env.rain ?? 0)));
     void setAmbient('amb_wind.mp3', weather === 'typhoon' ? 0.65 : 0);
     void setAmbient('amb_night_insects.mp3', state.policies.shift === 'night' && state.day % 4 === 0 ? 0.3 : 0);
-    if (active && hoisting && !machinery?.preparing && state.cranes.n > 0 && ctx.currentTime - (lastPlay.get('amb_crane_beep.mp3') || -20) > 12) play('amb_crane_beep.mp3', 'ambience', 0.35);
+    if (active && hoisting && !machinery?.preparing && state.cranes.n > 0 && ctx.currentTime - (lastPlay.get('amb_crane_beep.mp3') || -20) > 12) play('amb_crane_beep.mp3', 'ambience', .16+.2*proximity);
     const tense = weather === 'typhoon' || (state.director?.T || 0) > 70;
     const nextMusic = tense ? 'tension' : 'build';
     if (desiredMusic !== nextMusic) { desiredMusic = nextMusic; void updateMusic(); }
   }
   function finishSpeech(job) {
     if (activeSpeech !== job) return;
+    job.closeJaw?.();
     activeSpeech = null;
     if (!speechQueue.length && ctx) applySettings(settings);
     nextSpeech();
@@ -323,6 +378,8 @@ export function createAudio(settings) {
     if (channel && activeSpeech?.channel !== channel) return;
     const previous = activeSpeech;
     activeSpeech = null;
+    previous?.closeJaw?.();
+    if(activeUtterance) activeUtterance.onstart=null;
     previous?.controller?.abort();
     activeUtterance = null;
     stopGeneratedSpeech();
@@ -349,6 +406,7 @@ export function createAudio(settings) {
       activeUtterance = null;
       finishSpeech(job);
     };
+    browserJaw(job,utter);
     utter.onend = finish;
     utter.onerror = finish;
     activeUtterance = utter;
@@ -384,7 +442,12 @@ export function createAudio(settings) {
         speechSource = null;
         finishSpeech(job);
       };
-      source.start();
+      const start=ctx.currentTime;
+      source.start(start);
+      if(job.jaw && buffer.getChannelData){
+        const samples=buffer.getChannelData(0);
+        animateVoice(job,()=>ctx.state==='suspended'?0:opening(samples,buffer.sampleRate,ctx.currentTime-start));
+      }
       serverTtsAvailable = true;
       const reference = response.headers.get('x-tts-engine') === 'zipvoice-reference';
       lastSpeech = { speaker, engine: reference ? 'zipvoice-reference' : 'piper-offline', voice: reference ? profile.gender : 'Piper' };
@@ -403,11 +466,11 @@ export function createAudio(settings) {
     else speakBrowser(job);
   }
 
-  function speak(speaker, text, { queue = false, channel = 'radio' } = {}) {
+  function speak(speaker, text, { queue = false, channel = 'radio', jaw } = {}) {
     const profile = speechProfile(speaker);
     if (!speechEnabled() || !profile || !text) return;
     if (!queue) stopSpeech();
-    const jobs = speechSegments(text).map((part) => ({ speaker, text: part, profile, channel }));
+    const jobs = speechSegments(text).map((part) => ({ speaker, text: part, profile, channel, jaw }));
     if (channel === 'event') speechQueue.unshift(...jobs);
     else speechQueue.push(...jobs);
     speechQueue.splice(MAX_QUEUE);
@@ -428,7 +491,7 @@ export function createAudio(settings) {
   // 限时动手玩法里的机械运转声：按 level 淡入淡出（0 停），玩法结束时调用者传 0。
   // 调用方每帧都会调，所以这里只在音量变化时动音频图；音频解码是异步的，
   // 解码完要按"此刻最新的目标音量"启动，否则每帧的 0 会把它压在静音上（setAmbient 就有这个问题）。
-  const motors = new Map();
+
   function motor(key, level) {
     if (!ctx) return;
     const state = motors.get(key) || { level: -1, token: null, loading: false };
@@ -449,7 +512,7 @@ export function createAudio(settings) {
   }
 
   return {
-    play, update, schoolBell, setScene, setViewerWeather, speak, stopSpeech, setFilmActive, applySettings, motor,
+    play, update, schoolBell, handover, setScene, setViewerWeather, speak, stopSpeech, setFilmActive, applySettings, motor,
     getDebug() {
       return {
         unlocked: !!ctx, state: ctx?.state || 'uninitialized', desiredMusic, currentMusic,

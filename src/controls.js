@@ -166,6 +166,7 @@ export function setupControls(camera, dom) {
     controls.update();
   };
   const reset = () => {
+    controls.minDistance = MIN_DISTANCE;
     topMode = false;
     pan.clear();
     applyView(INITIAL_POSITION, INITIAL_TARGET);
