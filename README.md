@@ -8,7 +8,9 @@
 
 **v1.0.1** · Windows 64 位 · 约 235 MiB · 支持离线游玩 · [查看发布说明](https://github.com/encoXJH/FSVC999/releases/tag/v1.0.1)
 
-1. 双击 `FSVC999-Setup-v1.0.1-x64.exe`，按向导安装。桌面版已包含运行环境，无需另装 Node.js。
+也可以从仓库根目录下载 [游戏安装包_工地频道-999.exe](./游戏安装包_工地频道-999.exe)。两个入口提供同一份安装包，文件名不同。
+
+1. 双击下载的 `.exe` 文件，按向导安装。桌面版已包含运行环境，无需另装 Node.js。
 2. 从开始菜单打开 **工地频道-999**。按 `F11` 可切换全屏与窗口。
 3. 第一次玩，推荐选 **快速体验**。约 3 分钟，从挖下第一铲土一直玩到竣工验收。
 
@@ -17,7 +19,7 @@
 
 仓库目前为私有，请先登录有访问权限的 GitHub 账号。也可以打开[版本发布页](https://github.com/encoXJH/FSVC999/releases/tag/v1.0.1)，在 Assets 下选择「工地频道-999.exe · Windows x64 安装包」。
 
-安装包未做数字签名。可在下载目录打开 PowerShell，运行以下命令核对 SHA-256。
+安装包未做数字签名。可在下载目录打开 PowerShell，运行以下命令核对 SHA-256。从仓库根目录下载时，请将文件名替换为 `游戏安装包_工地频道-999.exe`。
 
 ```powershell
 Get-FileHash .\FSVC999-Setup-v1.0.1-x64.exe -Algorithm SHA256
@@ -60,7 +62,7 @@ Get-FileHash .\FSVC999-Setup-v1.0.1-x64.exe -Algorithm SHA256
 <details>
 <summary>浏览器版启动步骤与代码导航</summary>
 
-先安装 [Node.js](https://nodejs.org/zh-cn) 和 npm。建议使用 Node.js LTS 版本。
+先安装 [Node.js](https://nodejs.org/zh-cn) 和 npm。建议使用 Node.js LTS 版本。根目录的安装包由 Git LFS 管理，仅运行源码时可以跳过该文件的下载。
 
 ```bash
 git clone --branch FSVC-game --single-branch https://github.com/encoXJH/FSVC999.git
