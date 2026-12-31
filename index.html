@@ -10,6 +10,30 @@
 <style>
   html,body{margin:0;padding:0;background:#000;overflow:hidden;width:100%;height:100%}
   canvas{display:block}
+  #building-label-toggle,.building-label{color:#fff;background:#182631;border:1px solid #a9c0ca;border-radius:6px;font:13px/1.4 "Microsoft YaHei",sans-serif}
+  #building-label-toggle{position:fixed;top:16px;right:16px;z-index:2;min-height:44px;padding:8px 12px;cursor:pointer}
+  #building-label-toggle[aria-pressed="true"]{background:#e8f2f6;color:#182631}
+  #building-labels{position:fixed;inset:0;z-index:1;pointer-events:none}
+  .building-label{position:absolute;top:0;left:0;padding:3px 6px;white-space:nowrap;box-shadow:0 2px 6px #0006}
+  .building-label.site{border-style:dashed}
+  #construction-controls{position:fixed;top:16px;left:16px;z-index:2;max-width:calc(100% - 110px);color:#fff;font:14px/1.4 "Microsoft YaHei",sans-serif}
+  #construction-controls button{min-height:44px;padding:7px 12px;border:1px solid #a9c0ca;border-radius:6px;background:#182631;color:#fff;font:inherit;cursor:pointer}
+  #construction-controls button[aria-pressed="true"],#construction-controls #build-next{background:#e8f2f6;color:#182631}
+  #construction-controls button:disabled{opacity:.6;cursor:default}
+  #construction-panel{margin-top:8px;padding:12px;background:#182631;border:1px solid #a9c0ca;border-radius:8px;width:250px;max-width:calc(100% - 26px)}
+  #construction-status{margin:0 0 8px}
+  #construction-progress{display:block;width:100%;height:8px;margin:0 0 12px;accent-color:#a9cbd8}
+  #construction-panel .actions{display:flex;gap:8px;flex-wrap:wrap}
+  body.shooting{background:#00ff00}
+  body.shooting.white-screen{background:#fff}
+  body.clean-shot :is(#shoot-panel,#construction-controls,#loading){display:none}
+  #shoot-panel{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);width:min(570px,calc(100% - 32px));box-sizing:border-box;padding:14px 18px;border:1px solid #ffffff30;border-radius:14px;color:white;background:#131c25ed;font:14px/1.5 "Microsoft YaHei",sans-serif;box-shadow:0 8px 30px #0003}
+  #shoot-panel header,#shoot-panel footer{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+  #shoot-panel output{font-variant-numeric:tabular-nums;color:#ffce83}
+  #shoot-panel footer{color:#c0cdd7;font-size:12px}
+  #shoot-progress{width:100%;height:26px;accent-color:#f5be6d;margin:5px 0;cursor:ew-resize}
+  #shoot-panel :is(button,select){background:#293846;border:1px solid #ffffff38;border-radius:6px;padding:7px 10px;color:white;cursor:pointer;font:inherit}
+  #shoot-panel button[aria-pressed=true]{background:#ffcf89;color:#202a33}
   #ui{position:absolute;inset:0;pointer-events:none;font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;color:#fff}
   .serif{font-family:"Noto Serif SC","Source Han Serif SC","SimSun",serif}
   .fade{opacity:0}
@@ -63,6 +87,39 @@
 </script>
 </head>
 <body>
+<div id="construction-controls" hidden>
+  <button id="construction-toggle" type="button" aria-controls="construction-panel" aria-pressed="false">施工模式</button>
+  <button id="shoot-toggle" type="button" aria-controls="shoot-panel" aria-pressed="false">沙盘拍摄</button>
+  <section id="construction-panel" aria-label="逐栋施工" hidden>
+    <p id="construction-status" role="status"></p>
+    <progress id="construction-progress" max="1" value="0" aria-label="当前楼栋施工进度"></progress>
+    <div class="actions">
+      <button id="build-next" type="button">建下一栋</button>
+      <button id="construction-reset" type="button">清空重来</button>
+    </div>
+  </section>
+</div>
+<section id="shoot-panel" hidden>
+  <header><label for="shoot-progress">建造进度</label><output id="shoot-status" for="shoot-progress"></output></header>
+  <input id="shoot-progress" type="range" min="0" max="100" step="0.1" value="100">
+  <footer>
+    <select id="shoot-view" aria-label="沙盘视角">
+      <option value="orbit">45° 俯视</option>
+      <option value="square">正方形顶视</option>
+    </select>
+    <label>抗锯齿 <select id="shoot-aa">
+      <option value="taa">TAA</option>
+      <option value="fxaa">FXAA</option>
+      <option value="native">原生</option>
+    </select></label>
+    <button id="shoot-spin" type="button">暂停旋转</button>
+    <button id="shoot-green" type="button" aria-pressed="true">绿幕</button>
+    <button id="shoot-white" type="button" aria-pressed="false">白幕</button>
+    <button id="shoot-hide" type="button">隐藏界面 (H)</button>
+  </footer>
+</section>
+<button id="building-label-toggle" type="button" aria-controls="building-labels" aria-pressed="false" hidden>楼名</button>
+<div id="building-labels" hidden></div>
 <div id="ui">
   <div id="weather" class="fade"></div>
   <div id="title" class="fade serif"><div class="big">一座校园的诞生</div><div class="en">THE MAKING OF A CAMPUS</div></div>

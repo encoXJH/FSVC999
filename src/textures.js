@@ -537,11 +537,14 @@ export function skeletonTexture() {
 export function netTexture() {
   if (cache.has('net')) return cache.get('net');
   const [c, g] = canvas(128, 128);
-  g.fillStyle = 'rgba(46,120,58,0.82)'; g.fillRect(0, 0, 128, 128);
-  g.strokeStyle = 'rgba(20,70,30,0.6)'; g.lineWidth = 1;
+  g.fillStyle = 'rgba(46,120,58,0.25)'; g.fillRect(0, 0, 128, 128);
+  g.strokeStyle = 'rgba(20,70,30,0.23)'; g.lineWidth = 1;
   for (let i = 0; i < 128; i += 6) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 128); g.stroke(); g.beginPath(); g.moveTo(0, i); g.lineTo(128, i); g.stroke(); }
-  g.fillStyle = 'rgba(230,230,210,0.85)'; g.fillRect(0, 0, 128, 5);
-  g.fillStyle = 'rgba(200,170,40,0.9)'; g.fillRect(0, 120, 128, 6);
+  g.strokeStyle = '#c9aa70'; g.lineWidth = 3;
+  g.beginPath(); g.moveTo(0, 0); g.lineTo(128, 128); g.moveTo(128, 0); g.lineTo(0, 128); g.stroke();
+  g.fillStyle = '#e1ca91';
+  g.fillRect(0, 0, 4, 128); g.fillRect(124, 0, 4, 128);
+  g.fillRect(0, 0, 128, 4); g.fillRect(0, 63, 128, 3); g.fillRect(0, 124, 128, 4);
   const t = tex(c, { repeat: true });
   cache.set('net', t);
   return t;

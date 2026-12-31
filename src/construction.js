@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { BUILDINGS, SITE, ux, uz } from './layout.js';
+import { BUILDINGS, SITE, ux, uz, DIORAMA, EAST_NEIGHBORS } from './layout.js';
 import { facadeTextures, roofTexture, skeletonTexture, netTexture, latticeTexture, bannerTexture, acTexture, shipTextures, rand, canvas, tex } from './textures.js';
 
 const ss = THREE.MathUtils.smoothstep;
@@ -1027,10 +1027,70 @@ function buildCanteen(b, p, u, U) {
   return finishShell(shell, bins, W, D, H, u);
 }
 
+// C-1 follows the irregular dining hall footprint on the campus plan.
+function buildNewCanteen(b, p, u) {
+  const hall = new THREE.Group(), H = b.height;
+  const points = p.outline.map(([x,z]) => new THREE.Vector2(x-p.cx,z-p.cz));
+  const shape = new THREE.Shape(points.map(v => new THREE.Vector2(v.x,-v.y)));
+  const stone = clipMat({color:0xe5d3b6}, u.faClip);
+  const glass = clipMat({color:0x426476, roughness:0.24}, u.faClip);
+  const trim = clipMat({color:0xffefd4}, u.faClip);
+  const roof = clipMat({color:0xb9b5a9}, u.roofClip);
+  const metal = clipMat({color:0x65777d}, u.roofClip);
+  const volume = new THREE.ExtrudeGeometry(shape,{depth:H,bevelEnabled:false});
+  volume.rotateX(-Math.PI/2);
+  hall.add(new THREE.Mesh(volume,[roof,stone]));
+  const groups = new Map();
+  function box(mat,w,h,d,x,y,z,angle=0) {
+    const geo = new THREE.BoxGeometry(w,h,d);
+    geo.rotateY(-angle).translate(x,y,z);
+    if (!groups.has(mat)) groups.set(mat,[]);
+    groups.get(mat).push(geo);
+  }
+  points.forEach((v,i) => {
+    const end = points[(i+1)%points.length], len = v.distanceTo(end);
+    const dx = (end.x-v.x)/len, dz = (end.y-v.y)/len;
+    const band = (mat,s,w,y,h,d,offset=0) => box(mat,w,h,d,
+      v.x+dx*s+dz*offset,y,v.y+dz*s-dx*offset,Math.atan2(dz,dx));
+    const bays = Math.max(1,Math.round(len/5.4)), step = len/bays;
+    for(let k=0;k<bays;k++){
+      const s = (k+.5)*step;
+      for(const y of [3.15,9.52]){
+        band(glass,s,step-.72,y,3.95,.16);
+        band(trim,s,.11,y,4,.24);
+      }
+      band(stone,k*step,.5,H/2,H,.7);
+    }
+    band(trim,len/2,len+.35,b.gf,.55,1.1);
+    band(trim,len/2,len+.35,H,.55,1.1);
+    band(roof,len/2,len+.2,H+.6,.85,.35);
+    if(i===7 || i===4){
+      const width = i===7 ? 18 : 8;
+      band(glass,len/2,width,2.55,5.1,.45);
+      band(trim,len/2,width+1,5.25,.42,4.6,2);
+      for(const side of [-1,1]) band(stone,len/2+side*(width/2-.5),.5,2.55,5.1,.5,3.7);
+    }
+  });
+  // Raised rooflight and the service wing's roof screen.
+  box(metal,37,.65,10,18,H+.32,23);
+  for(let k=0;k<=10;k++) box(trim,.24,.25,10,18+(k-5)*3.65,H+.74,23);
+  box(stone,25,2.2,9,-23,H+1.1,-13);
+  box(roof,25.6,.35,9.6,-23,H+2.3,-13);
+  for(const [mat,geos] of groups) hall.add(new THREE.Mesh(mergeGeometries(geos),mat));
+  hall.children.forEach(mesh=>{mesh.castShadow=true;mesh.receiveShadow=true;});
+  return hall;
+}
+
 function buildPart(b, p, U, root) {
   const S = sharedMats();
   const H = b.height;
   const grp = new THREE.Group();
+  if (b.mapNumber) {
+    grp.name = b.name;
+    grp.userData.buildingId = b.id;
+    grp.userData.mapNumber = b.mapNumber;
+    if (b.commonName) grp.userData.commonName = b.commonName;
+  }
   grp.position.set(p.cx, 0, p.cz);
   grp.rotation.y = (-p.rot * Math.PI) / 180;
   root.add(grp);
@@ -1122,6 +1182,8 @@ function buildPart(b, p, U, root) {
       shell.add(upper);
     }
     shell.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  } else if (b.id === 'new_canteen') {
+    shell = buildNewCanteen(b,p,u);
   } else if (b.id === 'canteen') {
     shell = buildCanteen(b, p, u, U);
   } else if (b.id === 'admin') {
@@ -1445,7 +1507,7 @@ function buildPart(b, p, U, root) {
   }
 
   // parapet / crenellations（行政楼、宿舍入口厅自带女儿墙）
-  if (!['ship', 'stand', 'gym'].includes(b.style) && !['admin', 'dorm_link', 'podium', 'podium_s'].includes(b.id)) {
+  if (!['ship', 'stand', 'gym'].includes(b.style) && !['admin', 'dorm_link', 'podium', 'podium_s', 'new_canteen'].includes(b.id)) {
     const cr = new THREE.Group(); cr.position.y = H; grp.add(cr);
     const pm = clipMat({ color: (b.style === 'dormC' || (b.link && b.glass)) ? 0x4a5052 : 0xe6d3ad, roughness: 0.9 }, u.roofClip);
     const ph = b.crenel ? 1.2 : 1.1;
@@ -1573,6 +1635,9 @@ function buildPart(b, p, U, root) {
   }
 
   // skeleton (concrete frame), slabs and scaffold net
+  const finished = new THREE.Group();
+  finished.add(...grp.children.slice());
+  grp.add(finished);
   const sk = skeletonTexture().clone(); sk.needsUpdate = true;
   sk.repeat.set(1, 1);
   const skMat = clipMat({ map: sk, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.95, color: 0xdedad0 }, u.skClip);
@@ -1586,9 +1651,9 @@ function buildPart(b, p, U, root) {
     const s = new THREE.Mesh(slabGeo, S.concrete); s.position.y = Math.min(y, H) - 0.17; s.castShadow = true; s.receiveShadow = true; grp.add(s);
     slabs.push(s);
   }
-  const netMat = clipMat({ map: netTexture(), transparent: true, opacity: 0.93, side: THREE.DoubleSide,   roughness: 1, depthWrite: true }, u.netClip);
-    const net = new THREE.Mesh(boxUV(p.w + 2.4, p.d + 2.4, H + 2.5, 4, 1.6, 1.6, true), [netMat, netMat, HIDDEN, HIDDEN, netMat, netMat]);
-    if (!['ship', 'stand', 'gym'].includes(b.style)) grp.add(net);
+  const netMat = clipMat({ map: netTexture(), transparent: true, side: THREE.DoubleSide, roughness: 1, depthWrite: true }, u.netClip);
+  const net = new THREE.Mesh(boxUV(p.w + 2.4, p.d + 2.4, H + 2.5, 3.2, 2, 2, true), [netMat, netMat, HIDDEN, HIDDEN, netMat, netMat]);
+  if (!['ship', 'stand', 'gym'].includes(b.style)) grp.add(net);
 
   // pit
   const pitDepth = H > 20 ? 7 : 4.5;
@@ -1603,7 +1668,7 @@ function buildPart(b, p, U, root) {
   const mound = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 7), S.dirt); mound.position.set(pw / 2 + 8, 0, 0); mound.castShadow = true; grp.add(mound);
   const exc = makeExcavator(); grp.add(exc);
 
-  return { grp, skBox, slabs, net, pit, pitWalls, found, pitDepth, mound, exc, pw, pd, part: p };
+  return { grp, finished, skBox, slabs, net, pit, pitWalls, found, pitDepth, mound, exc, pw, pd, part: p };
 }
 
 // box geometry with UVs scaled so one texture repeat == one bay x one floor (skeleton/net)
@@ -2062,7 +2127,7 @@ function makeLandmarks(U) {
   // 篮板臂朝场地内：北端的朝南（-90°），南端的朝北（+90°）。
   for (let i = 0; i < 4; i++) { const cy = -14 + i * 83; hoop(205, 1, cy - 22, -Math.PI / 2); hoop(205, -1, cy + 22, Math.PI / 2); }
 
-  const update = (day, t, night) => {
+  const update = (day, t, night, diorama) => {
     const on = day > 560;
     st.visible = day > 615;
     stoneLight.intensity = st.visible ? night * 22 : 0;
@@ -2075,7 +2140,7 @@ function makeLandmarks(U) {
     gt.visible = on;
     gt.children.forEach((m) => { if (m.userData.lamp) m.visible = night > 0.3; });
     for (const grp of sideGates) {
-      grp.visible = on;
+      grp.visible = on && (!diorama || Math.abs(grp.position.x - DIORAMA.x) < DIORAMA.size / 2);
       grp.children.forEach((m) => { if (m.userData.lamp) m.visible = night > 0.3; });
     }
   };
@@ -2195,10 +2260,15 @@ export function createConstruction(U) {
   const pitList = parts.filter((p) => p.part).map((p) => p);
 
   function update(day, t, env) {
-    const night = env.night;
-    marks.update(day, t, night);
+    const { night, diorama } = env;
+    const buildingDay = (building) => {
+      if (diorama && EAST_NEIGHBORS.includes(building)) return 0;
+      return env.buildingDay?.(building) ?? day;
+    };
+    marks.update(day, t, night, diorama);
     let pi = 0;
     for (const b of BUILDINGS) {
+      const day = buildingDay(b);
       // 风雨长廊与连廊一样不做基础底板和基坑：长廊跨河，否则河面上会浮着一条混凝土板。
       const s = b.sched, H = b.height, isLink = !!b.link || b.id === 'corridor';
       const kSt = lin(day, s.st0, s.st1);
@@ -2241,6 +2311,7 @@ export function createConstruction(U) {
         P.skBox.visible = kSt > 0 && kFa < 1;
         P.net.visible = kSt > 0.02 && kFa < 1;
         P.grp.visible = day >= s.ex0;
+        P.finished.visible = !diorama || day >= s.fa0;
         if (pitOn && !isLink && pi < U.pits.value.length) {
           U.pits.value[pi].set(P.grp.position.x, P.grp.position.z, P.pw / 2, P.pd / 2);
           U.pitInfo.value[pi].set(-P.grp.rotation.y, 1, 0, 0);
@@ -2269,9 +2340,10 @@ export function createConstruction(U) {
     for (let i = pi; i < U.pits.value.length; i++) U.pitInfo.value[i].set(0, 0, 0, 0);
 
     // gym truss
-    const tk = lin(day, gym.truss.d0, gym.truss.d1);
+    const gymDay = buildingDay(gym);
+    const tk = lin(gymDay, gym.truss.d0, gym.truss.d1);
     const nDone = tk * NS;
-    trussSecs.forEach((sec, i) => { sec.visible = i < Math.floor(nDone) && day < gym.sched.fa1 + 5; });
+    trussSecs.forEach((sec, i) => { sec.visible = i < Math.floor(nDone) && gymDay < gym.sched.fa1 + 5; });
     const lifting = tk > 0 && tk < 1;
     if (lifting) {
       // the crawler waits on the apron outside the south wall and lifts the last section over the
@@ -2292,27 +2364,27 @@ export function createConstruction(U) {
     } else if (tk >= 1) {
       crawler.position.set(gp.cx, 0, gp.cz + gp.d / 2 + 14);
     }
-    crawler.visible = (lifting || tk >= 1) && day > gym.truss.d0 - 8 && day < gym.truss.d1 + 6;
+    crawler.visible = (lifting || tk >= 1) && gymDay > gym.truss.d0 - 8 && gymDay < gym.truss.d1 + 6;
     hook.visible = lifted.visible = lifting;
-    gymRoof.visible = day > gym.truss.d1 + 6;
-    gymRoof.scale.z = lin(day, gym.truss.d1 + 6, gym.truss.d1 + 30) || 0.001;
+    gymRoof.visible = gymDay > gym.truss.d1 + 6;
+    gymRoof.scale.z = lin(gymDay, gym.truss.d1 + 6, gym.truss.d1 + 30) || 0.001;
     gymRoof.position.z = gp.cz - (gp.d + 2) / 2 * (1 - gymRoof.scale.z);
 
     // fence: erected days 2-16, removed 632-648
     const fk = Math.min(lin(day, 2, 16), 1 - lin(day, 632, 648));
-    fence.g.visible = fk > 0;
+    fence.g.visible = !diorama && fk > 0;
     fence.segs.forEach((m, i) => { m.visible = (i / fence.segs.length) < fk; });
     // 永久围墙：施工围挡拆除前（第 610 天起）建成
-    wallFence.g.visible = day > 610;
-    camp.g.visible = day > 6 && day < 640;
+    wallFence.g.visible = !diorama && day > 610;
+    camp.g.visible = !diorama && day > 6 && day < 640;
     camp.g.children.forEach((c, i) => { if (c !== camp.yard) c.visible = day > 6 + (i % 20); });
     camp.yard.visible = day > 150 && day < 548;
-    lights.visible = day > 20 && day < 640;
+    lights.visible = !diorama && day > 20 && day < 640;
     lights.children.forEach((l) => { if (l.material === S.lamp) l.visible = night > 0.3; });
 
     // trucks
     trucks.forEach((tr, i) => {
-      const on = day > 6 + i * 2 && day < 600 - i * 3;
+      const on = !diorama && day > 6 + i * 2 && day < 600 - i * 3;
       tr.visible = on;
       if (!on) return;
       const path = tr.userData.path;
@@ -2327,13 +2399,14 @@ export function createConstruction(U) {
     const sp = sparks.geometry.attributes.position;
     let n = 0;
     if (night > 0.3) {
-      const active = BUILDINGS.filter((b) => day > b.sched.st0 && day < b.sched.fa1);
+      const active = BUILDINGS.filter((b) => buildingDay(b) > b.sched.st0 && buildingDay(b) < b.sched.fa1);
       for (let i = 0; i < sparkN && active.length; i++) {
         const b = active[(i * 7) % active.length];
         const P = b._parts[i % b._parts.length].part;
         const ph = Math.floor(t * 12 + i * 3.7);
         const r1 = Math.abs(Math.sin(ph * 12.9898 + i * 78.233)) % 1, r2 = Math.abs(Math.sin(ph * 39.3468 + i * 11.135)) % 1;
         const s = b.sched;
+        const day = buildingDay(b);
         const kSt = lin(day, s.st0, s.st1);
         const y = day < s.fa0 ? kSt * b.height : b.height * (1 - lin(day, s.fa0, s.fa1));
         if (r1 > 0.55) continue;

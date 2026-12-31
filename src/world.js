@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { SITE, SAT, ux, uz, MPP, U0, BUILDINGS } from './layout.js';
+import { SITE, SAT, ux, uz, MPP, U0, BUILDINGS, DIORAMA } from './layout.js';
 import { canvas, tex, rand, loadImage, getSeed, setSeed } from './textures.js';
 
 export const coastX = (z) => 700 - 0.2 * z + 28 * Math.sin(z * 0.0042) + 14 * Math.sin(z * 0.013 + 1.3);
@@ -124,6 +124,7 @@ export function buildSiteCanvases() {
   // 行政楼前的广场：西边沿行政楼斜墙外留出约 1.3m 草带，东边与食堂之间留约 1.2m，都不再贴着或压进楼体
   slabPaving(SITE.westPlaza, (c) => poly(c, SITE.westPlaza.poly), 590);
   const df = SITE.dormForecourt;
+    slabPaving(SITE.diningPlaza, (c) => poly(c, SITE.diningPlaza.poly), 590);
   slabPaving(df, (c) => rrect(c, df.x0, df.y0, df.x1, df.y1, 4), 590);
   // courtyards inside complex get lawns
   [[640, 392, 735, 450], [779, 392, 864, 450], [640, 510, 735, 584], [779, 510, 864, 584]].forEach(([x0, y0, x1, y1], i) => {
@@ -534,10 +535,11 @@ function createMoat(U) {
 }
 
 export function createGround(satTex, site, U) {
+  const diorama = { value: false };
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0 });
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, {
-      uSat: { value: satTex }, uFinal: { value: site.final }, uDayMap: { value: site.day }, uMask: { value: site.mask },
+      uDiorama: diorama, uSat: { value: satTex }, uFinal: { value: site.final }, uDayMap: { value: site.day }, uMask: { value: site.mask },
       uSat0: { value: new THREE.Vector2(SAT.x0, SAT.z0) }, uSat1: { value: new THREE.Vector2(SAT.x1, SAT.z1) },
       // 场地画布比卫星底图多出 ML、MT 的边距
       uSite0: { value: new THREE.Vector2(ux(-ML), uz(-MT)) }, uSite1: { value: new THREE.Vector2(SAT.x1, SAT.z1) },
@@ -549,6 +551,7 @@ export function createGround(satTex, site, U) {
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
       varying vec3 vW; uniform sampler2D uSat,uFinal,uDayMap,uMask; uniform vec2 uSat0,uSat1,uSite0,uSite1,uSiteOfs,uSatSize;
       uniform float uDay,uWet,uNight; uniform vec3 uSkyH; uniform vec4 uPits[${MAX_PITS}]; uniform vec4 uPitInfo[${MAX_PITS}];
+      uniform bool uDiorama;
       float gWater=0.; ${NOISE}
       float coastX(float z){ return 700.-0.2*z+28.*sin(z*0.0042)+14.*sin(z*0.013+1.3); }`)
       .replace('#include <map_fragment>', `
@@ -568,6 +571,8 @@ export function createGround(satTex, site, U) {
       vec3 base=mix(proc, mix(proc, sat*vec3(1.02,1.0,0.94), 0.38), inSat*smoothstep(0.,.02,min(min(atv.x,1.-atv.x),min(atv.y,1.-atv.y))));
       base=mix(base, vec3(0.78,0.70,0.55), beach*step(.5,inSat)*0.8);
       vec4 msk=texture2D(uMask,suv)*inSite; vec4 dm=texture2D(uDayMap,suv);
+      // 沙盘只取主跑道内侧校区，东边留出草坪收边，避免夹进校外场地。
+      if (uDiorama && vW.x > ${ux(SITE.kidsPlay.x0).toFixed(3)}) msk = vec4(0.);
       if(msk.g>.38 && uDay>510.+(n-.5)*12.) discard;
       vec3 natural=mix(vec3(0.62,0.53,0.38), vec3(0.45,0.47,0.30), smoothstep(.45,.7,n2*0.6+n*0.6));
       vec3 dirt=mix(vec3(0.55,0.42,0.30), vec3(0.47,0.36,0.26), n2); dirt*=0.92+0.16*vnoise(vW.xz*vec2(0.6,4.));
@@ -578,6 +583,7 @@ export function createGround(satTex, site, U) {
       vec4 fin=texture2D(uFinal,suv);
       site=mix(site, fin.rgb, f*step(1.,fday));
       gWater=msk.g*step(fday, uDay-2.)*f;
+      if(uDiorama) base=mix(mix(natural,dirt,level),vec3(.11,.25,.055)*(.8+.4*n2),smoothstep(590.,630.,uDay));
       base=mix(base, site, msk.r);
       base*=1.-uWet*0.38*(1.-gWater);
       diffuseColor.rgb*=base;`)
@@ -591,7 +597,30 @@ export function createGround(satTex, site, U) {
   const m = new THREE.Mesh(geo, mat);
   m.receiveShadow = true;
   const group = new THREE.Group();
-  group.add(m, createMoat(U));
+  const moat = createMoat(U);
+  group.add(m, moat);
+  // 沙盘与大地共用世界坐标材质，只切换地面轮廓。
+  const half = DIORAMA.size / 2;
+  const outline = new THREE.Shape([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, z]) =>
+    new THREE.Vector2(DIORAMA.x + x * half, -DIORAMA.z + z * half)));
+  const surface = new THREE.ShapeGeometry(outline).rotateX(-Math.PI / 2);
+  const edge = new THREE.ExtrudeGeometry(outline, { depth: 17, bevelEnabled: false }).rotateX(-Math.PI / 2);
+  // 顶面由场地材质绘制，保留基坑和河床的深度。
+  const side = edge.groups[1];
+  edge.setDrawRange(side.start, side.count);
+  const base = new THREE.Mesh(edge, new THREE.MeshStandardMaterial({ color: 0xb99c76, roughness: 0.75 }));
+  base.position.y = -17;
+  const bottom = new THREE.Mesh(surface, base.material.clone());
+  bottom.material.side = THREE.BackSide;
+  base.add(bottom);
+  base.visible = false;
+  group.add(base);
+  group.userData.setDiorama = (enabled, day) => {
+    diorama.value = enabled;
+    m.geometry = enabled ? surface : geo;
+    base.visible = enabled;
+    moat.visible = !enabled || day >= 500;
+  };
   return group;
 }
 
@@ -819,6 +848,7 @@ export async function createTrees(satUrl, U) {
   stad(SITE.track1, 10); stad(SITE.track2, 10); stad(SITE.blueCourt, 10);
   rr(SITE.courts, 6); rr(SITE.kidsPlay, 6); rr(SITE.westPlaza, 4); rr(SITE.frontGarden, 4); rr(SITE.dormForecourt, 4);
   rr(SITE.moatRing.outer, 8, SITE.moatRing.outer.r);
+  rr(SITE.diningPlaza, 4);
   SITE.parking.forEach((p) => rr(p, 4));
   SITE.stone && (mg.beginPath(), mg.arc(SITE.stone.x, SITE.stone.y, 14, 0, Math.PI * 2), mg.fill());
   // 校门及牌匾前方保持净空，避免树冠遮挡入口视线。
@@ -994,8 +1024,14 @@ export async function createTrees(satUrl, U) {
   group.name = 'trees';
   const meshes = [];
   for (const [name, list] of buckets) {
+    // 沙盘内的树排在最前面，其次校内其他树木，最后为野生树木。
+    const onBase = (t) => t.grow && Math.max(Math.abs(t.x - DIORAMA.x), Math.abs(t.z - DIORAMA.z)) + t.s < DIORAMA.size / 2;
+    const rank = (t) => onBase(t) ? 0 : t.grow ? 1 : 2;
+    list.sort((a, b) => rank(a) - rank(b));
     const g = geos[name];
-    const pair = { list, crown: new THREE.InstancedMesh(g.crown, crownMat, Math.max(1, list.length)), trunk: new THREE.InstancedMesh(g.trunk, barkMat, Math.max(1, list.length)) };
+    const plantedCount = list.filter((t) => t.grow).length;
+    const baseCount = list.filter(onBase).length;
+    const pair = { list, plantedCount, crown: new THREE.InstancedMesh(g.crown, crownMat, Math.max(1, list.length)), trunk: new THREE.InstancedMesh(g.trunk, barkMat, Math.max(1, list.length)) };
     list.forEach((t, i) => {
       setTree(pair, i, t, t.s, t.grow ? t.s : t.s * t.stretch, t.grow ? t.rot2 : t.rot);
       // 针叶树偏蓝绿、整体更深；行道树是同一批苗，颜色整齐；野生阔叶树黄绿到深绿都有
@@ -1006,16 +1042,22 @@ export async function createTrees(satUrl, U) {
     });
     pair.crown.instanceColor.needsUpdate = true;
     for (const m of [pair.crown, pair.trunk]) { m.castShadow = true; m.receiveShadow = true; group.add(m); }
-    meshes.push(pair);
+    meshes.push({ ...pair, baseCount });
   }
-  let lastDay = -1;
-  group.userData.update = (day, time) => {
-    if (Math.abs(day - lastDay) < 0.5) return;
+  let lastDay = -1, lastDiorama = false;
+  group.userData.update = (day, time, diorama = false) => {
+    if (day === lastDay && diorama === lastDiorama) return;
     lastDay = day;
+    lastDiorama = diorama;
     // 行道树按各自的种植日期长出来：日期之前缩成看不见的一点，之后十天内长到正常大小
-    for (const { list, crown, trunk } of meshes) {
-      if (!list[0].grow) continue;
-      list.forEach((t, i) => { const k = THREE.MathUtils.smoothstep(day, t.day, t.day + 10); const s = Math.max(0.0001, k) * t.s; setTree({ crown, trunk }, i, t, s, s, t.rot2); });
+    for (const { list, crown, trunk, plantedCount, baseCount } of meshes) {
+      crown.count = trunk.count = diorama ? baseCount : list.length;
+      for (let i = 0; i < plantedCount; i++) {
+        const t = list[i];
+        const k = THREE.MathUtils.smoothstep(day, t.day, t.day + 10);
+        const size = Math.max(0.0001, k) * t.s;
+        setTree({ crown, trunk }, i, t, size, size, t.rot2);
+      }
       crown.instanceMatrix.needsUpdate = true; trunk.instanceMatrix.needsUpdate = true;
     }
     void time;

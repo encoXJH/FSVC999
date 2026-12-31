@@ -4,8 +4,9 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { createCaptureAA } from './capture-aa.js';
 import { setupControls } from './controls.js';
-import { BUILDINGS } from './layout.js';
+import { BUILDINGS, BUILDING_LABELS, BUILDING_STEPS, EAST_NEIGHBORS, DIORAMA } from './layout.js';
 import { buildSiteCanvases, createGround, createSky, createSea, createHills, createTown, createTrees, createRain, MAX_PITS } from './world.js';
 import { createConstruction } from './construction.js';
 import { facadeTextures, loadTexture, setSeed } from './textures.js';
@@ -17,7 +18,7 @@ const ss = THREE.MathUtils.smoothstep;
 const lerp = THREE.MathUtils.lerp;
 
 setSeed(20231);
-const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(1);
 renderer.setSize(W, H);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -51,7 +52,9 @@ const siteLights = [[-60, 40, 120], [80, 40, -100], [-250, 40, 0], [300, 40, -50
 });
 
 let ready = false, viewerReady = false;
-let constr, trees, rain, sky, panoTex;
+let constr, trees, rain, sky, panoTex, cameraRig, ground;
+const surroundings = new THREE.Group();
+scene.add(surroundings);
 
 // 加载进度：每完成一步更新一次提示，并让出一帧把进度画出来
 const loading = document.getElementById('loading'), loadBar = document.getElementById('loadBar'), loadText = document.getElementById('loadText'), loadPct = document.getElementById('loadPct');
@@ -69,10 +72,10 @@ async function init() {
   sat.flipY = false; sat.needsUpdate = true;
   await step(14, '绘制校园地面…');
   const site = buildSiteCanvases();
-  scene.add(createGround(sat, site, U));
-  sky = createSky(U); scene.add(sky);
-  scene.add(createSea(U));
-  scene.add(createHills());
+  ground = createGround(sat, site, U);
+  scene.add(ground);
+  sky = createSky(U);
+  surroundings.add(sky, createSea(U), createHills());
   await step(34, '搭建校园建筑…');
   constr = createConstruction(U); scene.add(constr.root);
   rain = createRain(U); scene.add(rain);
@@ -96,12 +99,12 @@ async function initSurroundings() {
   await step(82, '补齐周边城镇…');
   const town = createTown(facadeTextures('modern', 8, 0.15), U);
   await renderer.compileAsync(town, camera, scene);
-  scene.add(town);
+  surroundings.add(town);
   await step(92, '补齐树木绿化…');
   trees = await createTrees('/assets/sat.jpg', U);
   await renderer.compileAsync(trees, camera, scene);
   scene.add(trees);
-  trees.userData.update(Object.assign(TL.envAt(MODEL_TIME), window.envOverride).day, MODEL_TIME);
+  trees.userData.update(U.day.value, MODEL_TIME, shooting);
   renderer.shadowMap.needsUpdate = true;   // 阴影是静态缓存的，新物件进场后要重算一次
 }
 
@@ -215,6 +218,280 @@ function sampleShot(t) {
 
 // ----------------------------------------------------------- HUD
 const $ = (id) => document.getElementById(id);
+const constructionControls = $('construction-controls'), constructionToggle = $('construction-toggle');
+const constructionPanel = $('construction-panel'), buildNext = $('build-next'), constructionReset = $('construction-reset');
+const constructionStatus = $('construction-status'), constructionProgress = $('construction-progress');
+const stepByBuilding = new Map();
+const stepByNumber = new Map();
+const stepNames = BUILDING_STEPS.map((buildings, index) => {
+  if (index === 0) return '宿舍群';
+  if (buildings === EAST_NEIGHBORS) return '操场东侧（校外）';
+  const names = new Set(buildings.filter((b) => b.mapNumber).map((b) => b.name));
+  return [...names].join('和');
+});
+BUILDING_STEPS.forEach((buildings, step) => {
+  for (const building of buildings) {
+    stepByBuilding.set(building, step);
+    if (building.mapNumber) stepByNumber.set(building.mapNumber, step);
+  }
+});
+
+const FINISHED_DAY = TL.TOTAL_DAYS / TL.SHOW_SCALE;
+const shootToggle = $('shoot-toggle'), shootPanel = $('shoot-panel');
+const shootProgress = $('shoot-progress'), shootStatus = $('shoot-status');
+let shooting = false, shootDirty = false;
+const shootAA = $('shoot-aa');
+let captureAA;
+function resetCaptureAA() {
+  captureAA?.dispose();
+  captureAA = shooting && shootAA.value !== 'native'
+    ? createCaptureAA(renderer, shootAA.value) : null;
+}
+shootAA.addEventListener('change', resetCaptureAA);
+let savedView;
+const shootView = $('shoot-view');
+const squareCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 3000);
+squareCamera.position.set(DIORAMA.x, 1200, DIORAMA.z);
+squareCamera.up.set(0, 0, -1);
+squareCamera.lookAt(DIORAMA.x, 0, DIORAMA.z);
+const squareView = () => shooting && shootView.value === 'square';
+
+function updateShootView() {
+  const square = squareView();
+  cameraRig.controls.enabled = !square;
+  $('shoot-spin').hidden = square;
+  shootDirty = true;
+  if (square) frameDiorama();
+}
+shootView.addEventListener('change', updateShootView);
+
+function frameDiorama() {
+  const { innerWidth: width, innerHeight: height } = window;
+  if (squareView()) {
+    const half = DIORAMA.size * 0.525 / Math.min(width, height);
+    squareCamera.left = -width * half;
+    squareCamera.right = width * half;
+    squareCamera.top = height * half;
+    squareCamera.bottom = -height * half;
+    squareCamera.updateProjectionMatrix();
+    return;
+  }
+  const controls = cameraRig.controls;
+  const distance = DIORAMA.size * Math.max(1.88, 1.84 / camera.aspect);
+  camera.position.sub(controls.target).setLength(distance).add(controls.target);
+  camera.setViewOffset(width, height, 0, height * 0.085, width, height);
+}
+
+// 沙盘只播放校内的五段可逆动画。
+const shootSteps = BUILDING_STEPS.filter((group) => group !== EAST_NEIGHBORS);
+function seekDiorama() {
+  const progress = shootProgress.valueAsNumber / 100;
+  const position = progress * shootSteps.length;
+  const group = shootSteps[Math.floor(position)];
+  const current = group ? BUILDING_STEPS.indexOf(group) : BUILDING_STEPS.length;
+  const fraction = position - Math.floor(position);
+  const phase = progress === 0 ? '空地' : progress === 1 ? '校园建成' : stepNames[current];
+  shootStatus.value = `${phase} · ${shootProgress.value}%`;
+  shootProgress.setAttribute('aria-valuetext', shootStatus.value);
+  window.envOverride.day = progress * FINISHED_DAY;
+  window.envOverride.buildingDay = (building) => {
+    const step = stepByBuilding.get(building);
+    if (step < current) return FINISHED_DAY;
+    if (step > current || fraction === 0) return 0;
+    const { st0, st1, fa1 } = building.sched;
+    // 主体逐层升起占每段的前 75%，后 25% 拆架并完成外立面。
+    return fraction < 0.75 ? lerp(st0, st1, fraction / 0.75) : lerp(st1, fa1 + 1, (fraction - 0.75) * 4);
+  };
+  shootDirty = true;
+}
+
+shootProgress.addEventListener('input', seekDiorama);
+shootToggle.addEventListener('click', () => {
+  shooting = !shooting;
+  resetCaptureAA();
+  document.body.classList.toggle('shooting', shooting);
+  shootToggle.setAttribute('aria-pressed', String(shooting));
+  shootToggle.textContent = shooting ? '退出拍摄' : '沙盘拍摄';
+  shootPanel.hidden = !shooting;
+  constructionToggle.hidden = labelToggle.hidden = shooting;
+  surroundings.visible = !shooting;
+  shootView.value = 'orbit';
+  updateShootView();
+  const controls = cameraRig.controls;
+  if (shooting) {
+    savedView = {
+      position: camera.position.clone(), target: controls.target.clone(), panelHidden: constructionPanel.hidden,
+      labelsHidden: labelLayer.hidden, maxPolarAngle: controls.maxPolarAngle, maxDistance: controls.maxDistance,
+    };
+    constructionPanel.hidden = labelLayer.hidden = true;
+    controls.minPolarAngle = controls.maxPolarAngle = Math.PI / 4;
+    controls.autoRotate = true;
+    controls.autoRotateSpeed = 2;
+    $('shoot-spin').textContent = '暂停旋转';
+    controls.maxDistance = 5000;
+    controls.target.set(DIORAMA.x, 0, DIORAMA.z);
+    camera.position.copy(controls.target).add(new THREE.Vector3(0.5, 1, 0.866));
+    frameDiorama();
+    seekDiorama();
+  } else {
+    camera.position.copy(savedView.position);
+    camera.clearViewOffset();
+    controls.target.copy(savedView.target);
+    controls.autoRotate = false;
+    controls.minPolarAngle = 0;
+    document.body.classList.remove('clean-shot');
+    controls.maxPolarAngle = savedView.maxPolarAngle;
+    controls.maxDistance = savedView.maxDistance;
+    constructionPanel.hidden = savedView.panelHidden;
+    labelLayer.hidden = savedView.labelsHidden;
+    constructionDirty = true;
+  }
+  controls.update();
+});
+
+$('shoot-spin').addEventListener('click', () => {
+  const controls = cameraRig.controls;
+  controls.autoRotate = !controls.autoRotate;
+  $('shoot-spin').textContent = controls.autoRotate ? '暂停旋转' : '继续旋转';
+});
+for (const color of ['green', 'white']) {
+  $(`shoot-${color}`).addEventListener('click', () => {
+    document.body.classList.toggle('white-screen', color === 'white');
+    $('shoot-green').setAttribute('aria-pressed', String(color === 'green'));
+    $('shoot-white').setAttribute('aria-pressed', String(color === 'white'));
+  });
+}
+$('shoot-hide').addEventListener('click', () => document.body.classList.add('clean-shot'));
+window.addEventListener('keydown', (event) => {
+  if (!shooting || event.repeat) return;
+  if (event.code === 'KeyH') document.body.classList.toggle('clean-shot');
+  if (event.code === 'Escape') document.body.classList.remove('clean-shot');
+});
+
+let constructionStep = 0, stepProgress = 0, buildingInProgress = false, constructionDirty = false;
+
+function dayForBuilding(building) {
+  const step = stepByBuilding.get(building);
+  if (step < constructionStep) return FINISHED_DAY;
+  if (step !== constructionStep || !buildingInProgress) return 0;
+  const { ex0, fa1 } = building.sched;
+  return lerp(ex0, fa1 + 1, stepProgress);
+}
+
+function advanceConstruction(dt) {
+  if (buildingInProgress) {
+    const [building] = BUILDING_STEPS[constructionStep];
+    const duration = 1.5 + building.floors * 0.1;
+    stepProgress = Math.min(stepProgress + dt / duration, 1);
+    if (stepProgress === 1) {
+      constructionStep++;
+      buildingInProgress = false;
+    }
+    constructionDirty = true;
+  }
+  if (!constructionDirty) return false;
+  constructionDirty = false;
+  const active = !constructionPanel.hidden;
+  const [building] = BUILDING_STEPS[constructionStep] || [];
+  const position = constructionStep + (buildingInProgress ? stepProgress : 0);
+  window.envOverride.day = active ? FINISHED_DAY * position / BUILDING_STEPS.length : FINISHED_DAY;
+  window.envOverride.buildingDay = active ? dayForBuilding : undefined;
+  constructionProgress.value = buildingInProgress ? stepProgress : Number(!building);
+  buildNext.disabled = !building || buildingInProgress;
+  const stepName = stepNames[constructionStep];
+  const grouped = building && BUILDING_STEPS[constructionStep].some((b) => b.mapNumber && b.mapNumber !== building.mapNumber);
+  const eastNeighbors = BUILDING_STEPS[constructionStep] === EAST_NEIGHBORS;
+  buildNext.textContent = eastNeighbors ? '一键建成东侧片区' : grouped ? `建${stepName}` : '建下一栋';
+  buildNext.hidden = !building;
+  constructionReset.disabled = constructionStep === 0 && !buildingInProgress;
+  let status = '校园已建成';
+  if (building) {
+    const prefix = `${constructionStep + 1}/${BUILDING_STEPS.length} · ${stepName}`;
+    let phase = grouped ? '同步开建' : '下一栋';
+    if (buildingInProgress) {
+      const { fd0, st0, st1, fa0 } = building.sched;
+      const day = dayForBuilding(building);
+      if (day < fd0) phase = '开挖基坑';
+      else if (day < st0) phase = '浇筑基础';
+      else if (day < st1) {
+        const floor = Math.min(building.floors, Math.floor((day - st0) / (st1 - st0) * building.floors) + 1);
+        phase = grouped ? '逐层搭建' : `搭建第 ${floor} 层`;
+      } else if (day < fa0) phase = '主体封顶';
+      else phase = '安装外立面与拆架';
+    }
+    status = eastNeighbors ? prefix : `${prefix} · ${phase}`;
+  }
+  if (constructionStatus.textContent !== status) constructionStatus.textContent = status;
+  return true;
+}
+
+function resetConstruction() {
+  constructionStep = 0;
+  stepProgress = 0;
+  buildingInProgress = false;
+  constructionDirty = true;
+}
+
+constructionToggle.addEventListener('click', () => {
+  constructionPanel.hidden = !constructionPanel.hidden;
+  constructionToggle.setAttribute('aria-pressed', String(!constructionPanel.hidden));
+  resetConstruction();
+});
+constructionReset.addEventListener('click', resetConstruction);
+buildNext.addEventListener('click', () => {
+  if (buildingInProgress || constructionStep >= BUILDING_STEPS.length) return;
+  if (BUILDING_STEPS[constructionStep] === EAST_NEIGHBORS) {
+    stepProgress = 1;
+    buildingInProgress = true;
+    return;
+  }
+  const [building] = BUILDING_STEPS[constructionStep];
+  const [{ cx, cz }] = building.parts;
+  const target = new THREE.Vector3(cx, building.height / 2, cz);
+  const point = target.clone().project(camera);
+  if (constructionStep === 0) {
+    // 从南侧俯看，给分散在校园两端的宿舍和塔吊留出空间。
+    const distance = Math.max(720, 900 / camera.aspect);
+    cameraRig.controls.target.set(5, 15, -35);
+    camera.position.set(5, 15 + distance * 0.8, -35 + distance * 0.6);
+    cameraRig.controls.update();
+  } else if (Math.abs(point.x) > 0.85 || Math.abs(point.y) > 0.8 || Math.abs(point.z) > 1) {
+    camera.position.add(target.clone().sub(cameraRig.controls.target));
+    cameraRig.controls.target.copy(target);
+    cameraRig.controls.update();
+  }
+  stepProgress = 0;
+  buildingInProgress = true;
+});
+
+const labelToggle = $('building-label-toggle'), labelLayer = $('building-labels');
+const buildingLabels = BUILDING_LABELS.map(({ name, number, position, siteOnly }) => {
+  const element = document.createElement('span');
+  element.className = siteOnly ? 'building-label site' : 'building-label';
+  element.dataset.mapNumber = number;
+  element.textContent = siteOnly ? `${name}用地` : name;
+  labelLayer.append(element);
+  return { element, step: stepByNumber.get(number) ?? BUILDING_STEPS.length - 1, anchor: new THREE.Vector3(...position) };
+});
+labelToggle.addEventListener('click', () => {
+  labelLayer.hidden = !labelLayer.hidden;
+  labelToggle.setAttribute('aria-pressed', String(!labelLayer.hidden));
+});
+
+const labelPoint = new THREE.Vector3();
+function updateBuildingLabels() {
+  if (labelLayer.hidden) return;
+  const { clientWidth: width, clientHeight: height } = labelLayer;
+  for (const { element, step, anchor } of buildingLabels) {
+    const { x, y, z } = labelPoint.copy(anchor).project(camera);
+    element.hidden = (!constructionPanel.hidden && step >= constructionStep)
+      || z < -1 || z > 1 || Math.abs(x) > 1 || Math.abs(y) > 1;
+    if (!element.hidden) {
+      element.style.transform = `translate(${(x + 1) * width / 2}px, ${(1 - y) * height / 2}px) translate(-50%, -100%)`;
+    }
+  }
+}
+
 const ui = { title: $('title'), caption: $('caption'), counter: $('counter'), chapter: $('chapter'), hudL: $('hudL'), hudR: $('hudR'), prog: $('prog'),
   big666: $('big666'), weather: $('weather'), slogan: $('slogan') };
 const win = (t, a, b, f = 0.8) => Math.min(ss(t, a, a + f), 1 - ss(t, b - f, b));
@@ -317,12 +594,13 @@ function renderAt(t, updateCamera = true, updateEnvironment = true, usePostProce
 
   const fogCol = U.skyHorizon.value.clone().lerp(U.skyZenith.value, 0.25).lerp(new THREE.Color(0xaab3b8).multiplyScalar(lerp(1, 0.2, night)), ss(fog, 0.0009, 0.0019) * 0.7);
   scene.fog.color.copy(fogCol);
-  scene.fog.density = fog + rainK * 0.001;
+  scene.fog.density = shooting ? 0 : fog + rainK * 0.001;
   renderer.toneMappingExposure = lerp(1.0, 1.55, night) * lerp(1, 1.12, ov);
 
   if (updateEnvironment) {
-    constr.update(day, t, { night });
-    if (trees) trees.userData.update(day, t);
+    ground.userData.setDiorama(shooting, day);
+    constr.update(day, t, { night, buildingDay: env.buildingDay, diorama: shooting });
+    if (trees) trees.userData.update(day, t, shooting);
   }
 
   if (updateCamera) {
@@ -357,8 +635,10 @@ function renderAt(t, updateCamera = true, updateEnvironment = true, usePostProce
 
   if (updateEnvironment) renderer.shadowMap.needsUpdate = true;
   if (!draw) return true;
-  if (usePostProcessing) composer.render();
-  else renderer.render(scene, camera);
+  const shotCamera = squareView() ? squareCamera : camera;
+  if (captureAA) captureAA.render(scene, shotCamera, updateEnvironment);
+  else if (usePostProcessing && !shooting) composer.render();
+  else renderer.render(scene, shotCamera);
   if (updateEnvironment) updateHUD(t, env);
   return true;
 }
@@ -369,7 +649,7 @@ window.sceneReady = () => viewerReady;
 
 // 静态建成校园查看器：仅在加载完成或手动操作时重新渲染。
 const MODEL_TIME = 15;
-window.envOverride = { day: 666, tod: 10, cloud: 0.3, rain: 0, wet: 0, fog: 0.0006 };
+window.envOverride = { day: FINISHED_DAY, tod: 10, cloud: 0.3, rain: 0, wet: 0, fog: 0.0006 };
 window.camOverride = { pos: [300, 215, 480], tgt: [0, 24, 80], fov: 50 };
 $('ui').style.display = 'none';
 
@@ -385,21 +665,35 @@ init().then(async () => {
   await step(56, '渲染主校园…');
   renderAt(MODEL_TIME, false, false, true);
   renderer.shadowMap.autoUpdate = false;
-  const cameraRig = setupControls(camera, renderer.domElement);
+  cameraRig = setupControls(camera, renderer.domElement);
+  labelToggle.hidden = false;
+  constructionControls.hidden = false;
+  if (location.hash === '#square') {
+    shootToggle.click();
+    shootView.value = 'square';
+    updateShootView();
+    document.body.classList.add('clean-shot');
+  }
   const clock = new THREE.Clock();
 
   window.addEventListener('resize', () => {
     const w = window.innerWidth, h = window.innerHeight;
     camera.aspect = w / h;
+    if (shooting) frameDiorama();
+    if (squareView()) camera.setViewOffset(w, h, 0, h * 0.085, w, h);
     camera.updateProjectionMatrix();
     renderer.setSize(w, h);
     composer.setSize(w, h);
-    renderAt(MODEL_TIME, false);
+    if (shooting) resetCaptureAA();
   });
   function animate() {
-    const dt = Math.min(clock.getDelta(), 0.1);
-    cameraRig.update(dt);
-    renderAt(MODEL_TIME, false, false, true);
+    const elapsed = clock.getDelta();
+    const dt = Math.min(elapsed, 0.1);
+    if (!squareView()) cameraRig.update(dt);
+    const updated = shooting ? shootDirty : advanceConstruction(Math.min(elapsed, 0.25));
+    shootDirty = false;
+    renderAt(MODEL_TIME + (constructionPanel.hidden ? 0 : window.envOverride.day / 24), false, updated, true);
+    updateBuildingLabels();
     requestAnimationFrame(animate);
   }
   animate();

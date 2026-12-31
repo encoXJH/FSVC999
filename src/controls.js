@@ -164,7 +164,7 @@ export function setupControls(camera, dom) {
   };
 
   const onShortcut = (event) => {
-    if (isFormInput(event.target) || event.repeat) return;
+    if (isFormInput(event.target) || event.repeat || controls.minPolarAngle === controls.maxPolarAngle) return;
     if (event.code === 'KeyR') {
       event.preventDefault();
       reset();
@@ -186,7 +186,7 @@ export function setupControls(camera, dom) {
     update(dt) {
       const delta = clampDelta(dt);
       if (!topMode) pan.update(delta);
-      controls.update();
+      controls.update(delta);
     },
     dispose() {
       window.removeEventListener('keydown', onShortcut, true);

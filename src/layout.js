@@ -1,3 +1,5 @@
+import campusNames from '../campus-building-names.json' with { type: 'json' };
+
 // Campus layout traced from the 1920x1080 satellite crop (0.58 m per px).
 // Satellite-pixel coordinates are converted to metres with the teaching
 // building centre at the origin, +x east, +z south.
@@ -5,6 +7,8 @@ export const MPP = 0.58;
 export const U0 = { x: 757, y: 481 };
 export const ux = (x) => (x - U0.x) * MPP;
 export const uz = (y) => (y - U0.y) * MPP;
+// 正方形沙盘覆盖西侧宿舍至主操场和 AB 栋，单位为米。
+export const DIORAMA = { x: ux(667), z: uz(415), size: 1090 * MPP };
 export const SAT = { x0: ux(0), z0: uz(0), x1: ux(1920), z1: uz(1080) };
 
 // Box part from a satellite pixel rect
@@ -158,12 +162,71 @@ add({ id: 'dorm_s', name: 'F-4 宿舍', planId: 'F-4', ...DORM, floors: 11, gf: 
   parts: [R(1000, 778, 1094, 814), R(1108, 786, 1205, 822)],
   cranes: [[ux(1047), uz(764)], [ux(1157), uz(772)]] });
 
+// 四区 C-1，北侧沿斜路，南侧退台面向食堂广场。
+const hallOutline = [[520,24],[712,78],[712,125],[700,125],[700,158],
+  [686,172],[652,172],[652,184],[584,184],[503,83]];
+add({ id: 'new_canteen', name: '新食堂', planId: 'C-1', style: 'modern', floors: 2,
+  gf: 6.5, fh: 6.45, sched: B2, group: 'west',
+  parts: [R(503,24,712,184,{ outline: hallOutline.map(([x,y]) => [ux(x),uz(y)]) })] });
+
 for (const b of BUILDINGS) {
   b.height = b.gf + (b.floors - 1) * b.fh;
   b.cranes = b.cranes || [];
 }
 
+// 底图编号对应具体楼体。连廊有自己的条目，即使沿用某栋楼的总图编号。
+const buildingsById = new Map(BUILDINGS.map((building) => [building.id, building]));
+const annotatedBuildings = {
+  '01': [buildingsById.get('dorm_nw0')],
+  '02': [buildingsById.get('dorm_nw1')],
+  '03': [buildingsById.get('dorm_nw2')],
+  '04': [buildingsById.get('dorm_nw3')],
+  '05': [buildingsById.get('dorm_aux1')],
+  '06': [buildingsById.get('dorm_aux2')],
+  '07': [buildingsById.get('dorm_aux3')],
+  '08': [buildingsById.get('dorm_row')],
+  '09': [buildingsById.get('dorm_row_e')],
+  '10': [buildingsById.get('admin')],
+  '11': [buildingsById.get('canteen')],
+  '12': [buildingsById.get('dorm_c2'), ...BUILDINGS.filter((b) => b.id.startsWith('dorm_c') && b.id !== 'dorm_c2')],
+  '13': [buildingsById.get('podium'), buildingsById.get('podium_s')],
+  '14': [buildingsById.get('ship')],
+  '15': [buildingsById.get('new_canteen')],
+  '18': [buildingsById.get('tb_hall'), ...BUILDINGS.filter((b) => b.planId === 'A-1' && b.id !== 'tb_hall')],
+  '25': [buildingsById.get('dorm_s')],
+};
+
+export const BUILDING_LABELS = Object.entries(annotatedBuildings).map(([number, buildings]) => {
+  const entry = campusNames[number];
+  for (const building of buildings) Object.assign(building, entry, { mapNumber: number });
+  const [anchor] = buildings;
+  const [{ cx, cz }] = anchor.parts;
+  return { ...entry, number, position: [cx, anchor.height + 4, cz] };
+});
+
+// 首批宿舍和连廊同步施工，10 号宿舍区单独排期。
+const partsForNumber = (number) => annotatedBuildings[number];
+const dormLinks = BUILDINGS.filter((b) => /^(nw_link|aux_link|row_link|dorm_link)/.test(b.id));
+const dorm10Links = BUILDINGS.filter((b) => b.planId === '10号宿舍连廊');
+const diningLink = BUILDINGS.find((b) => b.id === 'canteen_link' && b.planId === 'B-1');
+// 操场东侧的校外建筑（底图 19–24），一次性显示。
+export const EAST_NEIGHBORS = ['east_a', 'gym', 'east_c', 'east_d1', 'east_d2', 'east_e']
+  .map((id) => buildingsById.get(id));
+export const BUILDING_STEPS = [
+  [
+    ...['08', '09', '04', '03', '02', '07', '05', '06', '01', '25'].flatMap(partsForNumber),
+    ...dormLinks,
+  ],
+  [...partsForNumber('11'), ...partsForNumber('15'), ...partsForNumber('10'), diningLink],
+  [...partsForNumber('12'), ...partsForNumber('13'), ...dorm10Links],
+  partsForNumber('14'),
+  EAST_NEIGHBORS,
+  [...partsForNumber('18'), buildingsById.get('corridor')],
+];
+
 // ---------------- Site plan (satellite px) ----------------
+const eastBridge = [918, 474, 996, 488];
+const eastBridgeCenterY = (eastBridge[1] + eastBridge[3]) / 2;
 export const SITE = {
   // 校园草坪随外移后的围墙一起外扩：西、北、南三边都铺到新围墙外侧约 4px 处（边缘有 6px 的柔化过渡，
   // 这样贴着围墙内侧走的道路整个路宽都落在实色草坪上，不会靠墙一侧发白），让新加的几条沿墙道路都能画到地面上。
@@ -183,7 +246,7 @@ export const SITE = {
     outer: { x0: 536, y0: 250, x1: 968, y1: 712, r: 56 },
     inner: { x0: 570, y0: 300, x1: 934, y1: 655, r: 24 },
     // 恢复整圈护城河及北、南、东三座连接桥，西侧仍不设置桥梁。
-    bridges: [[750, 232, 764, 314], [746, 650, 768, 720], [918, 474, 996, 488]],
+    bridges: [[750, 232, 764, 314], [746, 650, 768, 720], eastBridge],
   },
   innerRoad: { x0: 586, y0: 314, x1: 918, y1: 650, r: 18, w: 9 },
   innerPave: { x0: 582, y0: 312, x1: 922, y1: 648 },
@@ -195,8 +258,9 @@ export const SITE = {
   sideGates: [{ x: 560, y: 885, w: 14, lanes: true }, { x: 75, y: 338, w: 10 }],
   // 石碑两侧的绿化带；西侧那条在南北向道路处断开，不再横在路中间。
   beds: [[[495, 795], [540, 799]], [[580, 802], [680, 811]], [[834, 824], [960, 835]]],
-  flag: { x: 1022, y: 542 },
-  track1: { cx: 1120, cy: 542, rot: 0, straight: 84.39, r: 36.5, lanes: 8, w: 1.22, field: { w: 68, h: 104 } },
+  // 升旗台与主操场共用东侧桥的中心线。
+  flag: { x: 1022, y: eastBridgeCenterY },
+  track1: { cx: 1120, cy: eastBridgeCenterY, rot: 0, straight: 84.39, r: 36.5, lanes: 8, w: 1.22, field: { w: 68, h: 104 } },
   track2: { cx: 1292, cy: 612, rot: -13, straight: 62, r: 26, lanes: 6, w: 1.22, field: { w: 44, h: 82 } },
   blueCourt: { cx: 1352, cy: 385, straight: 38, r: 21, rot: 0, lanes: 6, w: 1.22, field: { w: 36, h: 68 } },
   courts: { x0: 1382, y0: 478, x1: 1560, y1: 550 },
@@ -207,6 +271,8 @@ export const SITE = {
   // poly 为实际铺装范围：西边沿行政楼（旋转 8°）东墙外侧约 2px 走向，与行政楼、食堂都不重合。
   westPlaza: { x0: 254, y0: 410, x1: 346, y1: 545, poly: [[274, 410], [344, 410], [344, 545], [255, 545]] },
   dormForecourt: { x0: 330, y0: 404, x1: 400, y1: 436 },
+  diningPlaza: { x0: 572, y0: 151, x1: 724, y1: 212,
+    poly: [[572,176],[687,151],[724,151],[724,212],[590,212]] },
   roads: [
     [[757, 228], [757, 212]],
     [[522, 481], [205, 481]],
